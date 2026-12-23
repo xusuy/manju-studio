@@ -2,7 +2,7 @@ import type { StageCode, StepNumber, TrustedRunnerType } from './types.js';
 
 export const API_BASE = '/api';
 export const DEFAULT_SERVER_PORT = 3817;
-export const DEFAULT_CLIENT_PORT = 5173;
+export const DEFAULT_CLIENT_PORT = 3818;
 export const STUDIO_VERSION = '1.0.0';
 
 /**

@@ -1,0 +1,75 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AgentProfile, AgentRunRecord, StepNumber } from '@manju/shared';
+import { DATA_ROOT } from '../config.js';
+import { checkSegment, projectRoot } from '../security/pathGuard.js';
+
+export interface EpisodeState {
+  step1Approved?: boolean;
+  step6Committed?: boolean;
+  step7Archived?: boolean;
+  qaRejectCount?: number;
+  rejectedHashes?: string[];
+  circuitBreakerOverridden?: boolean;
+  baselines?: Partial<Record<StepNumber, Record<string, string>>>;
+  history?: { at: string; action: string; note?: string }[];
+}
+
+const projects = path.join(DATA_ROOT, 'projects');
+const profiles = path.join(DATA_ROOT, 'agent-profiles.json');
+
+function atomicWrite(file: string, value: unknown) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp', JSON.stringify(value, null, 2), {flag: 'w'});
+  fs.renameSync(file + '.tmp', file);
+}
+
+function stateFile(id: string) {
+  projectRoot(id);
+  checkSegment(id);
+  return path.join(projects, id, 'state.json');
+}
+
+export function readState(id: string): Record<string, EpisodeState> {
+  const file = stateFile(id);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+}
+export function saveState(id: string, key: string, state: EpisodeState) {
+  atomicWrite(stateFile(id), { ...readState(id), [key]: state });
+}
+export function getProfiles(): AgentProfile[] {
+  if (fs.existsSync(profiles)) return JSON.parse(fs.readFileSync(profiles, 'utf8'));
+  return (['codex','claude','agy','node'] as const).map(runnerType=>({
+    id:runnerType, name:runnerType, runnerType, enabled:false, promptMode:'stdin', timeoutSec:600,
+    argsTemplate:runnerType==='codex' ? ['exec','-'] : runnerType==='claude' ? ['-p'] : runnerType==='node' ? ['--version'] : []
+  }));
+}
+export const saveProfiles = (data: AgentProfile[]) => atomicWrite(profiles, data);
+
+export function saveRun(run: AgentRunRecord) {
+  checkSegment(run.projectId);
+  checkSegment(run.runId);
+  atomicWrite(path.join(projects, run.projectId, 'runs', run.runId + '.json'), run);
+}
+
+export function recoverRuns() {
+  const records = new Map<string, AgentRunRecord>();
+  if (!fs.existsSync(projects)) return records;
+  for (const dir of fs.readdirSync(projects, {withFileTypes: true})) {
+    if (!dir.isDirectory()) continue;
+    const folder = path.join(projects, dir.name, 'runs');
+    if (!fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const entry of fs.readdirSync(folder, {withFileTypes: true})) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+      const file = path.join(folder, entry.name);
+      const run: AgentRunRecord = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (run.status === 'running') {
+        run.status = 'interrupted';
+        run.endedAt = new Date().toISOString();
+        atomicWrite(file, run);
+      }
+      records.set(run.runId, run);
+    }
+  }
+  return records;
+}

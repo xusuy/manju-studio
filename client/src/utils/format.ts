@@ -1,0 +1,133 @@
+import type { StepBadge, StepStatus } from '@manju/shared';
+
+export function cn(...classes: Array<string | false | null | undefined>): string {
+  return classes.filter(Boolean).join(' ');
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function formatDurationMs(ms?: number): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return '--';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}m${s < 10 ? '0' : ''}${s}s`;
+}
+
+export function formatTimeAgo(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diff = Date.now() - ts;
+  if (diff < 60_000) return '刚刚';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function getStepStatusMeta(status: StepStatus): {
+  label: string;
+  dotClass: string;
+  pillClass: string;
+  textClass: string;
+} {
+  switch (status) {
+    case 'completed':
+      return {
+        label: '已完成',
+        dotClass: 'bg-[#22C55E]',
+        pillClass: 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]',
+        textClass: 'text-[#4ADE80]',
+      };
+    case 'waiting_gate':
+      return {
+        label: '待拍板',
+        dotClass: 'bg-[#E5A93C] animate-pulse',
+        pillClass: 'border-[#E5A93C]/40 bg-[#E5A93C]/12 text-[#F3C363]',
+        textClass: 'text-[#F3C363]',
+      };
+    case 'blocked_circuit':
+      return {
+        label: '熔断拦截',
+        dotClass: 'bg-[#EF4444]',
+        pillClass: 'border-[#EF4444]/40 bg-[#EF4444]/15 text-[#FCA5A5]',
+        textClass: 'text-[#FCA5A5]',
+      };
+    case 'in_progress':
+      return {
+        label: '进行中',
+        dotClass: 'bg-[#38BDF8] animate-pulse',
+        pillClass: 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]',
+        textClass: 'text-[#7DD3FC]',
+      };
+    case 'ready':
+      return {
+        label: '可开始',
+        dotClass: 'bg-[#E5A93C]',
+        pillClass: 'border-white/15 bg-white/[0.05] text-zinc-200',
+        textClass: 'text-zinc-200',
+      };
+    case 'locked':
+    default:
+      return {
+        label: '未解锁',
+        dotClass: 'bg-zinc-600',
+        pillClass: 'border-white/[0.06] bg-white/[0.02] text-zinc-500',
+        textClass: 'text-zinc-500',
+      };
+  }
+}
+
+export function getBadgeToneClass(tone: StepBadge['tone']): string {
+  switch (tone) {
+    case 'ok':
+      return 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]';
+    case 'warn':
+      return 'border-[#E5A93C]/35 bg-[#E5A93C]/12 text-[#F3C363]';
+    case 'danger':
+      return 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]';
+    case 'info':
+      return 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]';
+    case 'neutral':
+    default:
+      return 'border-white/[0.08] bg-white/[0.04] text-zinc-300';
+  }
+}
+
+export function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return (
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select' ||
+    target.isContentEditable
+  );
+}
+
+export function formatLedgerValue(val: unknown): string {
+  if (val === null || val === undefined) return '—';
+  if (typeof val === 'boolean') return val ? '是' : '否';
+  if (typeof val === 'number') return String(val);
+  if (typeof val === 'string') return val;
+  try {
+    return JSON.stringify(val);
+  } catch {
+    return String(val);
+  }
+}

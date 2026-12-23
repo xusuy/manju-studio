@@ -1,0 +1,125 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #09090b;
+  --bg-panel: #111216;
+  --bg-surface: #181920;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent-amber: #e5a93c;
+  --accent-green: #22c55e;
+  --accent-red: #ef4444;
+  --accent-cyan: #38bdf8;
+  --ease-cinema: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: #f4f4f5;
+}
+
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cinema dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+/* Subtle fallback backdrop when project has no hero image */
+.hero-fallback-bg {
+  background:
+    radial-gradient(60% 70% at 72% 28%, rgba(229, 169, 60, 0.18), transparent 65%),
+    radial-gradient(50% 60% at 18% 72%, rgba(56, 189, 248, 0.09), transparent 70%),
+    linear-gradient(135deg, #0b0c10 0%, #111216 48%, #09090b 100%);
+}
+
+/* Film vignette overlays */
+.hero-vignette-x {
+  background: linear-gradient(
+    90deg,
+    rgba(9, 9, 11, 0.94) 0%,
+    rgba(9, 9, 11, 0.78) 38%,
+    rgba(9, 9, 11, 0.34) 72%,
+    rgba(9, 9, 11, 0.62) 100%
+  );
+}
+
+.hero-vignette-y {
+  background: linear-gradient(
+    180deg,
+    rgba(9, 9, 11, 0.68) 0%,
+    rgba(9, 9, 11, 0.1) 30%,
+    rgba(9, 9, 11, 0.25) 62%,
+    rgba(9, 9, 11, 0.98) 100%
+  );
+}
+
+/* Film perforation aesthetic for episode strip */
+.film-perforations {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.1) 0px,
+    rgba(255, 255, 255, 0.1) 10px,
+    transparent 10px,
+    transparent 24px
+  );
+}
+
+/* Restrained fade/slide animation */
+@keyframes cinemaFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-cinema-in {
+  animation: cinemaFadeIn 220ms var(--ease-cinema) both;
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
