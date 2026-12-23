@@ -1,0 +1,420 @@
+export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type StageCode = '1' | '2' | '3' | '4' | '4B' | '5' | '6';
+export type StepStatus =
+  | 'locked'
+  | 'ready'
+  | 'in_progress'
+  | 'waiting_gate'
+  | 'blocked_circuit'
+  | 'completed';
+
+export type TrustedRunnerType = 'codex' | 'claude' | 'agy' | 'python' | 'node';
+
+export type ErrorCode =
+  | 'BAD_REQUEST'
+  | 'NOT_FOUND'
+  | 'FORBIDDEN_ORIGIN'
+  | 'PATH_FORBIDDEN'
+  | 'RULE_LIBRARY_READONLY'
+  | 'SENSITIVE_FILE_BLOCKED'
+  | 'BEAT_APPROVAL_REQUIRED'
+  | 'CIRCUIT_BREAKER_TRIPPED'
+  | 'STEP_GATE_BLOCKED'
+  | 'RUN_ALREADY_ACTIVE'
+  | 'FILE_CONFLICT'
+  | 'UNSUPPORTED_RUNNER'
+  | 'INTERNAL_ERROR';
+
+export type ApiResponse<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { code: ErrorCode; message: string; details?: unknown } };
+
+export type MediaAssetCategory =
+  | 'character_front'
+  | 'character_sheet'
+  | 'prop'
+  | 'ui_board'
+  | 'scene_shared'
+  | 'scene_season'
+  | 'guest'
+  | 'season_prop'
+  | 'voice'
+  | 'video_clip'
+  | 'evidence';
+
+export interface MediaAssetItem {
+  id: string;
+  name: string;
+  category: MediaAssetCategory;
+  relPath: string;
+  url: string;
+  size: number;
+  ext: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface StepBadge {
+  label: string;
+  tone: 'neutral' | 'ok' | 'warn' | 'danger' | 'info';
+}
+
+export interface StepSummary {
+  step: StepNumber;
+  stageCode: StageCode;
+  title: string;
+  shortTitle: string;
+  role: string;
+  status: StepStatus;
+  primaryFileRelPath?: string;
+  fileExists: boolean;
+  validationStatus: 'none' | 'pass' | 'warn' | 'fail';
+  gateStatus: 'not_applicable' | 'pending' | 'approved' | 'legacy_inferred' | 'circuit_blocked';
+  assetReadiness: 'not_applicable' | 'ready' | 'partial' | 'missing';
+  stale?: {
+    isStale: boolean;
+    reason: string;
+    upstreamFile: string;
+  };
+  unlockReason?: string;
+  badges: StepBadge[];
+  metrics?: Record<string, string | number | boolean>;
+}
+
+export interface EpisodeBrief {
+  episodeId: string;
+  episodeNumber: number;
+  episodeKey: string;
+  title: string;
+  completedSteps: number;
+  totalSteps: number;
+  currentStep: StepNumber;
+  stepStatuses: StepStatus[];
+  hasVideoClip: boolean;
+}
+
+export interface SeasonSummary {
+  seasonId: string;
+  seasonNumber: number;
+  title: string;
+  episodes: EpisodeBrief[];
+  seasonAssetCount: number;
+}
+
+export interface ProjectSummary {
+  projectId: string;
+  name: string;
+  visualStyle: string;
+  currentSeason: number;
+  completedEpisodes: number;
+  targetEpisodes: number;
+  updatedAt: string;
+  heroSceneUrl?: string;
+  heroVideoUrl?: string;
+  heroVideoName?: string;
+  nextEpisodeHook?: {
+    location?: string;
+    time?: string;
+    situation?: string;
+  };
+  featuredCharacters: Array<{
+    name: string;
+    role: string;
+    debt?: number;
+    frontUrl?: string;
+    sheetUrl?: string;
+  }>;
+  stats: {
+    characterCount: number;
+    propAndUiCount: number;
+    sceneCount: number;
+    voiceCount: number;
+    videoClipCount: number;
+    evidenceCount: number;
+    ruleCount: number;
+  };
+  seasons: SeasonSummary[];
+  progressDiscrepancies: string[];
+}
+
+export interface RuleFileItem {
+  name: string;
+  relPath: string;
+  size: number;
+  readOnly: true;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  ledgerSummary?: Record<string, unknown>;
+  rules: RuleFileItem[];
+}
+
+export interface ProjectAssetsPayload {
+  characters: MediaAssetItem[];
+  propsAndUi: MediaAssetItem[];
+  scenes: MediaAssetItem[];
+  voices: MediaAssetItem[];
+  seasonAssets: MediaAssetItem[];
+  evidences: MediaAssetItem[];
+}
+
+export interface EpisodeDetail {
+  projectId: string;
+  projectName: string;
+  seasonId: string;
+  seasonNumber: number;
+  seasonTitle: string;
+  episodeId: string;
+  episodeNumber: number;
+  episodeKey: string;
+  title: string;
+  steps: StepSummary[];
+  qaRejectCount: number;
+  maxQaRetries: number;
+  circuitBreakerTripped: boolean;
+  videoClips: MediaAssetItem[];
+  progressDiscrepancies: string[];
+  projectSharedEvidences: MediaAssetItem[];
+  episodeArchiveDone: boolean;
+  activeRunId?: string;
+  nextEpisodeId?: string;
+  canCreateNextEpisode: boolean;
+  nextEpisodeBlockReason?: string;
+}
+
+export interface CreateProjectReq {
+  name: string;
+  seasonTitle: string;
+  targetEpisodes: number;
+  visualStyle: string;
+  template: 'standard' | 'blank';
+}
+
+export interface FileReadPayload {
+  relPath: string;
+  content: string;
+  sha256: string;
+  mtimeMs: number;
+  readOnly: boolean;
+  exists: boolean;
+}
+
+export interface FileWriteReq {
+  relPath: string;
+  content: string;
+  expectedSha256?: string;
+}
+
+export interface FileWritePayload {
+  relPath: string;
+  sha256: string;
+  mtimeMs: number;
+}
+
+export interface ScriptBeatResult {
+  beat: number;
+  label: string;
+  timeRange: string;
+  chars: number;
+  limit: number | null;
+  durationSec: number;
+  passed: boolean;
+}
+
+export interface ScriptExtractedLine {
+  beat: number;
+  lineNo: number;
+  speaker: string;
+  text: string;
+  chars: number;
+}
+
+export interface ValidationIssue {
+  severity: 'error' | 'warn';
+  rule: string;
+  message: string;
+  lineNo?: number;
+  snippet?: string;
+}
+
+export interface ScriptValidationReport {
+  passed: boolean;
+  spec: 90 | 120;
+  totalChars: number;
+  charLimit: { min: number; max: number; hardMax: number };
+  totalDurationSec: number;
+  durationRange: { min: number; max: number };
+  silenceRatio: number;
+  beats: ScriptBeatResult[];
+  extractedLines: ScriptExtractedLine[];
+  issues: ValidationIssue[];
+}
+
+export interface StoryboardShotItem {
+  shotNo: string;
+  timeRange: string;
+  durationSec: number;
+  framing: string;
+  assetRefs: string[];
+  resolvedAssets: Array<{ ref: string; name?: string; url?: string; registered: boolean; existsOnDisk: boolean }>;
+  actionPrompt: string;
+  uiOverlay: string;
+  audioCue: string;
+  tier: string;
+}
+
+export interface StoryboardValidationReport {
+  passed: boolean;
+  shotCount: number;
+  recommendedRange: { min: number; max: number };
+  tierSummary: { S: number; A: number; B: number; other: number };
+  shots: StoryboardShotItem[];
+  issues: ValidationIssue[];
+}
+
+export interface HappyWanGateItem {
+  id: number;
+  name: string;
+  status: 'pass' | 'warn' | 'fail';
+  summary: string;
+  details: string[];
+}
+
+export interface HappyWanTaskItem {
+  taskNo: string;
+  shots: string;
+  durationSec: number;
+  resolution: string;
+  audioOn: boolean;
+  isSkip: boolean;
+  assets: Array<{ slot: string; fileName: string; kind: 'image' | 'audio'; existsOnDisk: boolean; url?: string }>;
+  videoUrl?: string;
+  videoMeta?: Record<string, unknown>;
+}
+
+export interface HappyWanValidationReport {
+  passed: boolean;
+  taskCount: number;
+  skipCount: number;
+  totalDurationSec: number;
+  resolutionSummary: {
+    res1080Sec: number;
+    res720Sec: number;
+    skipSec: number;
+    totalSec: number;
+    declared1080Sec?: number;
+    declared720Sec?: number;
+    hasSummaryMismatch: boolean;
+  };
+  gates: HappyWanGateItem[];
+  structureChecks: Array<{ taskNo: string; passed: boolean; missingSections: string[] }>;
+  assetReadiness: {
+    status: 'ready' | 'partial' | 'missing';
+    missingImages: Array<{ fileName: string; affectedTasks: string[] }>;
+    missingVoices: Array<{ fileName: string; affectedTasks: string[] }>;
+  };
+  tasks: HappyWanTaskItem[];
+}
+
+export interface MountFileItem {
+  relPath: string;
+  label: string;
+  readOnly: boolean;
+  exists: boolean;
+  sizeBytes: number;
+  estimatedTokens: number;
+}
+
+export interface MountPlan {
+  step: StepNumber;
+  stageCode: StageCode;
+  title: string;
+  role: string;
+  requiresIsolatedSession: boolean;
+  outputRelPath?: string;
+  files: MountFileItem[];
+  totalBytes: number;
+  totalEstimatedTokens: number;
+  extraNotes: string[];
+}
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  runnerType: TrustedRunnerType;
+  resolvedPath?: string;
+  argsTemplate: string[];
+  promptMode: 'stdin' | 'file';
+  timeoutSec: number;
+  enabled: boolean;
+}
+
+export interface AgentProbeResult {
+  profileId: string;
+  runnerType: TrustedRunnerType;
+  available: boolean;
+  resolvedPath?: string;
+  version?: string;
+  error?: string;
+}
+
+export interface StartAgentRunReq {
+  projectId: string;
+  seasonId: string;
+  episodeId: string;
+  step: StepNumber;
+  mode: 'dry-run' | 'cli';
+  profileId?: string;
+  userInstruction?: string;
+}
+
+export type AgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+export interface AgentRunRecord {
+  runId: string;
+  projectId: string;
+  seasonId: string;
+  episodeId: string;
+  episodeKey: string;
+  step: StepNumber;
+  stageCode: StageCode;
+  mode: 'dry-run' | 'cli';
+  profileId?: string;
+  nonSandboxedCli: boolean;
+  status: AgentRunStatus;
+  startedAt: string;
+  endedAt?: string;
+  durationMs?: number;
+  exitCode?: number;
+  readonlyAuditViolation?: string[];
+  errorMessage?: string;
+}
+
+export type AgentStreamEvent =
+  | {
+      id: number;
+      type: 'meta';
+      data: {
+        runId: string;
+        mode: 'dry-run' | 'cli';
+        step: StepNumber;
+        stageCode: StageCode;
+        nonSandboxedCli: boolean;
+        startedAt: string;
+      };
+    }
+  | { id: number; type: 'mount'; data: MountPlan }
+  | { id: number; type: 'prompt'; data: { content: string; truncated: boolean } }
+  | { id: number; type: 'stdout' | 'stderr'; data: { chunk: string; ts: string } }
+  | { id: number; type: 'validation'; data: { kind: 'script' | 'storyboard' | 'happywan'; report: unknown } }
+  | { id: number; type: 'status'; data: { status: AgentRunStatus; message?: string } }
+  | { id: number; type: 'error'; data: { code: string; message: string } }
+  | {
+      id: number;
+      type: 'done';
+      data: {
+        status: 'completed' | 'failed' | 'cancelled';
+        exitCode?: number;
+        durationMs: number;
+        readonlyAuditViolation?: string[];
+      };
+    };

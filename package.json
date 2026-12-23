@@ -1,0 +1,21 @@
+{
+  "name": "manju-studio",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c cyan,yellow \"npm run dev -w @manju/server\" \"npm run dev -w @manju/client\"",
+    "build": "npm run build -w @manju/shared && npm run build -w @manju/server && npm run build -w @manju/client",
+    "start": "npm run start -w @manju/server",
+    "typecheck": "npm run typecheck -w @manju/shared && npm run typecheck -w @manju/server && npm run typecheck -w @manju/client",
+    "test": "npm run test -w @manju/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}
