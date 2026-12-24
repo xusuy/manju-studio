@@ -306,6 +306,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const tasks = happywanReport?.tasks ?? [];
 
   const step1 = episode.steps.find((s) => s.step === 1);
+  const step2 = episode.steps.find((s) => s.step === 2);
+  const step3 = episode.steps.find((s) => s.step === 3);
   const step4 = episode.steps.find((s) => s.step === 4);
   const step5 = episode.steps.find((s) => s.step === 5);
   const step6 = episode.steps.find((s) => s.step === 6);
@@ -617,6 +619,22 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
     // 2. Script x QA Node
     if (selectedNodeId === SCRIPT_QA_NODE_ID) {
+      const beatApproved =
+        step1?.gateStatus === 'approved' || step1?.gateStatus === 'legacy_inferred';
+      const hasScript = Boolean(step2?.fileExists);
+      const scriptPassed = step2?.validationStatus === 'pass' || step2?.validationStatus === 'warn';
+      const scriptFailed = hasScript && step2?.validationStatus === 'fail';
+      const qaPassed = step3?.validationStatus === 'pass';
+      const qaFailed = step3?.validationStatus === 'fail';
+      const qaLocked = !hasScript || step3?.status === 'locked';
+      const circuitTripped = episode.circuitBreakerTripped;
+      const chars =
+        typeof step2?.metrics?.totalChars === 'number' ? step2.metrics.totalChars : null;
+      const dur =
+        typeof step2?.metrics?.totalDurationSec === 'number'
+          ? step2.metrics.totalDurationSec
+          : null;
+
       return (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -628,58 +646,279 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenScriptQaView}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-purple-500/20 px-4 py-2.5 text-xs font-semibold text-purple-100 border border-purple-500/40 transition hover:bg-purple-500/30"
-          >
-            <Layers className="h-4 w-4" />
-            进入剧本×质检双栏精编
-          </button>
-
-          <div className="grid grid-cols-1 gap-2">
-            <button
-              type="button"
-              disabled={aiStreaming}
-              onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              AI 重新生成剧本
-            </button>
-            <button
-              type="button"
-              disabled={aiStreaming}
-              onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              启动独立会话质检
-            </button>
+          {/* 2-Step Guided Checklist */}
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-200">① 单集剧本</span>
+              {!beatApproved ? (
+                <span className="text-zinc-400">待节拍拍板</span>
+              ) : !hasScript ? (
+                <span className="text-[#edd08a]">待生成</span>
+              ) : scriptFailed ? (
+                <span className="text-[#FCA5A5]">
+                  规则未通过{chars !== null ? ` · ${chars}字/${dur}s` : ''}
+                </span>
+              ) : (
+                <span className="text-[#6EE7B7]">
+                  已就绪{chars !== null ? ` · ${chars}字/${dur}s` : ''}
+                </span>
+              )}
+            </div>
+            <div className="h-px bg-white/[0.06]" />
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-200">② 独立终审质检</span>
+              {circuitTripped ? (
+                <span className="text-[#FCA5A5]">已熔断，需人工修订</span>
+              ) : qaPassed ? (
+                <span className="text-[#6EE7B7]">PASS · 已解锁分镜</span>
+              ) : qaFailed ? (
+                <span className="text-[#FCA5A5]">FAIL · 请修订后重检</span>
+              ) : qaLocked ? (
+                <span className="text-zinc-500">剧本就绪后解锁</span>
+              ) : (
+                <span className="text-[#edd08a]">待质检</span>
+              )}
+            </div>
           </div>
+
+          {/* Contextual Single Primary Action + Secondary Controls */}
+          {!beatApproved ? (
+            <div className="space-y-2.5">
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
+                请先在「01 · 节拍策划」完成节拍表并点击「确认拍板」，即可解锁剧本生成。
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectNode(BEAT_NODE_ID)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+              >
+                前往 01 · 节拍策划拍板
+              </button>
+            </div>
+          ) : !hasScript ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                {aiStreaming && aiActiveRun?.step === 2 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {aiStreaming && aiActiveRun?.step === 2 ? 'AI 正在撰写剧本…' : '① AI 生成单集剧本'}
+              </button>
+
+              <button
+                type="button"
+                disabled
+                className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] py-2 text-xs text-zinc-500"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                ② 独立质检（生成剧本后解锁）
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                打开剧本×质检双栏精编
+              </button>
+            </div>
+          ) : circuitTripped ? (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/15 px-3 py-2.5 text-xs leading-relaxed text-[#FCA5A5]">
+                质检打回超过 3 次已触发熔断，请进入双栏人工修订剧本并解除熔断。
+              </div>
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                进入双栏精编并解除熔断
+              </button>
+            </div>
+          ) : qaPassed ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectNode(shots.length > 0 ? shotNodeId(shots[0].shotNo) : EMPTY_SHOT_NODE_ID)
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] py-2.5 text-xs font-semibold text-[#060608] transition hover:brightness-110"
+              >
+                <span>前往 03 · 分镜拆解</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                查看剧本×质检双栏
+              </button>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  重写剧本
+                </button>
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  重新质检
+                </button>
+              </div>
+            </div>
+          ) : scriptFailed || qaLocked ? (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
+                剧本未通过基础规则校验（字数 / 时长 / 红线禁词），修复后再启动独立质检。
+              </div>
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                进入双栏查看报错并修改
+              </button>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 重新生成剧本
+              </button>
+            </div>
+          ) : qaFailed ? (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/15 px-3 py-2 text-xs leading-relaxed text-[#FCA5A5]">
+                独立质检未通过（FAIL），建议先修订剧本再重新提交质检。
+              </div>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 重新修订剧本
+              </button>
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                进入双栏查看质检意见
+              </button>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-[#e2b354]/45 hover:text-[#edd08a] disabled:opacity-50"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                重新启动独立会话质检
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={aiStreaming || !scriptPassed}
+                onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                {aiStreaming && aiActiveRun?.step === 3 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                {aiStreaming && aiActiveRun?.step === 3 ? 'AI 正在独立质检…' : '② 启动独立会话质检'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                查看 / 精编剧本全文
+              </button>
+
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 重新生成剧本
+              </button>
+            </div>
+          )}
         </div>
       );
     }
 
     // 3. Empty Shot Node
     if (selectedNodeId === EMPTY_SHOT_NODE_ID) {
+      const sbLocked = step4?.status === 'locked';
       return (
         <div className="space-y-4">
           <div className="rounded-xl border border-dashed border-sky-500/35 bg-sky-500/[0.06] p-4 text-center">
             <Clapperboard className="mx-auto h-7 w-7 text-sky-300" />
             <div className="mt-2 text-sm font-semibold text-white">尚未拆解分镜表</div>
-            <p className="mt-1 text-xs text-zinc-400">剧本质检通过后，可一键触发 AI 导演拆解分镜。</p>
+            <p className="mt-1 text-xs text-zinc-400">
+              {sbLocked
+                ? '需先完成「02 · 剧本 × 独立质检」PASS 后解锁分镜拆解。'
+                : '剧本质检已通过，点击下方按钮一键触发 AI 导演拆解分镜。'}
+            </p>
           </div>
-          <button
-            type="button"
-            disabled={aiStreaming}
-            onClick={() => onStartAiRun({ step: 4, dryRun: dryRunPreview })}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 自动拆解分镜
-          </button>
-          {sbRelPath && (
+          {sbLocked ? (
+            <button
+              type="button"
+              onClick={() => onSelectNode(SCRIPT_QA_NODE_ID)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+            >
+              前往 02 · 剧本 × 独立质检
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 4, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+            >
+              {aiStreaming && aiActiveRun?.step === 4 ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {aiStreaming && aiActiveRun?.step === 4 ? 'AI 正在拆解分镜…' : 'AI 自动拆解分镜'}
+            </button>
+          )}
+          {sbRelPath && !sbLocked && (
             <button
               type="button"
               onClick={() => onOpenFileModal('分镜表源码编辑', sbRelPath, 'source')}
@@ -898,23 +1137,44 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
     // 5. Empty Prompt Node
     if (selectedNodeId === EMPTY_PROMPT_NODE_ID) {
+      const hwLocked = step5?.status === 'locked';
       return (
         <div className="space-y-4">
           <div className="rounded-xl border border-dashed border-amber-500/35 bg-amber-500/[0.06] p-4 text-center">
             <Sparkles className="mx-auto h-7 w-7 text-amber-300" />
             <div className="mt-2 text-sm font-semibold text-white">尚未编译视频提示词</div>
-            <p className="mt-1 text-xs text-zinc-400">可触发 AI 编译 HappyWan 任务并自动过 8 项门禁。</p>
+            <p className="mt-1 text-xs text-zinc-400">
+              {hwLocked
+                ? '需先完成「03 · 分镜拆解」后解锁视频提示词编译。'
+                : '分镜表已就绪，点击下方按钮触发 AI 编译 HappyWan 任务并自动过 8 项门禁。'}
+            </p>
           </div>
-          <button
-            type="button"
-            disabled={aiStreaming}
-            onClick={() => onStartAiRun({ step: 5, dryRun: dryRunPreview })}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 编译视频提示词
-          </button>
-          {hwRelPath && (
+          {hwLocked ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSelectNode(shots.length > 0 ? shotNodeId(shots[0].shotNo) : EMPTY_SHOT_NODE_ID)
+              }
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+            >
+              前往 03 · 分镜拆解
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 5, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+            >
+              {aiStreaming && aiActiveRun?.step === 5 ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {aiStreaming && aiActiveRun?.step === 5 ? 'AI 正在编译提示词…' : 'AI 编译视频提示词'}
+            </button>
+          )}
+          {hwRelPath && !hwLocked && (
             <button
               type="button"
               onClick={() => onOpenFileModal('HappyWan 提示词源码', hwRelPath, 'source')}
