@@ -48,8 +48,8 @@ export function buildAutoProfiles():AgentProfile[] {
   const codexPath = executable('codex');
   return [
     {id:'ai-neon-high',name:'Gemini Neon (High)',runnerType:'agy',role:'primary',modelLabel:'Gemini Neon (High)',
-      autoConfigured:true,resolvedPath:agyPath,enabled:Boolean(agyPath),promptMode:'file',timeoutSec:900,
-      argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
+      autoConfigured:true,resolvedPath:agyPath,enabled:Boolean(agyPath),promptMode:'arg',timeoutSec:900,
+      argsTemplate:['-p','{{prompt}}','--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
     {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
       argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
@@ -88,10 +88,11 @@ export function checkProfile(p:AgentProfile):AgentProfile {
     (p.role===undefined || ['primary','image_gen','custom'].includes(p.role)) &&
     (p.modelLabel===undefined || typeof p.modelLabel==='string') &&
     (p.autoConfigured===undefined || typeof p.autoConfigured==='boolean') &&
-    ['stdin','file'].includes(p.promptMode) && Number.isSafeInteger(p.timeoutSec) && p.timeoutSec>0 &&
+    ['stdin','file','arg'].includes(p.promptMode) && Number.isSafeInteger(p.timeoutSec) && p.timeoutSec>0 &&
     Array.isArray(p.argsTemplate) && p.argsTemplate.every(a=>typeof a==='string' &&
       !/[{}&|<>^%!\0\r\n]/.test(ALLOWED_PROMPT_PLACEHOLDERS.reduce((s,k)=>s.replaceAll(k,''),a))) &&
-    (p.promptMode==='file') === p.argsTemplate.some(a=>a.includes('{{promptFile}}')),'执行器参数或占位符不合法');
+    (p.promptMode==='file') === p.argsTemplate.some(a=>a.includes('{{promptFile}}')) &&
+    (p.promptMode==='arg') === p.argsTemplate.some(a=>a.includes('{{prompt}}')),'执行器参数或占位符不合法');
   const resolvedPath = executable(p.runnerType);
   if (p.enabled && !resolvedPath) throw new ApiError(400,'UNSUPPORTED_RUNNER','本机未找到执行器');
   return {id:p.id,name:p.name,runnerType:p.runnerType,argsTemplate:p.argsTemplate,promptMode:p.promptMode,
@@ -122,11 +123,14 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
   requireInput(checked.enabled && checked.resolvedPath);
   const promptFile = path.join(DATA_ROOT,runId+'.txt');
   const values = {
-    '{{promptFile}}':promptFile,'{{step}}':String(step),'{{projectDir}}':ep.root,
+    '{{promptFile}}':promptFile,'{{prompt}}':prompt,'{{step}}':String(step),'{{projectDir}}':ep.root,
     '{{episodeDir}}':resolveSafeProjectPath(ep.root,ep.episodeDir),
     '{{outputFile}}':resolveSafeProjectPath(ep.root,ep.files[step-1].relPath,{forWrite:true})
   };
   const args = checked.argsTemplate.map(a=>a.replace(/\{\{\w+\}\}/g,key=>values[key as keyof typeof values]));
+  if (checked.runnerType==='agy' && checked.promptMode==='file' && !args.includes('--add-dir')) {
+    args.push('--add-dir',DATA_ROOT);
+  }
   const cmd = command(checked.resolvedPath,args);
   const before = snapshot(ep.root);
   if (checked.promptMode==='file') fs.writeFileSync(promptFile,prompt,{flag:'wx',mode:0o600});

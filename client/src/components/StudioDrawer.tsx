@@ -299,9 +299,15 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
         setActiveRun(initialRun);
       }
 
+      let lastErrorMessage = '';
+
       unsubRef.current = subscribeAgentRunStream(runId, {
         onEvent: (ev) => {
           setEvents((prev) => [...prev.slice(-1500), ev]);
+
+          if (ev.type === 'error') {
+            lastErrorMessage = ev.data.message.replace(/^Error:\s*/i, '');
+          }
 
           if (ev.type === 'meta') {
             setActiveRun((prev) => {
@@ -353,12 +359,18 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
               return {
                 phase: prev?.phase ?? 'generating',
                 percent: prev?.percent ?? 0,
-                headline: 'AI 生成未完成，可展开详细输出查看原因',
-                detail: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                headline: 'AI 生成未完成',
+                detail: lastErrorMessage
+                  ? `${lastErrorMessage}（耗时 ${formatDurationMs(ev.data.durationMs)}）`
+                  : `耗时 ${formatDurationMs(ev.data.durationMs)}，请展开下方详细输出查看原因`,
                 engineLabel: curEngine,
                 ts: new Date().toISOString(),
               };
             });
+
+            if (finalStatus === 'failed') {
+              setRawLogsOpen(true);
+            }
 
             setActiveRun((prev) =>
               prev && prev.runId === runId
@@ -367,6 +379,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                     status: finalStatus,
                     durationMs: ev.data.durationMs,
                     exitCode: ev.data.exitCode,
+                    errorMessage: lastErrorMessage || prev.errorMessage,
                   }
                 : prev
             );
@@ -376,6 +389,12 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                 tone: 'success',
                 title: 'AI 已生成完成',
                 description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+              });
+            } else if (finalStatus === 'failed') {
+              pushToast({
+                tone: 'error',
+                title: 'AI 生成未成功',
+                description: lastErrorMessage || '请展开详细输出查看原因',
               });
             }
 

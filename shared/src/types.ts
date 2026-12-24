@@ -405,7 +405,7 @@ export interface AgentProfile {
   autoConfigured?: boolean;
   resolvedPath?: string;
   argsTemplate: string[];
-  promptMode: 'stdin' | 'file';
+  promptMode: 'stdin' | 'file' | 'arg';
   timeoutSec: number;
   enabled: boolean;
 }

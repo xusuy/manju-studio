@@ -469,12 +469,13 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                                     value={profile.promptMode}
                                     onChange={(e) =>
                                       updateProfile(idx, {
-                                        promptMode: e.target.value as 'stdin' | 'file',
+                                        promptMode: e.target.value as 'stdin' | 'file' | 'arg',
                                       })
                                     }
                                     className="w-full rounded-md border border-white/15 bg-[#0D0E13] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E2B354]/55"
                                   >
                                     <option value="stdin">stdin</option>
+                                    <option value="arg">arg</option>
                                     <option value="file">file</option>
                                   </select>
                                 </div>

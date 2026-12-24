@@ -138,8 +138,20 @@ export const Step2ScriptPanel: React.FC<StepPanelProps> = ({
     override?: { rhythmMode?: RhythmMode; spec?: 90 | 120 },
     showToast = false
   ) => {
-    setValidating(true);
     const submittedContent = fileState !== undefined ? fileState.content : undefined;
+    if (submittedContent !== undefined && !submittedContent.trim()) {
+      setReport(null);
+      setValidatedContent(null);
+      if (showToast) {
+        pushToast({
+          tone: 'info',
+          title: '尚未生成剧本内容',
+          description: '请先点击底部「✦ AI 创作」生成剧本，或切换源码编辑后再校验。',
+        });
+      }
+      return;
+    }
+    setValidating(true);
     try {
       const res = await api.validateScript(projectId, seasonId, episode.episodeId, {
         content: submittedContent,
@@ -170,10 +182,14 @@ export const Step2ScriptPanel: React.FC<StepPanelProps> = ({
   };
 
   useEffect(() => {
-    if (fileState !== undefined && !fileState.loading && (content || validationVersion > 0)) {
-      void runValidate(undefined, false);
+    if (fileState === undefined || fileState.loading) return;
+    if (!content.trim()) {
+      setReport(null);
+      setValidatedContent(null);
+      return;
     }
-  }, [episode.rhythmMode, episode.scriptSpec, validationVersion, fileState?.loading, Boolean(content)]);
+    void runValidate(undefined, false);
+  }, [episode.rhythmMode, episode.scriptSpec, validationVersion, fileState?.loading, Boolean(content.trim())]);
 
   const handleChangeMode = async (nextMode: RhythmMode) => {
     if (onUpdateSettings) {

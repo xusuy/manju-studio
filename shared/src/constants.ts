@@ -250,6 +250,7 @@ export const ALLOWED_PROMPT_PLACEHOLDERS = [
   '{{projectDir}}',
   '{{episodeDir}}',
   '{{promptFile}}',
+  '{{prompt}}',
   '{{step}}',
   '{{outputFile}}',
 ] as const;

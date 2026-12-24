@@ -41,8 +41,15 @@ export function saveState(id: string, key: string, state: EpisodeState) {
   atomicWrite(stateFile(id), { ...readState(id), [key]: state });
 }
 export function getProfiles(): AgentProfile[] {
-  if (fs.existsSync(profiles)) return JSON.parse(fs.readFileSync(profiles, 'utf8'));
-  return buildAutoProfiles();
+  if (!fs.existsSync(profiles)) return buildAutoProfiles();
+  const saved: AgentProfile[] = JSON.parse(fs.readFileSync(profiles, 'utf8'));
+  const needsAgyFix = saved.some(p => p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' && p.promptMode === 'file');
+  if (!needsAgyFix) return saved;
+  const freshAgy = buildAutoProfiles().find(p => p.id === 'ai-neon-high');
+  if (!freshAgy) return saved;
+  return saved.map(p => (p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' && p.promptMode === 'file')
+    ? { ...freshAgy, enabled: p.enabled && Boolean(freshAgy.resolvedPath) }
+    : p);
 }
 export const saveProfiles = (data: AgentProfile[]) => atomicWrite(profiles, data);
 

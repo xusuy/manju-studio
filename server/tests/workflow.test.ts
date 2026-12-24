@@ -193,7 +193,7 @@ it('重新自动检测持久化 Neon High 与本机 Codex，手动保存保留�
   const {body:{data}} = await api.post(profiles+'/auto-configure').expect(200);
   expect(data).toMatchObject([
     {id:'ai-neon-high',runnerType:'agy',role:'primary',name:'Gemini Neon (High)',modelLabel:'Gemini Neon (High)',
-      promptMode:'file',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}',
+      promptMode:'arg',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','{{prompt}}',
         '--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
     {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
       promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
@@ -201,6 +201,13 @@ it('重新自动检测持久化 Neon High 与本机 Codex，手动保存保留�
   expect(JSON.parse(fs.readFileSync(path.join(dataRoot,'agent-profiles.json'),'utf8'))).toEqual(data);
   expect((await api.put(profiles).send(data).expect(200)).body.data).toEqual(data);
   expect((await api.get(profiles).expect(200)).body.data).toEqual(data);
+  // 旧版已保存的 file 模板自动平滑升级为 inline arg 模板
+  const legacy = data.map((p:Record<string,unknown>)=>p.id==='ai-neon-high'
+    ? {...p,promptMode:'file',argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high']}
+    : p);
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify(legacy));
+  const upgraded = (await api.get(profiles).expect(200)).body.data;
+  expect(upgraded[0]).toMatchObject({id:'ai-neon-high',promptMode:'arg',argsTemplate:expect.arrayContaining(['{{prompt}}'])});
 });
 it('拒绝非法引擎字段、危险参数、未知任务类型和未就绪的自动路由',async()=>{
   const profile = {id:'test',name:'测试',runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:false};
@@ -408,6 +415,39 @@ it.each(['general','image_gen'])('CLI 无 profileId 时按 %s 选择自定义 No
     'mounting','prompting','generating','generating','generating','validating','finalizing']);
   expect(stream.some(event=>event.type==='progress' && event.data.detail==='正在核对分镜')).toBe(true);
   expect(stream.at(-1)).toMatchObject({type:'done',data:{status:'completed'}});
+});
+it('CLI 退出码为 0 但权限受限无输出或未写入目标文件时判定失败',async()=>{
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const node = {id:'writer',name:'主创',runnerType:'node',role:'primary',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([node]));
+  const ep2Dir = path.join(root,projectId,'分季生产',seasonId,'分集产出','第02集');
+  fs.mkdirSync(ep2Dir,{recursive:true});
+  fs.writeFileSync(path.join(ep2Dir,'第02集_节拍表.md'),'# 第02集节拍');
+  await api.post(episodes+'/'+encodeURIComponent('第02集')+'/gates/approve-beat').send({approved:true}).expect(200);
+  const scriptFile = path.join(ep2Dir,'第02集_剧本.md');
+  if (fs.existsSync(scriptFile)) fs.unlinkSync(scriptFile);
+
+  const launch1 = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,_profile,_prompt,output,validating)=>{
+    output('stderr','jetski: no output produced — a tool required the "read_file" permission so it was auto-denied.\n');
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{launch1.mockRestore();});
+  const r1 = await api.post(runs).send({projectId,seasonId,episodeId:'第02集',step:2,mode:'cli'}).expect(200);
+  const s1 = events((await api.get(runs+'/'+r1.body.data.runId+'/stream').expect(200)).text);
+  expect(s1.at(-1)).toMatchObject({type:'done',data:{status:'failed'}});
+  expect(s1.some(e=>e.type==='error' && e.data.message.includes('权限受限'))).toBe(true);
+  launch1.mockRestore();
+
+  const launch2 = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,_profile,_prompt,_output,validating)=>{
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{launch2.mockRestore();});
+  const r2 = await api.post(runs).send({projectId,seasonId,episodeId:'第02集',step:2,mode:'cli'}).expect(200);
+  const s2 = events((await api.get(runs+'/'+r2.body.data.runId+'/stream').expect(200)).text);
+  expect(s2.at(-1)).toMatchObject({type:'done',data:{status:'failed'}});
+  expect(s2.some(e=>e.type==='error' && e.data.message.includes('未生成目标文件'))).toBe(true);
 });
 it.each(['failed','cancelled'])('CLI 定时推进不超过 86%%，%s 立即清理定时器并发送终态',async status=>{
   const adapter = await import('../src/agents/cliAdapter.js');
