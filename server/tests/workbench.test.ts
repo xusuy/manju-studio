@@ -437,3 +437,61 @@ it('估价 dryRunOnly 不调用远端 estimate，且 @视频1 参考素材变更
   write(refVideo,Buffer.concat([mp4,Buffer.from('changed')]));
   await run({happywanResolution:'720p',happywanSeed:7,confirmToken:live.confirmToken}).expect(409);
 });
+
+it('本地轮询中断后自动续查云端 task_id 并拉取成片，且支持手动 recover 接口恢复',async()=>{
+  write('工具/HappyWan视频生成客户端.py','# HappyWan https://metaso.cn\n');
+  write('.env','METASO_API_KEY=real_test_key\n');
+  const fetchSpy = vi.spyOn(globalThis,'fetch').mockImplementation(async ()=>new Response(mp4,{status:200}));
+  try {
+    let statusCalls = 0;
+    mockSpawn((proc,args)=>{
+      if (args.includes('--dry-run')) { proc.stdout.write('[DRY-RUN] 2.0 MiB READY\n'); proc.emit('close',0); return; }
+      if (args[1]==='estimate') { proc.stdout.write('预估积分: 12\n'); proc.emit('close',0); return; }
+      if (args[1]==='run') {
+        proc.stdout.write('[SUBMIT] task_id = remote-recover-1\n');
+        proc.emit('close',1); // 模拟网络抖动导致本地轮询退出
+        return;
+      }
+      if (args[1]==='status') {
+        statusCalls++;
+        proc.stdout.write(JSON.stringify({task:{id:'remote-recover-1',status:'succeeded',resolution:'720p',duration:4,
+          content:{url:'https://files.metaso.cn/mock/video.mp4'},usage:{total_seconds:4}}}));
+        proc.emit('close',0);
+      }
+    });
+    const est = (await estimate().expect(200)).body.data;
+    const started = (await run({happywanResolution:'720p',happywanSeed:17,confirmToken:est.confirmToken}).expect(200)).body.data;
+    const sse = await stream(started.runId);
+    expect(sse.text).toContain('"status":"completed"');
+    expect(statusCalls).toBe(1);
+    expect(fs.existsSync(file(videoDir+'/任务03_镜01_720p.mp4'))).toBe(true);
+
+    // 验证手动 recover 接口：先返回 running，再返回 succeeded 并归档
+    const manualRunId = 'manual-recover-run';
+    const jobDir = path.join(data,'projects',projectId,'happywan-jobs',manualRunId);
+    fs.mkdirSync(jobDir,{recursive:true});
+    fs.writeFileSync(path.join(jobDir,'job.json'),JSON.stringify({
+      runId:manualRunId,projectId,seasonId,episodeId,episodeKey:'S01E01',step:5,stageCode:'4B',mode:'cli',
+      taskKind:'video_gen',happywanTaskNo:taskNo,remoteTaskId:'remote-manual-2',resolution:'480p',shotLabel:'镜01',
+      nonSandboxedCli:true,status:'failed',startedAt:new Date().toISOString()
+    }));
+    let manualPhase = 0;
+    mockSpawn((proc,args)=>{
+      if (args[1]==='status') {
+        manualPhase++;
+        proc.stdout.write(JSON.stringify({task:{id:'remote-manual-2',
+          status:manualPhase===1 ? 'running' : 'succeeded',estimated_remaining_seconds:manualPhase===1 ? 25 : 0,
+          resolution:'480p',duration:3,content:manualPhase===1 ? {} : {url:'https://files.metaso.cn/mock/v2.mp4'}}}));
+        proc.emit('close',0);
+      }
+    });
+    const r1 = (await api.post(episode+'/happywan/recover').send({runId:manualRunId}).expect(200)).body.data;
+    expect(r1).toMatchObject({recovered:false,remoteStatus:'running',estimatedRemainingSec:25});
+    const r2 = (await api.post(episode+'/happywan/recover').send({runId:manualRunId}).expect(200)).body.data;
+    expect(r2).toMatchObject({recovered:true,remoteStatus:'succeeded'});
+    expect(fs.existsSync(file(videoDir+'/任务01_镜01_480p.mp4'))).toBe(false);
+    expect(fs.existsSync(file(videoDir+'/任务03_镜01_480p.mp4'))).toBe(true);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

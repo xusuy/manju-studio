@@ -16,6 +16,7 @@ import type {
   FileWritePayload,
   FileWriteReq,
   HappyWanEstimateResult,
+  HappyWanRecoverResult,
   HappyWanValidationReport,
   MediaVersionManifest,
   MountPlan,
@@ -349,6 +350,20 @@ export const api = {
   ) =>
     apiFetch<HappyWanEstimateResult>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/happywan/estimate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  recoverHappyWan: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: { runId: string }
+  ) =>
+    apiFetch<HappyWanRecoverResult>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/happywan/recover`,
       {
         method: 'POST',
         body: JSON.stringify(body),

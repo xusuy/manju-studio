@@ -3,10 +3,11 @@ import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import type { AgentRunRecord, HappyWanEstimateResult, HappyWanValidationReport, StartAgentRunReq } from '@manju/shared';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { AgentRunRecord, HappyWanEstimateResult, HappyWanRecoverResult, HappyWanValidationReport, StartAgentRunReq } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
-import { ApiError, requireInput } from '../errors.js';
-import { resolveSafeProjectPath } from '../security/pathGuard.js';
+import { ApiError, found, requireInput } from '../errors.js';
+import { checkSegment, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { list, sha256 } from '../domain/files.js';
 import { taskHeadings } from '../validators/happywanValidator.js';
 import { commitGeneratedVersion, mediaTarget } from '../domain/mediaVersions.js';
@@ -173,16 +174,113 @@ export function confirmHappywanTask(ep:Episode,input:StartAgentRunReq) {
   return job;
 }
 
-export function saveHappywanJob(record:AgentRunRecord,{resolution,seed}:HappyWanEstimateResult) {
+export function saveHappywanJob(record:AgentRunRecord,{resolution,seed,shotLabel}:{resolution:string;seed?:number;shotLabel?:string}) {
   const file = path.join(DATA_ROOT,'projects',record.projectId,'happywan-jobs',record.runId,'job.json');
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  fs.writeFileSync(file+'.tmp',JSON.stringify({...record,resolution,seed},null,2));
+  fs.writeFileSync(file+'.tmp',JSON.stringify({...record,resolution,seed,shotLabel},null,2));
   fs.renameSync(file+'.tmp',file);
+}
+
+interface RemoteStatus {
+  status: HappyWanRecoverResult['remoteStatus'];
+  downloadUrl?: string;
+  estimatedRemainingSec?: number;
+  durationSec?: number;
+  resolution?: string;
+  usage?: Record<string,unknown>;
+}
+
+async function queryRemoteStatus(ep:Episode,remoteTaskId:string,signal?:AbortSignal):Promise<RemoteStatus> {
+  const script = resolveSafeProjectPath(ep.root,'工具/HappyWan视频生成客户端.py');
+  requireInput(fs.lstatSync(script,{throwIfNoEntry:false})?.isFile()===true,'未找到 HappyWan 客户端');
+  const header = fs.readFileSync(script,'utf8').slice(0,400);
+  requireInput(header.includes('HappyWan') && header.includes('metaso.cn'),'HappyWan 客户端标识不符');
+  const chunks:string[]=[];
+  const child = spawn('python',[script,'status',remoteTaskId],{cwd:ep.root,windowsHide:true,
+    env:{...process.env,PYTHONIOENCODING:'utf-8',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']});
+  const stop = ()=>child.kill();
+  signal?.addEventListener('abort',stop,{once:true});
+  try {
+    const code = await new Promise<number|null>((resolve,reject)=>{
+      child.once('error',()=>reject(new ApiError(400,'BAD_REQUEST','无法查询云端任务状态')));
+      child.once('close',resolve);
+      child.stdout.setEncoding('utf8').on('data',chunk=>chunks.push(chunk));
+      child.stderr.resume();
+    });
+    if (code!==0) throw new Error('云端状态查询失败');
+  } finally {
+    signal?.removeEventListener('abort',stop);
+  }
+  const raw = chunks.join('').trim();
+  const start = raw.indexOf('{');
+  requireInput(start>=0,'云端状态响应格式异常');
+  const parsed = JSON.parse(raw.slice(start)) as {task?:Record<string,unknown>};
+  const task = parsed.task ?? {};
+  const rawStatus = String(task.status ?? 'unknown').toLowerCase();
+  const status:RemoteStatus['status'] = rawStatus==='running' || rawStatus==='queued' || rawStatus==='succeeded' ||
+    rawStatus==='failed' || rawStatus==='cancelled' ? rawStatus : 'unknown';
+  const content = (task.content && typeof task.content==='object' ? task.content : {}) as Record<string,unknown>;
+  const downloadUrl = typeof content.url==='string' && /^https:\/\//i.test(content.url) ? content.url : undefined;
+  const remaining = typeof task.estimated_remaining_seconds==='number' ? task.estimated_remaining_seconds : undefined;
+  return {status,downloadUrl,estimatedRemainingSec:remaining,
+    durationSec:typeof task.duration==='number' ? task.duration : undefined,
+    resolution:typeof task.resolution==='string' ? task.resolution.toLowerCase() : undefined,
+    usage:task.usage && typeof task.usage==='object' ? task.usage as Record<string,unknown> : undefined};
+}
+
+async function downloadAndCommitRemote(ep:Episode,params:{
+  taskNo:string;remoteTaskId:string;resolution:string;shotLabel?:string;seed?:number;downloadUrl:string;
+  durationSec?:number;usage?:Record<string,unknown>;
+},signal?:AbortSignal) {
+  const resp = await fetch(params.downloadUrl,{signal});
+  if (!resp.ok) throw new Error('下载云端成片失败（HTTP '+resp.status+'）');
+  const bytes = Buffer.from(await resp.arrayBuffer());
+  const safeShot = (params.shotLabel ?? '').replace(/[\\/:*?"<>|\s]+/g,'');
+  const name = safeShot ? `任务${params.taskNo}_${safeShot}_${params.resolution}.mp4` : `任务${params.taskNo}_${params.resolution}.mp4`;
+  return withProjectLock(ep.detail.projectId,()=>{
+    const t = mediaTarget(ep.detail.projectId,ep.episodeDir+'/视频底片/'+name);
+    requireInput(t.taskNo===params.taskNo);
+    return commitGeneratedVersion(t,bytes,{source:'happywan',seed:params.seed,resolution:params.resolution,
+      durationSec:params.durationSec,
+      meta:{task_id:params.remoteTaskId,shot_label:params.shotLabel,resolution:params.resolution,
+        duration:params.durationSec,seed:params.seed,status:'succeeded',output_file:name,usage:params.usage}});
+  });
+}
+
+export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<string,AgentRunRecord>):Promise<HappyWanRecoverResult> {
+  checkSegment(runId);
+  const jobFile = path.join(DATA_ROOT,'projects',ep.detail.projectId,'happywan-jobs',runId,'job.json');
+  if (!fs.existsSync(jobFile)) throw found(undefined);
+  const job = JSON.parse(fs.readFileSync(jobFile,'utf8')) as AgentRunRecord & {resolution?:string;seed?:number;shotLabel?:string};
+  requireInput(job.seasonId===ep.detail.seasonId && job.episodeId===ep.detail.episodeId &&
+    typeof job.remoteTaskId==='string' && typeof job.happywanTaskNo==='string','该记录缺少可恢复的云端任务号');
+  const remote = await queryRemoteStatus(ep,job.remoteTaskId);
+  if (remote.status==='succeeded') {
+    requireInput(remote.downloadUrl,'云端任务已完成但未返回下载地址');
+    const res = remote.resolution ?? job.resolution ?? '720p';
+    const manifest = await downloadAndCommitRemote(ep,{
+      taskNo:job.happywanTaskNo,remoteTaskId:job.remoteTaskId,resolution:res,shotLabel:job.shotLabel,
+      seed:job.seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
+    });
+    const updated:AgentRunRecord = {...job,status:'completed',exitCode:0,errorMessage:undefined,endedAt:new Date().toISOString()};
+    saveHappywanJob(updated,{resolution:res,seed:job.seed,shotLabel:job.shotLabel});
+    saveRun(updated);
+    records?.set(runId,updated);
+    return {runId,remoteTaskId:job.remoteTaskId,taskNo:job.happywanTaskNo,remoteStatus:'succeeded',
+      estimatedRemainingSec:0,recovered:true,message:'已从云端拉取成片并归档为当前生效版本',manifest};
+  }
+  const msg = remote.status==='running' || remote.status==='queued'
+    ? `云端仍在渲染中${remote.estimatedRemainingSec ? `（预计还剩约 ${remote.estimatedRemainingSec} 秒）` : ''}，请稍后再点拉取`
+    : remote.status==='failed' || remote.status==='cancelled'
+      ? `云端任务已终止（${remote.status}）`
+      : '暂无法确认云端状态，请稍后重试';
+  return {runId,remoteTaskId:job.remoteTaskId,taskNo:job.happywanTaskNo,remoteStatus:remote.status,
+    estimatedRemainingSec:remote.estimatedRemainingSec,recovered:false,message:msg};
 }
 
 export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRecord,signal:AbortSignal,
   progress:(message:string)=>void,stderr:(message:string)=>void) {
-  const {taskNo,seed,resolution} = job.result;
+  const {taskNo,seed,resolution,shotLabel} = job.result;
   if (record.mode==='dry-run') {
     record.exitCode=(await preflight(ep,job,signal)) ?? undefined;
     progress(job.result.summary);
@@ -219,6 +317,43 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
       const bytes = fs.readFileSync(resolveSafeProjectPath(dir,name));
       commitGeneratedVersion(t,bytes,{source:'happywan',seed,resolution,meta:{...meta,output_file:name}});
     });
+    return;
+  }
+  // 若已拿到云端 task_id 但本地轮询因网络抖动意外退出，自动容错续查直到出片并下载
+  if (!signal.aborted && record.remoteTaskId) {
+    progress(`本地轮询连接中断，正在自动续查云端任务 ${record.remoteTaskId}…`);
+    let consecutiveErrors = 0;
+    for (let attempt=0; attempt<90 && !signal.aborted; attempt++) {
+      try {
+        const remote = await queryRemoteStatus(ep,record.remoteTaskId,signal);
+        consecutiveErrors = 0;
+        if (remote.status==='succeeded' && remote.downloadUrl) {
+          progress('云端渲染完成，正在下载成片并归档…');
+          await downloadAndCommitRemote(ep,{
+            taskNo,remoteTaskId:record.remoteTaskId,resolution:remote.resolution ?? resolution,
+            shotLabel,seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
+          },signal);
+          record.exitCode = 0;
+          saveHappywanJob(record,job.result);
+          return;
+        }
+        if (remote.status==='failed' || remote.status==='cancelled') {
+          throw new Error(`云端任务已终止（${remote.status}）`);
+        }
+        progress(remote.estimatedRemainingSec
+          ? `云端渲染中（预计还剩约 ${remote.estimatedRemainingSec} 秒）…`
+          : `云端渲染中（status=${remote.status}）…`);
+      } catch (err) {
+        if (signal.aborted) break;
+        if (err instanceof Error && err.message.startsWith('云端任务已终止')) throw err;
+        if (++consecutiveErrors >= 5) {
+          stderr(`云端状态连续 5 次查询失败，保留任务号 ${record.remoteTaskId}，稍后可在历史记录点击「拉取成片」`);
+          throw new Error(`轮询续查中断（已保留云端任务号 ${record.remoteTaskId}，请勿重复提交，稍后点拉取成片）`);
+        }
+        progress(`网络波动，正在第 ${consecutiveErrors} 次自动重试续查…`);
+      }
+      await delay(8000,undefined,{signal}).catch(()=>{});
+    }
   }
   if (signal.aborted) stderr('已停止本地轮询，若远端任务已创建（task_id）请以远端状态为准');
   else requireInput(code===0,'HappyWan 视频生成失败');

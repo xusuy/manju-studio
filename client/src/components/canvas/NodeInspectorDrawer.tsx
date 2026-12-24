@@ -231,6 +231,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [validatingHw, setValidatingHw] = useState(false);
   const [validatingSb, setValidatingSb] = useState(false);
   const [markingStep, setMarkingStep] = useState<StepNumber | null>(null);
+  const [recoveringRunId, setRecoveringRunId] = useState<string | null>(null);
 
   // AI tab state
   const [aiStep, setAiStep] = useState<StepNumber>(1);
@@ -471,6 +472,34 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       });
     } finally {
       setMarkingStep(null);
+    }
+  };
+
+  const handleRecoverRemote = async (run: AgentRunRecord) => {
+    if (recoveringRunId) return;
+    setRecoveringRunId(run.runId);
+    try {
+      const res = await api.recoverHappyWan(projectId, seasonId, episode.episodeId, {
+        runId: run.runId,
+      });
+      pushToast({
+        tone: res.recovered ? 'success' : res.remoteStatus === 'failed' || res.remoteStatus === 'cancelled' ? 'error' : 'info',
+        title: res.recovered ? `任务 ${res.taskNo} 成片已拉取归档` : `云端状态：${res.remoteStatus}`,
+        description: res.message,
+      });
+      if (res.recovered) {
+        onBumpMediaRefresh();
+        onLoadRuns();
+        await onRefreshEpisode();
+      }
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '查询云端任务失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setRecoveringRunId(null);
     }
   };
 
@@ -1823,38 +1852,55 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               ) : (
                 <div className="max-h-44 space-y-1.5 overflow-y-auto scrollbar-thin">
                   {aiRuns.slice(0, 12).map((r) => (
-                    <button
+                    <div
                       key={r.runId}
-                      type="button"
-                      onClick={() => {
-                        setRawLogsOpen(true);
-                        onSelectHistoryRun(r);
-                      }}
                       className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition',
+                        'rounded border px-2.5 py-1.5 text-xs transition',
                         aiActiveRun?.runId === r.runId
                           ? 'border-[#e2b354]/55 bg-[#e2b354]/10'
                           : 'border-transparent bg-[#0b0c10] hover:border-white/[0.14]'
                       )}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-zinc-200">
-                          Step {r.step} · {r.engineLabel || (r.taskKind === 'image_gen' ? 'Codex 生图' : r.taskKind === 'video_gen' ? 'HappyWan' : 'AI')}
-                        </div>
-                        <div className="truncate font-mono text-xs text-zinc-400">
-                          {formatTimeAgo(r.startedAt)}
-                          {r.remoteTaskId ? ` · task_id:${r.remoteTaskId}` : ''}
-                        </div>
-                      </div>
-                      <span
-                        className={cn(
-                          'shrink-0 rounded border px-1.5 py-0.5 text-xs',
-                          statusDisplay(r.status).className
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRawLogsOpen(true);
+                          onSelectHistoryRun(r);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 text-left"
                       >
-                        {statusDisplay(r.status).label}
-                      </span>
-                    </button>
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-zinc-200">
+                            Step {r.step} · {r.engineLabel || (r.taskKind === 'image_gen' ? 'Codex 生图' : r.taskKind === 'video_gen' ? 'HappyWan' : 'AI')}
+                          </div>
+                          <div className="truncate font-mono text-xs text-zinc-400">
+                            {formatTimeAgo(r.startedAt)}
+                            {r.remoteTaskId ? ` · task_id:${r.remoteTaskId}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            'shrink-0 rounded border px-1.5 py-0.5 text-xs',
+                            statusDisplay(r.status).className
+                          )}
+                        >
+                          {statusDisplay(r.status).label}
+                        </span>
+                      </button>
+                      {r.remoteTaskId && r.status !== 'completed' && (
+                        <div className="mt-1.5 flex justify-end border-t border-white/[0.06] pt-1.5">
+                          <button
+                            type="button"
+                            disabled={recoveringRunId === r.runId}
+                            onClick={() => void handleRecoverRemote(r)}
+                            className="inline-flex items-center gap-1 rounded border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2 py-0.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-50"
+                          >
+                            <RefreshCw className={cn('h-3 w-3', recoveringRunId === r.runId && 'animate-spin')} />
+                            {recoveringRunId === r.runId ? '查询云端中…' : '查云端进度 / 拉取成片'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
               )}

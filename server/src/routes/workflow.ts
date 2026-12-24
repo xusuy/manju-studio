@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { HappyWanValidationReport, StoryboardValidationReport } from '@manju/shared';
 import { normalizeShot, taskHeadings } from '../validators/happywanValidator.js';
-import { estimateHappywanTask } from '../agents/happywanRunner.js';
+import { estimateHappywanTask, recoverHappywanJob } from '../agents/happywanRunner.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
 import { sha256 } from '../domain/files.js';
 import { Router } from 'express';
@@ -37,6 +37,13 @@ export function workflowRoutes(runner:Runner) {
     const {taskNo,resolution,seed,dryRunOnly} = req.body;
     requireInput(dryRunOnly===undefined || typeof dryRunOnly==='boolean');
     estimateHappywanTask(getEpisode(projectId,seasonId,episodeId),taskNo,resolution,seed,Boolean(dryRunOnly))
+      .then(data=>res.json({ok:true,data})).catch(next);
+  });
+  router.post(single+'/happywan/recover',(req,res,next)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    const {runId} = req.body;
+    requireInput(typeof runId==='string' && runId.trim());
+    recoverHappywanJob(getEpisode(projectId,seasonId,episodeId),runId.trim(),runner.records)
       .then(data=>res.json({ok:true,data})).catch(next);
   });
   router.patch(single+'/happywan/mapping',(req,res,next)=>{

@@ -378,6 +378,17 @@ export interface HappyWanEstimateResult {
   summary: string;
 }
 
+export interface HappyWanRecoverResult {
+  runId: string;
+  remoteTaskId: string;
+  taskNo: string;
+  remoteStatus: 'running' | 'queued' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
+  estimatedRemainingSec?: number;
+  recovered: boolean;
+  message: string;
+  manifest?: MediaVersionManifest;
+}
+
 export interface HappyWanTaskItem {
   shotNos: string[];
   promptText: string;

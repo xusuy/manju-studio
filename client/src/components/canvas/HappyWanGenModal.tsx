@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Film,
   Loader2,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   X,
   XCircle,
@@ -54,6 +57,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
     normalizeRes(initialResolution)
   );
   const [seedInput, setSeedInput] = useState<string>('');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [dryRun, setDryRun] = useState(false);
   const [estimate, setEstimate] = useState<HappyWanEstimateResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,6 +67,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
     if (!open) return;
     setResolution(normalizeRes(initialResolution));
     setSeedInput('');
+    setAdvancedOpen(false);
     setDryRun(false);
     setEstimate(null);
     setError(null);
@@ -210,31 +215,51 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
             </div>
           </div>
 
-          {/* Seed Input */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-zinc-300">随机种子（Seed）</span>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void runEstimate(resolution, hasValidSeedInput ? validSeed : undefined, dryRun)}
-                className="inline-flex items-center gap-1 text-xs text-[#7DD3FC] hover:underline disabled:opacity-50"
-              >
-                <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
-                重新预估
-              </button>
-            </div>
-            <input
-              type="number"
-              min={0}
-              value={seedInput}
-              onChange={(e) => setSeedInput(e.target.value)}
-              placeholder="默认采用服务端分配的随机种子"
-              className="w-full rounded-lg border border-white/[0.12] bg-[#0b0c10] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-[#E2B354]/60"
-            />
-            {seedModified && !dryRun && (
-              <div className="text-xs text-[#F5D08A]">
-                种子已修改，请点击「重新预估」按当前种子重新估价后生成
+          {/* Collapsible Advanced Seed Option (Auto-random by default) */}
+          <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0b0c10]">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((v) => !v)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs text-zinc-300 transition hover:bg-white/[0.03] hover:text-zinc-100"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" />
+                高级选项（默认自动随机抽卡，一般无需调整）
+              </span>
+              {advancedOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+              )}
+            </button>
+
+            {advancedOpen && (
+              <div className="space-y-2 border-t border-white/[0.08] p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-300">随机种子（Seed，用于控制画面变化与复现）</span>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void runEstimate(resolution, hasValidSeedInput ? validSeed : undefined, dryRun)}
+                    className="inline-flex items-center gap-1 text-xs text-[#7DD3FC] hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
+                    按此种子重估
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  value={seedInput}
+                  onChange={(e) => setSeedInput(e.target.value)}
+                  placeholder="默认自动分配随机种子"
+                  className="w-full rounded-lg border border-white/[0.12] bg-[#12141b] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-[#E2B354]/60"
+                />
+                {seedModified && !dryRun && (
+                  <div className="text-xs text-[#F5D08A]">
+                    种子已修改，请点击「按此种子重估」后生成
+                  </div>
+                )}
               </div>
             )}
           </div>
