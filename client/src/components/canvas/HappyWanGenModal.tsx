@@ -69,7 +69,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
   }, [open, taskNo, initialResolution]);
 
   const runEstimate = useCallback(
-    async (res: '480p' | '720p' | '1080p', explicitSeed?: number) => {
+    async (res: '480p' | '720p' | '1080p', explicitSeed?: number, dryRunOnly?: boolean) => {
       if (!projectId || !seasonId || !episodeId || !taskNo) return;
       setLoading(true);
       setError(null);
@@ -78,6 +78,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
           taskNo,
           resolution: res,
           seed: explicitSeed,
+          dryRunOnly: dryRunOnly || undefined,
         });
         setEstimate(result);
         setSeedInput(String(result.seed));
@@ -93,8 +94,8 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    void runEstimate(resolution);
-  }, [open, resolution, runEstimate]);
+    void runEstimate(resolution, undefined, dryRun);
+  }, [open, resolution, dryRun, runEstimate]);
 
   useEffect(() => {
     if (!open) return;
@@ -110,8 +111,11 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
 
   if (!open) return null;
 
-  const parsedSeed = Number(seedInput.trim());
-  const validSeed = Number.isInteger(parsedSeed) && parsedSeed >= 0 ? parsedSeed : estimate?.seed ?? 0;
+  const trimmedSeed = seedInput.trim();
+  const parsedSeed = Number(trimmedSeed);
+  const hasValidSeedInput = trimmedSeed !== '' && Number.isInteger(parsedSeed) && parsedSeed >= 0;
+  const validSeed = hasValidSeedInput ? parsedSeed : estimate?.seed ?? 0;
+  const seedModified = Boolean(estimate && hasValidSeedInput && validSeed !== estimate.seed);
 
   const canSubmitLive = Boolean(
     estimate &&
@@ -119,9 +123,10 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
       estimate.apiKeyConfigured &&
       estimate.ready &&
       estimate.confirmToken &&
+      !seedModified &&
       !loading
   );
-  const canSubmitDryRun = Boolean(estimate && estimate.scriptExists && !loading);
+  const canSubmitDryRun = Boolean((estimate?.scriptExists ?? false) && !loading);
   const canSubmit = dryRun ? canSubmitDryRun : canSubmitLive;
 
   const handleConfirm = () => {
@@ -212,7 +217,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void runEstimate(resolution)}
+                onClick={() => void runEstimate(resolution, hasValidSeedInput ? validSeed : undefined, dryRun)}
                 className="inline-flex items-center gap-1 text-xs text-[#7DD3FC] hover:underline disabled:opacity-50"
               >
                 <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
@@ -227,6 +232,11 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
               placeholder="默认采用服务端分配的随机种子"
               className="w-full rounded-lg border border-white/[0.12] bg-[#0b0c10] px-3 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-[#E2B354]/60"
             />
+            {seedModified && !dryRun && (
+              <div className="text-xs text-[#F5D08A]">
+                种子已修改，请点击「重新预估」按当前种子重新估价后生成
+              </div>
+            )}
           </div>
 
           {/* Estimate Result Card */}

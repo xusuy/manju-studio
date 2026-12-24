@@ -40,6 +40,8 @@ interface ScriptQaFusionViewProps {
   qaVerdict: 'pass' | 'fail' | 'pending';
   validating: boolean;
   settingsSaving: boolean;
+  dryRunPreview: boolean;
+  onDryRunPreviewChange: (val: boolean) => void;
   onEditContent: (relPath: string, nextContent: string) => void;
   onSaveFile: (relPath: string) => Promise<void>;
   onReloadFile: (relPath: string) => Promise<void>;
@@ -129,6 +131,8 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
   qaVerdict,
   validating,
   settingsSaving,
+  dryRunPreview,
+  onDryRunPreviewChange,
   onEditContent,
   onSaveFile,
   onReloadFile,
@@ -315,13 +319,23 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
               校验草稿
             </button>
 
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-200">
+              <input
+                type="checkbox"
+                checked={dryRunPreview}
+                onChange={(e) => onDryRunPreviewChange(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[#e2b354]"
+              />
+              <span>演练模式</span>
+            </label>
+
             <button
               type="button"
               onClick={() => onTriggerAiRewrite()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
             >
               <Wand2 className="h-3.5 w-3.5" />
-              AI 编剧生成/精修
+              {dryRunPreview ? '演练：AI 编剧生成' : 'AI 编剧生成/精修'}
             </button>
 
             <button
@@ -330,7 +344,7 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#e2b354] px-3 py-1.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              启动独立会话质检
+              {dryRunPreview ? '演练：独立质检' : '启动独立会话质检'}
             </button>
           </div>
         </div>
@@ -754,10 +768,15 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
             <button
               type="button"
               onClick={onSyncToCanvas}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/15 py-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25"
+              className={cn(
+                'flex w-full items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition',
+                qaVerdict === 'pass'
+                  ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'border-white/[0.14] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]'
+              )}
             >
               <ArrowRightCircle className="h-4 w-4" />
-              质检通过 → 同步至画布查看分镜
+              {qaVerdict === 'pass' ? '质检通过 → 同步至画布查看分镜' : '返回画布'}
             </button>
           </div>
         </div>

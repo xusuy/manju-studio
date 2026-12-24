@@ -102,6 +102,7 @@ export const EpisodeStudioPage: React.FC = () => {
   }>({ open: false, taskNo: '' });
 
   // Unified AI run state
+  const [dryRunPreview, setDryRunPreview] = useState(false);
   const [aiRuns, setAiRuns] = useState<AgentRunRecord[]>([]);
   const [aiActiveRun, setAiActiveRun] = useState<AgentRunRecord | null>(null);
   const [aiEvents, setAiEvents] = useState<AgentStreamEvent[]>([]);
@@ -780,15 +781,110 @@ export const EpisodeStudioPage: React.FC = () => {
       .join(' ');
   }, [beatRelPath, files]);
 
+  const handleValidateStoryboardDraft = useCallback(async () => {
+    if (!episode) return;
+    const sbRel = episode.steps.find((s) => s.step === 4)?.primaryFileRelPath ?? '';
+    const content = sbRel ? filesRef.current[sbRel]?.content : undefined;
+    try {
+      const report = await api.validateStoryboard(projectId, seasonId, episode.episodeId, {
+        content: content || undefined,
+      });
+      setStoryboardReport(report);
+      pushToast({
+        tone: report.passed ? 'success' : 'warn',
+        title: report.passed
+          ? `分镜校验通过（共 ${report.shotCount} 镜）`
+          : `分镜校验发现 ${report.issues.length} 项问题`,
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '分镜校验失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    }
+  }, [episode, projectId, seasonId, pushToast]);
+
+  const handleValidateHappyWanDraft = useCallback(async () => {
+    if (!episode) return;
+    const hwRel = episode.steps.find((s) => s.step === 5)?.primaryFileRelPath ?? '';
+    const content = hwRel ? filesRef.current[hwRel]?.content : undefined;
+    try {
+      const report = await api.validateHappyWan(projectId, seasonId, episode.episodeId, {
+        content: content || undefined,
+      });
+      setHappywanReport(report);
+      pushToast({
+        tone: report.passed ? 'success' : 'warn',
+        title: report.passed
+          ? 'HappyWan 8 项门禁校验全部通过'
+          : 'HappyWan 门禁校验存在待处理项',
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'HappyWan 校验失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    }
+  }, [episode, projectId, seasonId, pushToast]);
+
+  const handleSelectHistoryRun = useCallback(
+    (run: AgentRunRecord) => {
+      unsubRef.current?.();
+      setAiActiveRun(run);
+      setAiEvents([]);
+      setAiProgress(null);
+      setAiStreaming(run.status === 'running');
+      unsubRef.current = subscribeAgentRunStream(run.runId, {
+        onEvent: (ev) => {
+          setAiEvents((prev) => [...prev.slice(-1500), ev]);
+          if (ev.type === 'progress') setAiProgress(ev.data);
+          if (ev.type === 'done') {
+            setAiStreaming(false);
+            setAiActiveRun((prev) =>
+              prev && prev.runId === run.runId
+                ? { ...prev, status: ev.data.status, durationMs: ev.data.durationMs }
+                : prev
+            );
+          }
+        },
+        onError: () => setAiStreaming(false),
+      });
+    },
+    []
+  );
+
+  // Auto-restore SSE subscription if episode.activeRunId exists after load
+  useEffect(() => {
+    const activeRunId = episode?.activeRunId;
+    if (!activeRunId || aiStreaming || aiActiveRun?.runId === activeRunId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await api.listAgentRuns({ projectId, episodeKey: episode?.episodeKey });
+        if (cancelled) return;
+        setAiRuns(list);
+        const found = list.find((r) => r.runId === activeRunId);
+        if (found) {
+          handleSelectHistoryRun(found);
+        }
+      } catch {
+        // ignore restore error
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [episode?.activeRunId, episode?.episodeKey, projectId, aiStreaming, aiActiveRun?.runId, handleSelectHistoryRun]);
+
   const qaVerdict = useMemo<'pass' | 'fail' | 'pending'>(() => {
     const step3 = episode?.steps.find((s) => s.step === 3);
     if (!step3?.fileExists) return 'pending';
+    if (episode?.circuitBreakerTripped || step3.validationStatus === 'fail') return 'fail';
     if (step3.validationStatus === 'pass') return 'pass';
-    if (step3.validationStatus === 'fail' || episode?.circuitBreakerTripped) return 'fail';
-    if (scriptReport && !scriptReport.passed) return 'fail';
-    if (scriptReport && scriptReport.passed) return 'pass';
     return 'pending';
-  }, [episode, scriptReport]);
+  }, [episode]);
 
   const qaIssueCount = scriptReport?.issues.length ?? 0;
   const hasMultipleSeasons = (project?.seasons.length ?? 0) > 1;
@@ -1102,6 +1198,8 @@ export const EpisodeStudioPage: React.FC = () => {
             onRefreshEpisode={refreshEpisodeOnly}
             onRefreshAssets={refreshAssets}
             onRefreshReports={() => refreshReports()}
+            onValidateStoryboard={handleValidateStoryboardDraft}
+            onValidateHappyWan={handleValidateHappyWanDraft}
             onReloadFile={(p) => loadFileIntoBuffer(p, true)}
             onOpenFileModal={handleOpenFileModal}
             onOpenScriptQaView={() => setViewMode('script-qa')}
@@ -1112,6 +1210,8 @@ export const EpisodeStudioPage: React.FC = () => {
             onCreateOrEnterNextEpisode={handleCreateOrEnterNextEpisode}
             mappingPreview={mappingPreview}
             onMappingPreviewChange={setMappingPreview}
+            dryRunPreview={dryRunPreview}
+            onDryRunPreviewChange={setDryRunPreview}
             aiStreaming={aiStreaming}
             aiActiveRun={aiActiveRun}
             aiProgress={aiProgress}
@@ -1119,7 +1219,8 @@ export const EpisodeStudioPage: React.FC = () => {
             aiRuns={aiRuns}
             onStartAiRun={handleStartAiRun}
             onCancelAiRun={() => void handleCancelAiRun()}
-            onLoadRuns={() => void loadRuns()}
+            onLoadRuns={loadRuns}
+            onSelectHistoryRun={handleSelectHistoryRun}
             mediaRefreshKey={mediaRefreshKey}
             onBumpMediaRefresh={() => setMediaRefreshKey((k) => k + 1)}
           />
@@ -1135,6 +1236,8 @@ export const EpisodeStudioPage: React.FC = () => {
           qaVerdict={qaVerdict}
           validating={validatingScript}
           settingsSaving={settingsSaving}
+          dryRunPreview={dryRunPreview}
+          onDryRunPreviewChange={setDryRunPreview}
           onEditContent={handleEditContent}
           onSaveFile={handleSaveFile}
           onReloadFile={(p) => loadFileIntoBuffer(p, true)}
@@ -1143,12 +1246,12 @@ export const EpisodeStudioPage: React.FC = () => {
           onTriggerAiRewrite={(instruction) => {
             setInspectorTab('ai');
             setInspectorOpen(true);
-            void handleStartAiRun({ step: 2, userInstruction: instruction });
+            void handleStartAiRun({ step: 2, dryRun: dryRunPreview, userInstruction: instruction });
           }}
           onTriggerAiQa={() => {
             setInspectorTab('ai');
             setInspectorOpen(true);
-            void handleStartAiRun({ step: 3 });
+            void handleStartAiRun({ step: 3, dryRun: dryRunPreview });
           }}
           onRefreshEpisode={refreshEpisodeOnly}
           onSyncToCanvas={() => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -143,6 +143,8 @@ interface NodeInspectorDrawerProps {
   onRefreshEpisode: () => Promise<void>;
   onRefreshAssets: () => Promise<void>;
   onRefreshReports: () => Promise<void>;
+  onValidateStoryboard: () => Promise<void>;
+  onValidateHappyWan: () => Promise<void>;
   onReloadFile: (relPath: string) => Promise<void>;
   onOpenFileModal: (title: string, relPath: string, initialMode?: 'visual' | 'source') => void;
   onOpenScriptQaView: () => void;
@@ -153,6 +155,8 @@ interface NodeInspectorDrawerProps {
   mappingPreview: { taskNo: string; shotNos: string[] } | null;
   onMappingPreviewChange: (preview: { taskNo: string; shotNos: string[] } | null) => void;
   // Unified AI run controls
+  dryRunPreview: boolean;
+  onDryRunPreviewChange: (val: boolean) => void;
   aiStreaming: boolean;
   aiActiveRun: AgentRunRecord | null;
   aiProgress: AgentProgressPayload | null;
@@ -167,6 +171,7 @@ interface NodeInspectorDrawerProps {
   }) => void;
   onCancelAiRun: () => void;
   onLoadRuns: () => void;
+  onSelectHistoryRun: (run: AgentRunRecord) => void;
   mediaRefreshKey: number;
   onBumpMediaRefresh: () => void;
 }
@@ -190,6 +195,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onRefreshEpisode,
   onRefreshAssets,
   onRefreshReports,
+  onValidateStoryboard: onValidateStoryboardProp,
+  onValidateHappyWan: onValidateHappyWanProp,
   onReloadFile,
   onOpenFileModal,
   onOpenScriptQaView,
@@ -198,6 +205,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onCreateOrEnterNextEpisode,
   mappingPreview,
   onMappingPreviewChange,
+  dryRunPreview,
+  onDryRunPreviewChange,
   aiStreaming,
   aiActiveRun,
   aiProgress,
@@ -206,6 +215,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onStartAiRun,
   onCancelAiRun,
   onLoadRuns,
+  onSelectHistoryRun,
   mediaRefreshKey,
   onBumpMediaRefresh,
 }) => {
@@ -224,12 +234,14 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
   // AI tab state
   const [aiStep, setAiStep] = useState<StepNumber>(1);
-  const [dryRunPreview, setDryRunPreview] = useState(false);
   const [aiInstruction, setAiInstruction] = useState('');
   const [rawLogsOpen, setRawLogsOpen] = useState(false);
   const [mountPlan, setMountPlan] = useState<MountPlan | null>(null);
   const [mountLoading, setMountLoading] = useState(false);
   const [nowTs, setNowTs] = useState(() => Date.now());
+  const [openGateId, setOpenGateId] = useState<number | null>(null);
+  const [videoMetaOpen, setVideoMetaOpen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (!aiStreaming) return;
@@ -393,6 +405,14 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
   const handleSaveMapping = async (taskNo: string, shotNos: string[]) => {
     const hwBuf = hwRelPath ? filesMap[hwRelPath] : undefined;
+    if (hwBuf && hwBuf.content !== hwBuf.savedContent) {
+      pushToast({
+        tone: 'warn',
+        title: '提示词源码存在未保存修改',
+        description: '请先保存或放弃草稿后再调整映射，以免覆盖丢失改动。',
+      });
+      return;
+    }
     if (!hwBuf?.sha256) {
       pushToast({ tone: 'warn', title: '提示词校验信息未加载，请先打开源码刷新' });
       return;
@@ -457,8 +477,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const handleValidateStoryboard = async () => {
     setValidatingSb(true);
     try {
-      await onRefreshReports();
-      pushToast({ tone: 'success', title: '分镜表已重新解析校验' });
+      await onValidateStoryboardProp();
     } finally {
       setValidatingSb(false);
     }
@@ -467,8 +486,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const handleValidateHappyWan = async () => {
     setValidatingHw(true);
     try {
-      await onRefreshReports();
-      pushToast({ tone: 'success', title: '已刷新 HappyWan 8 项门禁校验' });
+      await onValidateHappyWanProp();
     } finally {
       setValidatingHw(false);
     }
@@ -883,6 +901,19 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               校验
             </button>
           </div>
+
+          {storyboardReport && storyboardReport.issues.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-[#e2b354]/35 bg-[#e2b354]/[0.08] p-3 text-xs text-[#f2d898]">
+              <div className="font-semibold">分镜校验问题（{storyboardReport.issues.length}）</div>
+              <ul className="space-y-1 leading-relaxed">
+                {storyboardReport.issues.map((iss, idx) => (
+                  <li key={`${iss.rule}-${idx}`}>
+                    <span className="font-mono">[{iss.rule}]</span> {iss.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       );
     }
@@ -1056,28 +1087,42 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 </button>
               </div>
               <div className="space-y-1">
-                {happywanReport.gates.map((g) => (
-                  <div
-                    key={g.id}
-                    className="flex items-center justify-between gap-2 rounded bg-[#0b0c10] px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="truncate text-zinc-200">
-                      G{g.id} {g.name}
-                    </span>
-                    <span
-                      className={cn(
-                        'shrink-0 font-mono font-semibold',
-                        g.status === 'pass'
-                          ? 'text-[#6EE7B7]'
-                          : g.status === 'warn'
-                          ? 'text-[#edd08a]'
-                          : 'text-[#FCA5A5]'
+                {happywanReport.gates.map((g) => {
+                  const isOpen = openGateId === g.id;
+                  const hasDetails = g.details.length > 0;
+                  return (
+                    <div key={g.id} className="rounded bg-[#0b0c10]">
+                      <button
+                        type="button"
+                        onClick={() => hasDetails && setOpenGateId(isOpen ? null : g.id)}
+                        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs"
+                      >
+                        <span className="truncate text-zinc-200">
+                          G{g.id} {g.name}
+                        </span>
+                        <span
+                          className={cn(
+                            'shrink-0 font-mono font-semibold',
+                            g.status === 'pass'
+                              ? 'text-[#6EE7B7]'
+                              : g.status === 'warn'
+                              ? 'text-[#edd08a]'
+                              : 'text-[#FCA5A5]'
+                          )}
+                        >
+                          {g.status === 'pass' ? 'PASS' : g.status === 'warn' ? 'WARN' : 'FAIL'}
+                        </span>
+                      </button>
+                      {(isOpen || (g.status !== 'pass' && hasDetails)) && (
+                        <ul className="space-y-0.5 border-t border-white/[0.06] px-2.5 py-1.5 font-mono text-xs leading-relaxed text-zinc-300">
+                          {g.details.map((d, i) => (
+                            <li key={i}>• {d}</li>
+                          ))}
+                        </ul>
                       )}
-                    >
-                      {g.status === 'pass' ? 'PASS' : g.status === 'warn' ? 'WARN' : 'FAIL'}
-                    </span>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1118,35 +1163,92 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
           {/* Real video player */}
           {selectedVideoTask.videoUrl ? (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <video
+                ref={videoRef}
                 key={selectedVideoTask.videoUrl}
                 controls
                 poster={selectedVideoTask.videoPosterUrl}
                 src={selectedVideoTask.videoUrl}
                 className="aspect-[16/9] w-full rounded-xl border border-white/[0.12] bg-black"
               />
-              {/* Clickable shot segment lineage */}
-              {assignedShots.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-zinc-400">来源分镜：</span>
-                  {assignedShots.map((sn) => (
-                    <button
-                      key={sn}
-                      type="button"
-                      onClick={() => onSelectNode(shotNodeId(sn))}
-                      className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-sky-500/20"
-                    >
-                      {sn}
-                    </button>
-                  ))}
+              {/* Clickable shot duration segment bar (seeks videoRef) */}
+              {assignedShots.length > 0 && (() => {
+                const segs: Array<{ sn: string; startSec: number; dur: number }> = [];
+                let acc = 0;
+                for (const sn of assignedShots) {
+                  const matched = shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(sn));
+                  const dur = matched?.durationSec || 1;
+                  segs.push({ sn, startSec: Math.round(acc * 10) / 10, dur });
+                  acc += dur;
+                }
+                const total = acc || 1;
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-white/[0.06]">
+                      {segs.map((seg, idx) => (
+                        <button
+                          key={seg.sn}
+                          type="button"
+                          title={`跳转到 ${seg.sn}（${seg.startSec}s）`}
+                          onClick={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = seg.startSec;
+                              void videoRef.current.play().catch(() => {});
+                            }
+                          }}
+                          className={cn(
+                            'h-full transition hover:brightness-125',
+                            idx % 3 === 0
+                              ? 'bg-[#38bdf8]/80'
+                              : idx % 3 === 1
+                              ? 'bg-[#e2b354]/80'
+                              : 'bg-[#34d399]/80'
+                          )}
+                          style={{ width: `${(seg.dur / total) * 100}%` }}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-zinc-400">来源分镜：</span>
+                      {segs.map((seg) => (
+                        <button
+                          key={seg.sn}
+                          type="button"
+                          onClick={() => onSelectNode(shotNodeId(seg.sn))}
+                          className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-sky-500/20"
+                        >
+                          {seg.sn} ({seg.startSec}s)
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => onSelectNode(promptNodeId(selectedVideoTask.taskNo))}
+                        className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-xs text-amber-300 hover:bg-amber-500/20"
+                      >
+                        提示词任务{selectedVideoTask.taskNo}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Collapsible raw videoMeta */}
+              {selectedVideoTask.videoMeta && Object.keys(selectedVideoTask.videoMeta).length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#11131a]">
                   <button
                     type="button"
-                    onClick={() => onSelectNode(promptNodeId(selectedVideoTask.taskNo))}
-                    className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-xs text-amber-300 hover:bg-amber-500/20"
+                    onClick={() => setVideoMetaOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-xs text-zinc-300 hover:bg-white/[0.03]"
                   >
-                    提示词任务{selectedVideoTask.taskNo}
+                    <span>原始视频元数据（videoMeta）</span>
+                    {videoMetaOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
+                  {videoMetaOpen && (
+                    <pre className="max-h-40 overflow-auto border-t border-white/[0.08] bg-[#07080b] p-2.5 font-mono text-xs text-zinc-300 scrollbar-thin">
+                      {JSON.stringify(selectedVideoTask.videoMeta, null, 2)}
+                    </pre>
+                  )}
                 </div>
               )}
             </div>
@@ -1337,6 +1439,36 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <span>{episode.nextEpisodeId ? '进入下一集' : '开启下一集生产'}</span>
             <ArrowRight className="h-4 w-4" />
           </button>
+
+          {looseVideoClips.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+              <div className="text-xs font-semibold text-zinc-200">
+                本集未关联任务的散落底片（{looseVideoClips.length}）
+              </div>
+              <div className="space-y-1.5">
+                {looseVideoClips.map((clip) => (
+                  <button
+                    key={clip.id}
+                    type="button"
+                    onClick={() =>
+                      onOpenLightbox({
+                        kind: 'video',
+                        url: clip.url,
+                        title: clip.name,
+                        relPath: clip.relPath,
+                      })
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
+                  >
+                    <span className="truncate">{clip.name}</span>
+                    <span className="shrink-0 font-mono text-zinc-400">
+                      {formatBytes(clip.size)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -1553,7 +1685,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 <input
                   type="checkbox"
                   checked={dryRunPreview}
-                  onChange={(e) => setDryRunPreview(e.target.checked)}
+                  onChange={(e) => onDryRunPreviewChange(e.target.checked)}
                   className="h-3.5 w-3.5 rounded accent-[#e2b354]"
                 />
                 演练预览（不实际改动文件）
@@ -1691,15 +1823,28 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               ) : (
                 <div className="max-h-44 space-y-1.5 overflow-y-auto scrollbar-thin">
                   {aiRuns.slice(0, 12).map((r) => (
-                    <div
+                    <button
                       key={r.runId}
-                      className="flex items-center justify-between gap-2 rounded bg-[#0b0c10] px-2.5 py-1.5 text-xs"
+                      type="button"
+                      onClick={() => {
+                        setRawLogsOpen(true);
+                        onSelectHistoryRun(r);
+                      }}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-xs transition',
+                        aiActiveRun?.runId === r.runId
+                          ? 'border-[#e2b354]/55 bg-[#e2b354]/10'
+                          : 'border-transparent bg-[#0b0c10] hover:border-white/[0.14]'
+                      )}
                     >
                       <div className="min-w-0">
                         <div className="truncate font-medium text-zinc-200">
                           Step {r.step} · {r.engineLabel || (r.taskKind === 'image_gen' ? 'Codex 生图' : r.taskKind === 'video_gen' ? 'HappyWan' : 'AI')}
                         </div>
-                        <div className="text-xs text-zinc-400">{formatTimeAgo(r.startedAt)}</div>
+                        <div className="truncate font-mono text-xs text-zinc-400">
+                          {formatTimeAgo(r.startedAt)}
+                          {r.remoteTaskId ? ` · task_id:${r.remoteTaskId}` : ''}
+                        </div>
                       </div>
                       <span
                         className={cn(
@@ -1709,7 +1854,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       >
                         {statusDisplay(r.status).label}
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}

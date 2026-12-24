@@ -19,7 +19,9 @@ import {
 import { RHYTHM_MODE_CONFIG } from '@manju/shared';
 import type {
   EpisodeDetail,
+  HappyWanTaskItem,
   HappyWanValidationReport,
+  StoryboardShotItem,
   StoryboardValidationReport,
 } from '@manju/shared';
 import { cn } from '../../utils/format';
@@ -67,6 +69,8 @@ interface PipelineCanvasViewProps {
 }
 
 const WORLD_WIDTH = 2000;
+const EMPTY_SHOTS: StoryboardShotItem[] = [];
+const EMPTY_TASKS: HappyWanTaskItem[] = [];
 
 export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   episode,
@@ -104,8 +108,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     scrollTop: 0,
   });
 
-  const shots = storyboardReport?.shots ?? [];
-  const tasks = happywanReport?.tasks ?? [];
+  const shots = storyboardReport?.shots ?? EMPTY_SHOTS;
+  const tasks = happywanReport?.tasks ?? EMPTY_TASKS;
   const videoTasks = useMemo(() => tasks.filter((t) => !t.isSkip), [tasks]);
 
   const effectiveTaskShots = useMemo(
@@ -191,7 +195,23 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
         dimmed,
       });
     }
-    setWires(nextWires);
+    setWires((prev) => {
+      if (prev.length !== nextWires.length) return nextWires;
+      for (let i = 0; i < prev.length; i += 1) {
+        const a = prev[i];
+        const b = nextWires[i];
+        if (
+          a.id !== b.id ||
+          a.d !== b.d ||
+          a.color !== b.color ||
+          a.active !== b.active ||
+          a.dimmed !== b.dimmed
+        ) {
+          return nextWires;
+        }
+      }
+      return prev;
+    });
   }, [edges, zoom, selectedNodeId, lineage.relatedEdges]);
 
   useLayoutEffect(() => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
 import { MarkdownViewer } from '../MarkdownViewer';
@@ -30,10 +30,21 @@ export const SourceEditorModal: React.FC<SourceEditorModalProps> = ({
   extraRight,
 }) => {
   const [mode, setMode] = useState<'visual' | 'source'>(initialMode);
+  const prevOpenRef = useRef(false);
+  const prevRelPathRef = useRef(relPath);
+
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    const pathChanged = open && relPath !== prevRelPathRef.current;
+    if (justOpened || pathChanged) {
+      setMode(initialMode);
+    }
+    prevOpenRef.current = open;
+    prevRelPathRef.current = relPath;
+  }, [open, relPath, initialMode]);
 
   useEffect(() => {
     if (!open) return;
-    setMode(initialMode);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -42,7 +53,7 @@ export const SourceEditorModal: React.FC<SourceEditorModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, initialMode, onClose]);
+  }, [open, onClose]);
 
   if (!open) return null;
 

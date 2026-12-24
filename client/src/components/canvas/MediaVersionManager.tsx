@@ -176,10 +176,11 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
 
     setUploading(true);
     try {
+      const isVideoTask = Boolean(mediaKind === 'video' && seasonId && episodeId && taskNo);
       const updated = await api.uploadMediaVersion(
         projectId,
         {
-          relPath,
+          relPath: isVideoTask ? undefined : relPath,
           seasonId,
           episodeId,
           taskNo,

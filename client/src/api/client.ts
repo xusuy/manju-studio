@@ -340,7 +340,12 @@ export const api = {
     projectId: string,
     seasonId: string,
     episodeId: string,
-    body: { taskNo: string; resolution?: '480p' | '720p' | '1080p'; seed?: number }
+    body: {
+      taskNo: string;
+      resolution?: '480p' | '720p' | '1080p';
+      seed?: number;
+      dryRunOnly?: boolean;
+    }
   ) =>
     apiFetch<HappyWanEstimateResult>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/happywan/estimate`,
