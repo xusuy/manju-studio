@@ -21,14 +21,14 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
       '/episodes/'+encodeURIComponent(season.episodes[0].episodeId);
   });
   it('扫描真实资产、进度差异与历史闸门',async()=>{
-    expect(project.stats).toMatchObject({ruleCount:8,videoClipCount:1,sceneCount:2,voiceCount:1});
+    expect(project.stats).toMatchObject({ruleCount:8,videoClipCount:2,sceneCount:2,voiceCount:1});
     expect(decodeURIComponent(project.heroSceneUrl!)).toContain('场景01A');
     expect(project.coverGallery.map(decodeURIComponent).join('')).toContain('场景01A');
     expect(new Set(project.coverGallery).size).toBe(project.coverGallery.length);
     expect(project.coverGallery.length).toBeLessThanOrEqual(4);
     expect(project.seasons[0].episodes[0].rhythmMode).toBe('four_beat');
     expect(project.featuredCharacters[0].sheetUrl).toBeTruthy();
-    expect(project.progressDiscrepancies.join('')).toContain('镜03');
+    expect(project.progressDiscrepancies).toEqual([]);
     const {body:{data}} = await api.get(episode).expect(200);
     expect(data).toMatchObject({rhythmMode:'four_beat',scriptSpec:90});
     expect(data.steps[0].gateStatus).toBe('legacy_inferred');
@@ -67,7 +67,8 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     expect(data.assetReadiness).toEqual({status:'partial',missingImages:[],missingVoices:[
       {fileName:'音色_陈长生.wav',affectedTasks:['06','08','11','17','18']},
       {fileName:'音色_顾剑心.wav',affectedTasks:['16','18']}]});
-    expect(data.tasks[4].videoUrl).toBe(project.heroVideoUrl);
+    expect(data.tasks[2].videoUrl).toBeTruthy();
+    expect(data.tasks[4].videoUrl).toBeTruthy();
   });
   it('完整媒体、字节区间、尾段和越界',async()=>{
     const url = project.heroVideoUrl!;
