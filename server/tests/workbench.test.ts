@@ -145,10 +145,10 @@ it('接管全部旧底片，投影上传记录后可恢复旧元数据，保留�
   const m:MediaVersionManifest=(await upload({...task,resolution:'1080p',note:'手工'},mp4).expect(200)).body.data;
   expect(m.versions.map(v=>v.mainFileName)).toEqual([a,b,'任务03_1080p.mp4']);
   expect(m.versions.every(v=>v.relPath.includes('/.versions/任务03/v'))).toBe(true);
-  expect(JSON.parse(read(log))).toEqual({'03':{output_file:'任务03_1080p.mp4',source:'upload',note:'手工',resolution:'1080p'},'04':{task_id:'other'}});
+  expect(JSON.parse(read(log))).toEqual({'任务03_1080p':{output_file:'任务03_1080p.mp4',source:'upload',note:'手工',resolution:'1080p'},'04':{task_id:'other'}});
   expect(fs.readdirSync(file(videoDir)).filter(n=>n.endsWith('.mp4'))).toEqual(['任务03_1080p.mp4']);
   await api.post(versions+'/activate').send({...task,versionId:m.versions[1].versionId}).expect(200);
-  expect(JSON.parse(read(log))['03']).toEqual(old);
+  expect(JSON.parse(read(log))['任务03_720p']).toEqual(old);
   const report=(await api.post(episode+'/validate/happywan').send({})).body.data;
   expect(report.tasks[0]).toMatchObject({videoRelPath:videoDir+'/'+b,videoPosterUrl:expect.stringContaining('&poster=1'),
     videoVersionCount:3,activeVersionNo:2,videoDurationSec:4,promptText:'正文 @图片1',shotNos:['镜01']});
@@ -250,7 +250,7 @@ it('一次确认只提交一次，过滤敏感输出，合并底片并保存远�
   const job=fs.readFileSync(path.join(data,'projects',projectId,'happywan-jobs',runId,'job.json'),'utf8');
   expect(JSON.parse(job)).toMatchObject({remoteTaskId:'remote-1',status:'completed',seed:17});
   expect(job).not.toContain(confirmToken);
-  expect(JSON.parse(read(log))).toMatchObject({'03':{task_id:'remote-1'},'04':{task_id:'existing'}});
+  expect(JSON.parse(read(log))).toMatchObject({'任务03_720p':{task_id:'remote-1'},'04':{task_id:'existing'}});
   expect((await api.get(versions).query(task)).body.data.versions[0]).toMatchObject({source:'happywan',durationSec:5,seed:17});
   await run({confirmToken}).expect(409);
   expect(spawn).toHaveBeenCalledTimes(3);
@@ -385,4 +385,55 @@ it('缓存超过 200 张按 mtime 淘汰，8 秒超时停止抽帧',async()=>{
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('外部替换已接管主文件后，再次上传或切换会先无损归档外部版本',async()=>{
+  const v2 = Buffer.concat([png,Buffer.from('v2')]);
+  const external = Buffer.concat([png,Buffer.from('external')]);
+  const v4 = Buffer.concat([png,Buffer.from('v4')]);
+  const first:MediaVersionManifest = (await upload({relPath:asset},v2).expect(200)).body.data;
+  expect(first.versions).toHaveLength(2);
+  // 模拟用户在工作台外直接覆盖磁盘主图
+  write(asset,external);
+  const afterUpload:MediaVersionManifest = (await upload({relPath:asset},v4).expect(200)).body.data;
+  expect(afterUpload.versions).toHaveLength(4);
+  expect(afterUpload.versions.some(v=>v.sha256===digest(external) && v.source==='original')).toBe(true);
+  // 再次外部修改后执行切换版本，同样先归档再切
+  const external2 = Buffer.concat([png,Buffer.from('ext2')]);
+  write(asset,external2);
+  const afterSwitch:MediaVersionManifest = (await api.post(versions+'/activate').send({relPath:asset,versionId:afterUpload.versions[0].versionId}).expect(200)).body.data;
+  expect(afterSwitch.versions).toHaveLength(5);
+  expect(afterSwitch.versions.some(v=>v.sha256===digest(external2) && v.source==='original')).toBe(true);
+});
+
+it('版本上传拒绝不存在的季或剧集目录，防止绕过建季建集门禁',async()=>{
+  await upload({seasonId:'第99季_未建',episodeId:'第01集',taskNo:'01',resolution:'720p'},mp4).expect(404);
+  await upload({seasonId,episodeId:'第99集',taskNo:'01',resolution:'720p'},mp4).expect(404);
+  await upload({relPath:'分季生产/第99季_未建/本季专属资产/场景母图/a.png'},png).expect(404);
+});
+
+it('估价 dryRunOnly 不调用远端 estimate，且 @视频1 参考素材变更使确认令牌失效',async()=>{
+  write('工具/HappyWan视频生成客户端.py','# HappyWan https://metaso.cn\n');
+  write('.env','METASO_API_KEY=real_test_key\n');
+  const refVideo = '分季生产/'+seasonId+'/本季专属资产/限定道具/参考片段.mp4';
+  write(refVideo,mp4);
+  write(prompt,source.replace('- @图片1：桥.png','- @图片1：桥.png\n- @视频1：参考片段.mp4'));
+  const commands:string[]=[];
+  mockSpawn((proc,args)=>{
+    commands.push(String(args[1]));
+    proc.stdout.write(args[1]==='estimate' ? '预估积分: 18\n' : '[DRY-RUN] 1.2 MiB READY\n');
+    proc.emit('close',0);
+  });
+  const dry = (await api.post(episode+'/happywan/estimate').send({taskNo,resolution:'720p',seed:7,dryRunOnly:true}).expect(200)).body.data;
+  expect(dry.ready).toBe(true);
+  expect(dry.confirmToken).toBeUndefined();
+  expect(commands).toEqual(['run']);
+
+  commands.length=0;
+  const live = (await api.post(episode+'/happywan/estimate').send({taskNo,resolution:'720p',seed:7}).expect(200)).body.data;
+  expect(live.confirmToken).toBeTruthy();
+  expect(commands).toEqual(['run','estimate']);
+  // 修改参考视频后原令牌必须失效
+  write(refVideo,Buffer.concat([mp4,Buffer.from('changed')]));
+  await run({happywanResolution:'720p',happywanSeed:7,confirmToken:live.confirmToken}).expect(409);
 });

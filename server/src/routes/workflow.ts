@@ -34,8 +34,9 @@ export function workflowRoutes(runner:Runner) {
   });
   router.post(single+'/happywan/estimate',(req,res,next)=>{
     const {projectId,seasonId,episodeId} = req.params;
-    const {taskNo,resolution,seed} = req.body;
-    estimateHappywanTask(getEpisode(projectId,seasonId,episodeId),taskNo,resolution,seed)
+    const {taskNo,resolution,seed,dryRunOnly} = req.body;
+    requireInput(dryRunOnly===undefined || typeof dryRunOnly==='boolean');
+    estimateHappywanTask(getEpisode(projectId,seasonId,episodeId),taskNo,resolution,seed,Boolean(dryRunOnly))
       .then(data=>res.json({ok:true,data})).catch(next);
   });
   router.patch(single+'/happywan/mapping',(req,res,next)=>{

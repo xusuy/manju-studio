@@ -29,6 +29,17 @@ export function mediaTarget(id:string, rel:string) {
 }
 type Target = ReturnType<typeof mediaTarget>;
 
+export function assertTargetContainerExists(t:Target) {
+  const season = /^分季生产\/(第\d+季(?:_[^/]+)?)/.exec(t.dir)?.[1];
+  if (season && !fs.lstatSync(resolveSafeProjectPath(t.root,'分季生产/'+season),{throwIfNoEntry:false})?.isDirectory()) {
+    throw new ApiError(404,'NOT_FOUND','目标季目录不存在，请先创建新季');
+  }
+  const ep = /^(分季生产\/第\d+季(?:_[^/]+)?\/分集产出\/第\d+集)/.exec(t.dir)?.[1];
+  if (ep && !fs.lstatSync(resolveSafeProjectPath(t.root,ep),{throwIfNoEntry:false})?.isDirectory()) {
+    throw new ApiError(404,'NOT_FOUND','目标剧集目录不存在，请先创建剧集');
+  }
+}
+
 export function mediaUrl(id:string,rel:string) {
   return '/api/media/'+[id,...rel.split('/')].map(encodeURIComponent).join('/');
 }
@@ -123,15 +134,17 @@ export function readVersions(t:Target) {
 }
 
 // Callers hold the project lock. Stage every replacement before publishing the main file.
-function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer,names:string[],log:ReturnType<typeof taskRecords>|undefined,append=false) {
+function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer,names:string[],
+  log:ReturnType<typeof taskRecords>|undefined,append=false,snapshots:MediaVersionItem[]=[]) {
   const main = t.dir+'/'+v.mainFileName;
   m.activeVersionId=v.versionId;
   m.targetRelPath=main;
   for (const entry of m.versions) entry.isActive=entry===v;
   const writes:[string,Buffer|string][] = [[main,bytes],[t.folder+'/manifest.json',JSON.stringify(m,null,2)]];
   if (log) {
-    const key = Object.keys(log.matching)[0] ?? t.taskNo!;
-    const meta = v.source==='upload' ? {source:'upload',note:v.note,resolution:v.resolution} : v.meta;
+    const res = (v.resolution ?? v.mainFileName.match(/(?:480|720|1080)p/i)?.[0] ?? '720p').toLowerCase();
+    const key = `任务${t.taskNo}_${res}`;
+    const meta = v.source==='upload' ? {source:'upload',note:v.note,resolution:res} : v.meta;
     log.all[key]={...meta,output_file:v.mainFileName};
     writes.push([t.dir+'/'+logName,JSON.stringify(log.all,null,2)]);
   }
@@ -140,19 +153,21 @@ function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer
   const removed:{file:string;backup:string}[]=[];
   let done=0;
   try {
-    if (!fs.existsSync(t.manifest)) {
+    const firstTakeover = !fs.existsSync(t.manifest);
+    if (firstTakeover) {
       fs.mkdirSync(path.dirname(t.manifest),{recursive:true});
       if (log && Object.keys(log.matching).length) {
         const snapshot = resolveSafeProjectPath(t.root,t.folder+'/original_'+randomUUID()+'.json');
         fs.writeFileSync(snapshot,JSON.stringify(log.matching,null,2),{flag:'wx'});
         created.push(snapshot);
       }
-      for (const old of m.versions.filter(entry=>entry.source==='original')) {
-        const snapshot = resolveSafeProjectPath(t.root,old.relPath);
-        fs.copyFileSync(resolveSafeProjectPath(t.root,t.dir+'/'+old.mainFileName),snapshot,fs.constants.COPYFILE_EXCL);
-        created.push(snapshot);
-        requireInput(sha256(fs.readFileSync(snapshot))===old.sha256,'原文件在接管时发生变化');
-      }
+    }
+    const toCopy = firstTakeover ? m.versions.filter(entry=>entry.source==='original') : snapshots;
+    for (const old of toCopy) {
+      const snapshot = resolveSafeProjectPath(t.root,old.relPath);
+      fs.copyFileSync(resolveSafeProjectPath(t.root,t.dir+'/'+old.mainFileName),snapshot,fs.constants.COPYFILE_EXCL);
+      created.push(snapshot);
+      requireInput(sha256(fs.readFileSync(snapshot))===old.sha256,'原文件在接管时发生变化');
     }
     if (append) {
       const version = resolveSafeProjectPath(t.root,v.relPath);
@@ -198,18 +213,41 @@ function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer
   return m;
 }
 
+function collectUntrackedSnapshots(t:Target,m:MediaVersionManifest,names:string[],records:Records) {
+  const snapshots:MediaVersionItem[] = [];
+  let nextNo = Math.max(0,...m.versions.map(v=>v.versionNo));
+  for (const name of names) {
+    const file = resolveSafeProjectPath(t.root,t.dir+'/'+name);
+    const diskBytes = fs.readFileSync(file);
+    const hash = sha256(diskBytes);
+    if (m.versions.some(entry=>entry.mainFileName===name && entry.sha256===hash)) continue;
+    const meta = Object.values(records).find(r=>typeof r.output_file==='string' && path.win32.basename(r.output_file)===name);
+    const snap = item(t,name,++nextNo,diskBytes,{source:'original',meta,
+      resolution:typeof meta?.resolution==='string' ? meta.resolution : name.match(/(?:480|720|1080)p/i)?.[0],
+      seed:typeof meta?.seed==='number' ? meta.seed : undefined},false);
+    snap.createdAt = fs.statSync(file).mtime.toISOString();
+    m.versions.push(snap);
+    snapshots.push(snap);
+  }
+  return snapshots;
+}
+
 export function commitGeneratedVersion(t:Target,bytes:Buffer,info:VersionInfo) {
+  assertTargetContainerExists(t);
   checkFormat(bytes,t.name);
   const log = t.taskNo ? taskRecords(t) : undefined;
   const names = taskFiles(t);
+  const hasManifest = fs.existsSync(t.manifest);
   const m = stored(t) ?? originals(t,names,log?.matching ?? {},false);
+  const snapshots = hasManifest ? collectUntrackedSnapshots(t,m,names,log?.matching ?? {}) : [];
   const next = Math.max(0,...m.versions.map(v=>v.versionNo))+1;
   const v = item(t,t.name,next,bytes,info);
   m.versions.push(v);
-  return publish(t,m,v,bytes,names,log,true);
+  return publish(t,m,v,bytes,names,log,true,snapshots);
 }
 
 export function activateVersion(t:Target,id:string) {
+  assertTargetContainerExists(t);
   const m = readVersions(t);
   const v = found(m.versions.find(entry=>entry.versionId===id));
   if (v.isActive) return m;
@@ -222,7 +260,8 @@ export function activateVersion(t:Target,id:string) {
     const saved = originals(t,names,log?.matching ?? {},false);
     return publish(t,saved,saved.versions[v.versionNo-1],bytes,names,log);
   }
-  return publish(t,m,v,bytes,names,log);
+  const snapshots = collectUntrackedSnapshots(t,m,names,log?.matching ?? {});
+  return publish(t,m,v,bytes,names,log,false,snapshots);
 }
 
 export function deleteVersion(t:Target,id:string) {

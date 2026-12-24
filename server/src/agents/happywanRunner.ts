@@ -7,7 +7,8 @@ import type { AgentRunRecord, HappyWanEstimateResult, HappyWanValidationReport, 
 import { DATA_ROOT } from '../config.js';
 import { ApiError, requireInput } from '../errors.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
-import { sha256 } from '../domain/files.js';
+import { list, sha256 } from '../domain/files.js';
+import { taskHeadings } from '../validators/happywanValidator.js';
 import { commitGeneratedVersion, mediaTarget } from '../domain/mediaVersions.js';
 import { validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
@@ -26,6 +27,38 @@ function keyConfigured(root:string) {
     configured.test(line.slice(line.indexOf('=')+1).split('#')[0].trim().replace(/^["']|["']$/g,'')));
 }
 
+function collectProjectAssets(ep:Episode) {
+  const roots:string[] = [ep.seasonDir+'/本季专属资产','共享资产库'];
+  for (const s of list(ep.root,'分季生产')) {
+    if (!s.isDirectory()) continue;
+    const candidate = '分季生产/'+s.name+'/本季专属资产';
+    if (!roots.includes(candidate)) roots.push(candidate);
+  }
+  const index = new Map<string,string>();
+  function walk(dir:string) {
+    for (const entry of list(ep.root,dir)) {
+      if (entry.name==='.versions') continue;
+      const rel = dir+'/'+entry.name;
+      if (entry.isDirectory()) walk(rel);
+      else if (entry.isFile() && !index.has(entry.name)) index.set(entry.name,rel);
+    }
+  }
+  for (const r of roots) walk(r);
+  return index;
+}
+
+function taskMediaRefs(content:string,taskNo:string) {
+  const headings = taskHeadings(content);
+  for (const [i,m] of headings.entries()) {
+    if (m[1]!==taskNo) continue;
+    const block = content.slice(m.index,headings[i+1]?.index).split(/^## /m)[0];
+    const setup = block.split('```')[0].replace(/[`*]/g,'');
+    return [...setup.matchAll(/^\s*[-*]\s*@(?:图片|音频|视频)\d+\s*[：:]\s*([^\r\n（(]+?\.\w+)/gmi)]
+      .map(hit=>hit[1].trim());
+  }
+  return [];
+}
+
 function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(0,2147483647)) {
   requireInput(typeof taskNo==='string' && /^\d{2}$/.test(taskNo),'需要单个两位任务号');
   const {tasks} = validateEpisode(ep,'happywan') as HappyWanValidationReport;
@@ -42,13 +75,17 @@ function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(
     requireInput(header.includes('HappyWan') && header.includes('metaso.cn'),'HappyWan 客户端标识不符');
   }
   const {projectId,seasonId,episodeId} = ep.detail;
-  const assets = task.assets.map(a=>ep.assets.filter(f=>f.name===a.fileName).map(f=>
-    [f.relPath,sha256(fs.readFileSync(resolveSafeProjectPath(ep.root,f.relPath)))]));
+  const assetIndex = collectProjectAssets(ep);
+  const refs = [...new Set([...task.assets.map(a=>a.fileName),...taskMediaRefs(ep.files[4].content,taskNo)])];
+  const assets = refs.map(name=>{
+    const rel = assetIndex.get(name);
+    return rel ? [name,rel,sha256(fs.readFileSync(resolveSafeProjectPath(ep.root,rel)))] : [name,null];
+  });
   const assetFingerprint = sha256(JSON.stringify(assets));
   const binding = sha256(JSON.stringify([projectId,seasonId,episodeId,taskNo,res,seed,ep.files[4].sha256,assetFingerprint]));
   const args = [resolveSafeProjectPath(ep.root,ep.files[4].relPath),'--tasks',taskNo,'--resolution',res];
   const result:HappyWanEstimateResult = {taskNo,shotLabel:task.shots,resolution:res,durationSec:task.durationSec,seed,
-    missingAssets:task.assets.filter(a=>!a.existsOnDisk).map(a=>a.fileName),ready:false,scriptExists,
+    missingAssets:refs.filter(name=>!assetIndex.has(name)),ready:false,scriptExists,
     apiKeyConfigured:keyConfigured(ep.root),summary:'未找到 HappyWan 客户端，可手动上传视频'};
   return {script,args,binding,result};
 }
@@ -95,12 +132,12 @@ async function preflight(ep:Episode,job:Prepared,signal?:AbortSignal) {
   return code;
 }
 
-export async function estimateHappywanTask(ep:Episode,taskNo:string,resolution?:Resolution,seed?:number) {
+export async function estimateHappywanTask(ep:Episode,taskNo:string,resolution?:Resolution,seed?:number,dryRunOnly=false) {
   const job = prepare(ep,taskNo,resolution,seed);
   const {result,binding} = job;
   if (!result.scriptExists) return result;
   await preflight(ep,job);
-  if (!result.ready || !result.apiKeyConfigured) return result;
+  if (dryRunOnly || !result.ready || !result.apiKeyConfigured) return result;
   const code = await invoke(ep,job,'estimate',[],line=>{
     const credits = line.match(/(?:积分|credits?)\D{0,16}(\d+(?:\.\d+)?)/i) ?? line.match(/(\d+(?:\.\d+)?)\s*(?:积分|credits?)/i);
     if (credits) result.estimatedCredits=Number(credits[1]);
