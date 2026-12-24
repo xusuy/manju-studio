@@ -6,7 +6,7 @@ import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
 import { readState } from './runtimeStore.js';
-import { buildSteps, circuitBlocked, expand, type Episode } from './pipelineState.js';
+import { buildSteps, circuitBlocked, episodeScriptConfig, expand, type Episode } from './pipelineState.js';
 import { list, readFile } from './files.js';
 
 export const ledgerPath = '状态库/06_实时状态账本.json';
@@ -103,12 +103,15 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const episodes:Episode[] = [];
   const seasons:SeasonSummary[] = [];
   const projectName = String(ledger.项目名称 ?? projectId);
+  const currentSeason = Number(ledger.当前季数 ?? 1);
+  const currentScenes:MediaAssetItem[] = [];
   for (const dir of list(root,'分季生产')) {
     const m = /^第(\d+)季(?:_(.+))?$/.exec(dir.name);
     if (!dir.isDirectory() || !m) continue;
     const seasonNumber = +m[1], seasonId = dir.name, seasonDir = '分季生产/'+seasonId;
     const local = seasonDirs.flatMap((d,i)=>media(projectId,seasonDir+'/本季专属资产/'+d,(['scene_season','guest','season_prop'] as const)[i]));
     seasonAssets.push(...local);
+    if (seasonNumber === currentSeason) currentScenes.push(...local.filter(a=>a.category==='scene_season'));
     const season:SeasonSummary = {seasonNumber,seasonId,title:m[2] ?? seasonId,episodes:[],seasonAssetCount:local.length};
     seasons.push(season);
     const dirs = list(root,seasonDir+'/分集产出').filter(d=>d.isDirectory() && /^第\d+集$/.test(d.name))
@@ -118,13 +121,14 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       const episodeKey = 'S'+pad(seasonNumber)+'E'+pad(episodeNumber);
       const episodeDir = seasonDir+'/分集产出/'+episodeId;
       const state = states[episodeKey] ?? {};
+      const {spec:scriptSpec,rhythmMode} = episodeScriptConfig(state);
       const files = PIPELINE_STAGES.map(s=>readFile(root,expand(s.outputTemplate!,{episodeDir,seasonDir})));
       const videoClips = videos(projectId,episodeDir+'/视频底片');
       clips.push(...videoClips);
       const run = active.find(r=>r.projectId===projectId && r.episodeKey===episodeKey);
       const title = progress.split(/\r?\n/).find(l=>l.startsWith('|') && l.includes(episodeId))?.match(/《([^》]+)》/)?.[1] ?? episodeId;
       const detail:EpisodeDetail = {projectId,projectName,seasonId,seasonNumber,seasonTitle:season.title,episodeId,episodeNumber,
-        episodeKey,title,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
+        episodeKey,title,rhythmMode,scriptSpec,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
         circuitBreakerTripped:circuitBlocked(state),videoClips,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
         projectSharedEvidences:evidences,episodeArchiveDone:!!state.step7Archived,activeRunId:run?.runId,
         nextEpisodeId:dirs[i+1]?.name,canCreateNextEpisode:false};
@@ -133,7 +137,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       detail.steps = buildSteps(ep,run?.step);
       detail.canCreateNextEpisode = !detail.nextEpisodeId && detail.steps[5].status === 'completed';
       if (!detail.canCreateNextEpisode) detail.nextEpisodeBlockReason = detail.nextEpisodeId ? '下一集已存在' : '请先确认账本与进度回写';
-      season.episodes.push({episodeId,episodeNumber,episodeKey,title,totalSteps:detail.steps.length,
+      season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,totalSteps:detail.steps.length,
         completedSteps:detail.steps.filter(s=>s.status==='completed').length,
         currentStep:detail.steps.find(s=>s.status!=='completed')?.step ?? 7,stepStatuses:detail.steps.map(s=>s.status),hasVideoClip:!!videoClips.length});
     }
@@ -142,7 +146,10 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const allScenes = [...scenes,...seasonAssets.filter(a=>a.category==='scene_season')];
   const hook = ledger.下集开场无缝衔接 as Record<string,string> | undefined;
   const cast = (Array.isArray(ledger.角色状态账本) ? ledger.角色状态账本 : []) as {姓名:string;身份:string;欠款灵石?:number;当前衣着?:string}[];
-  const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason:Number(ledger.当前季数 ?? 1),
+  const covers = [...currentScenes,...scenes,...characters.filter(a=>a.category==='character_front')]
+    .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>a.url);
+  const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason,
+    coverGallery:[...new Set(covers)].slice(0,4),
     completedEpisodes:Number(ledger.已完成集数 ?? 0),targetEpisodes:Number(ledger.目标集数 ?? 0),
     updatedAt:String(ledger.最近更新日期 ?? fs.statSync(root).mtime.toISOString()),ledgerSummary:ledger,rules,seasons,
     heroSceneUrl:(allScenes.find(a=>a.name.startsWith('场景01A')) ?? allScenes[0])?.url,

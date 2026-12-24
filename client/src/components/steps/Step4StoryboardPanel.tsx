@@ -63,9 +63,9 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
 
   const tierClass = (tier: string) => {
     const t = tier.toUpperCase();
-    if (t.includes('S')) return 'border-[#E5A93C]/45 bg-[#E5A93C]/15 text-[#F3C363]';
-    if (t.includes('A')) return 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#7DD3FC]';
-    return 'border-white/12 bg-white/[0.05] text-zinc-300';
+    if (t.includes('S')) return 'border-[#E2B354]/35 bg-[#E2B354]/10 text-[#EDD08A]';
+    if (t.includes('A')) return 'border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#7DD3FC]';
+    return 'border-white/[0.08] bg-white/[0.03] text-zinc-400';
   };
 
   return (
@@ -105,13 +105,13 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
         <div className="space-y-4">
           {report && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0D0E12] px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4 text-xs">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     {report.passed ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#22C55E]" />
+                      <CheckCircle2 className="h-4 w-4 text-[#34D399]" />
                     ) : (
-                      <AlertTriangle className="h-4 w-4 text-[#E5A93C]" />
+                      <AlertTriangle className="h-4 w-4 text-[#E2B354]" />
                     )}
                     <span className="font-mono tabular-nums text-zinc-100">
                       共 {report.shotCount} 镜
@@ -121,16 +121,10 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                     </span>
                   </span>
                 </div>
-                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                  <span className="rounded border border-[#E5A93C]/35 bg-[#E5A93C]/10 px-2 py-0.5 text-[#F3C363]">
-                    S: {report.tierSummary.S}
-                  </span>
-                  <span className="rounded border border-[#38BDF8]/35 bg-[#38BDF8]/10 px-2 py-0.5 text-[#7DD3FC]">
-                    A: {report.tierSummary.A}
-                  </span>
-                  <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300">
-                    B: {report.tierSummary.B}
-                  </span>
+                <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-zinc-400">
+                  <span>S <strong className="text-[#E2B354]">{report.tierSummary.S}</strong></span>
+                  <span>A <strong className="text-[#38BDF8]">{report.tierSummary.A}</strong></span>
+                  <span>B <strong className="text-zinc-200">{report.tierSummary.B}</strong></span>
                 </div>
               </div>
 
@@ -139,7 +133,7 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                   {report.shots.map((shot, idx) => (
                     <div
                       key={`${shot.shotNo}-${idx}`}
-                      className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-4 transition hover:border-white/15"
+                      className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-5 transition hover:border-white/[0.13]"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5">

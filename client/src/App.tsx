@@ -2,14 +2,16 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from './components/Toast';
 import { EpisodeStudioPage } from './pages/EpisodeStudioPage';
-import { HomeStagePage } from './pages/HomeStagePage';
+import { PlatformHubPage } from './pages/PlatformHubPage';
+import { SeriesHomePage } from './pages/SeriesHomePage';
 
 export const App: React.FC = () => {
   return (
     <ToastProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<HomeStagePage />} />
+          <Route path="/" element={<PlatformHubPage />} />
+          <Route path="/project/:projectId" element={<SeriesHomePage />} />
           <Route
             path="/project/:projectId/season/:seasonId/episode/:episodeId"
             element={<EpisodeStudioPage />}

@@ -1,4 +1,4 @@
-import type { EpisodeDetail, StepSummary } from '@manju/shared';
+import type { EpisodeDetail, EpisodeSettingsReq, StepSummary } from '@manju/shared';
 import type { LightboxMedia } from '../MediaLightbox';
 
 export interface FileBufferState {
@@ -19,10 +19,14 @@ export interface StepPanelProps {
   episode: EpisodeDetail;
   stepSummary: StepSummary;
   fileState?: FileBufferState;
+  filesMap?: Record<string, FileBufferState>;
+  onEnsureFile?: (relPath: string) => void;
   onEditContent: (relPath: string, nextContent: string) => void;
   onSaveFile: (relPath: string) => Promise<void>;
   onReloadFile: (relPath: string) => Promise<void>;
   onRefreshEpisode: () => Promise<void>;
+  onUpdateSettings?: (patch: EpisodeSettingsReq) => Promise<boolean>;
+  settingsSaving?: boolean;
   onOpenLightbox: (media: LightboxMedia) => void;
   validationVersion?: number;
 }

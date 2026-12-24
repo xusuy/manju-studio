@@ -46,36 +46,36 @@ export function getStepStatusMeta(status: StepStatus): {
     case 'completed':
       return {
         label: '已完成',
-        dotClass: 'bg-[#22C55E]',
-        pillClass: 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]',
-        textClass: 'text-[#4ADE80]',
+        dotClass: 'bg-[#34D399]',
+        pillClass: 'border-[#34D399]/25 bg-[#34D399]/10 text-[#6EE7B7]',
+        textClass: 'text-[#34D399]',
       };
     case 'waiting_gate':
       return {
         label: '待拍板',
-        dotClass: 'bg-[#E5A93C] animate-pulse',
-        pillClass: 'border-[#E5A93C]/40 bg-[#E5A93C]/12 text-[#F3C363]',
-        textClass: 'text-[#F3C363]',
+        dotClass: 'bg-[#E2B354] animate-pulse',
+        pillClass: 'border-[#E2B354]/30 bg-[#E2B354]/10 text-[#EDD08A]',
+        textClass: 'text-[#E2B354]',
       };
     case 'blocked_circuit':
       return {
         label: '熔断拦截',
         dotClass: 'bg-[#EF4444]',
-        pillClass: 'border-[#EF4444]/40 bg-[#EF4444]/15 text-[#FCA5A5]',
+        pillClass: 'border-[#EF4444]/30 bg-[#EF4444]/12 text-[#FCA5A5]',
         textClass: 'text-[#FCA5A5]',
       };
     case 'in_progress':
       return {
         label: '进行中',
         dotClass: 'bg-[#38BDF8] animate-pulse',
-        pillClass: 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]',
-        textClass: 'text-[#7DD3FC]',
+        pillClass: 'border-[#38BDF8]/25 bg-[#38BDF8]/10 text-[#7DD3FC]',
+        textClass: 'text-[#38BDF8]',
       };
     case 'ready':
       return {
         label: '可开始',
-        dotClass: 'bg-[#E5A93C]',
-        pillClass: 'border-white/15 bg-white/[0.05] text-zinc-200',
+        dotClass: 'bg-[#E2B354]',
+        pillClass: 'border-white/10 bg-white/[0.04] text-zinc-200',
         textClass: 'text-zinc-200',
       };
     case 'locked':
@@ -92,16 +92,16 @@ export function getStepStatusMeta(status: StepStatus): {
 export function getBadgeToneClass(tone: StepBadge['tone']): string {
   switch (tone) {
     case 'ok':
-      return 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]';
+      return 'border-[#34D399]/25 bg-[#34D399]/10 text-[#6EE7B7]';
     case 'warn':
-      return 'border-[#E5A93C]/35 bg-[#E5A93C]/12 text-[#F3C363]';
+      return 'border-[#E2B354]/30 bg-[#E2B354]/10 text-[#EDD08A]';
     case 'danger':
-      return 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]';
+      return 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]';
     case 'info':
-      return 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]';
+      return 'border-[#38BDF8]/25 bg-[#38BDF8]/10 text-[#7DD3FC]';
     case 'neutral':
     default:
-      return 'border-white/[0.08] bg-white/[0.04] text-zinc-300';
+      return 'border-white/[0.07] bg-white/[0.03] text-zinc-400';
   }
 }
 

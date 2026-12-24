@@ -7,6 +7,7 @@ import type {
   ApiResponse,
   CreateProjectReq,
   EpisodeDetail,
+  EpisodeSettingsReq,
   ErrorCode,
   FileReadPayload,
   FileWritePayload,
@@ -16,6 +17,7 @@ import type {
   ProjectAssetsPayload,
   ProjectDetail,
   ProjectSummary,
+  RhythmMode,
   RuleFileItem,
   ScriptValidationReport,
   StartAgentRunReq,
@@ -124,6 +126,20 @@ export const api = {
       }
     ),
 
+  updateEpisodeSettings: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: EpisodeSettingsReq
+  ) =>
+    apiFetch<EpisodeDetail>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/settings`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    ),
+
   // Files
   readFile: (projectId: string, relPath: string) =>
     apiFetch<FileReadPayload>(`/projects/${enc(projectId)}/file?path=${enc(relPath)}`),
@@ -139,7 +155,7 @@ export const api = {
     projectId: string,
     seasonId: string,
     episodeId: string,
-    body: { approved: boolean; note?: string }
+    body: { approved: boolean; note?: string; expectedSha256?: string }
   ) =>
     apiFetch<EpisodeDetail>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/gates/approve-beat`,
@@ -182,7 +198,7 @@ export const api = {
     projectId: string,
     seasonId: string,
     episodeId: string,
-    body: { content?: string; spec?: 90 | 120 }
+    body: { content?: string; spec?: 90 | 120; rhythmMode?: RhythmMode }
   ) =>
     apiFetch<ScriptValidationReport>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/validate/script`,

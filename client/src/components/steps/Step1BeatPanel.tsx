@@ -3,6 +3,7 @@ import { CheckCircle2, Sparkles, Undo2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
 import { MarkdownViewer } from '../MarkdownViewer';
+import { RhythmModeBar } from '../RhythmModeBar';
 import { useToast } from '../Toast';
 import type { StepPanelProps } from './types';
 
@@ -16,6 +17,8 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
   onSaveFile,
   onReloadFile,
   onRefreshEpisode,
+  onUpdateSettings,
+  settingsSaving = false,
 }) => {
   const { pushToast } = useToast();
   const [mode, setMode] = useState<'visual' | 'source'>('visual');
@@ -25,16 +28,38 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
   const relPath = stepSummary.primaryFileRelPath ?? fileState?.relPath ?? '';
   const content = fileState?.content ?? '';
   const dirty = fileState ? fileState.content !== fileState.savedContent : false;
+  const hasConflict = Boolean(fileState?.conflictMessage);
+  const notReady = !fileState || fileState.loading;
+  const missingSha = Boolean(fileState && fileState.exists && !fileState.sha256);
+  const blockedReason = notReady
+    ? '正在加载节拍表，请稍候后再拍板'
+    : missingSha
+    ? '节拍表校验信息缺失，请先刷新最新内容'
+    : dirty
+    ? '当前节拍表存在未保存修改，请先保存后再拍板'
+    : fileState?.saving
+    ? '正在保存文件，请稍候…'
+    : hasConflict
+    ? '存在 SHA 版本冲突，请先刷新最新内容'
+    : settingsSaving
+    ? '正在同步节奏设置，请稍候…'
+    : null;
+
   const approved =
     stepSummary.gateStatus === 'approved' ||
     stepSummary.gateStatus === 'legacy_inferred';
 
   const handleGate = async (nextApproved: boolean) => {
+    if (nextApproved && blockedReason) {
+      pushToast({ tone: 'warn', title: blockedReason });
+      return;
+    }
     setSubmitting(true);
     try {
       await api.approveBeat(projectId, seasonId, episode.episodeId, {
         approved: nextApproved,
         note: note.trim() || undefined,
+        expectedSha256: nextApproved ? fileState?.sha256 || undefined : undefined,
       });
       setNote('');
       pushToast({
@@ -54,7 +79,15 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <RhythmModeBar
+        rhythmMode={episode.rhythmMode}
+        scriptSpec={episode.scriptSpec}
+        saving={settingsSaving}
+        onChangeMode={(rhythmMode) => void onUpdateSettings?.({ rhythmMode })}
+        onChangeSpec={(scriptSpec) => void onUpdateSettings?.({ scriptSpec })}
+      />
+
       <FileEditorHeader
         relPath={relPath}
         readOnly={fileState?.readOnly}
@@ -68,9 +101,11 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
       />
 
       {fileState?.loading ? (
-        <div className="py-10 text-center text-xs text-zinc-500">正在加载节拍表…</div>
+        <div className="py-14 text-center font-mono text-xs text-zinc-500">
+          正在加载节拍表…
+        </div>
       ) : mode === 'visual' ? (
-        <div className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-5">
+        <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-6 sm:p-8">
           <MarkdownViewer content={content} />
         </div>
       ) : (
@@ -79,20 +114,21 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
           readOnly={fileState?.readOnly}
           onChange={(v) => relPath && onEditContent(relPath, v)}
           onSaveShortcut={() => relPath && void onSaveFile(relPath)}
+          minHeightClass="min-h-[380px]"
         />
       )}
 
-      {/* Pinned Human Gate Bar */}
+      {/* Restrained Human Gate Bar */}
       <div
         className={
           approved
-            ? 'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/[0.07] p-4'
-            : 'space-y-3 rounded-xl border border-[#E5A93C]/45 bg-[#E5A93C]/[0.09] p-4'
+            ? 'flex flex-wrap items-center justify-between gap-3 border-t border-[#34D399]/20 pt-5'
+            : 'space-y-3 border-t border-[#E2B354]/25 pt-5'
         }
       >
         {approved ? (
           <>
-            <div className="flex items-center gap-2.5 text-sm text-[#4ADE80]">
+            <div className="flex items-center gap-2.5 text-sm text-[#34D399]">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span className="font-medium">
                 {stepSummary.gateStatus === 'legacy_inferred'
@@ -104,7 +140,7 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
               type="button"
               disabled={submitting}
               onClick={() => void handleGate(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs text-zinc-200 transition hover:bg-white/10 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-50"
             >
               <Undo2 className="h-3.5 w-3.5" />
               撤销拍板
@@ -112,26 +148,28 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
           </>
         ) : (
           <>
-            <div className="flex items-center gap-2 text-xs font-medium text-[#F3C363]">
-              <Sparkles className="h-4 w-4" />
-              人工拍板闸门：确认本集核心笑点与 4 拍结构无误后，方可解锁 Step 2 剧本创作
+            <div className="flex items-center gap-2 text-xs text-[#E2B354]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {blockedReason ?? '人工拍板闸门：确认本集核心笑点与节奏结构无误后，解锁 Step 2 剧本创作'}
+              </span>
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <input
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="可选：填写拍板备注（例如：第 3 拍反转再狠一点）"
-                className="flex-1 rounded-lg border border-[#E5A93C]/30 bg-[#0D0E12] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-[#E5A93C]"
+                placeholder="可选：拍板备注（例如：第 3 拍反转再狠一点）"
+                className="flex-1 rounded-full border border-white/[0.1] bg-[#0D0E13] px-4 py-2 text-xs text-zinc-100 outline-none transition focus:border-[#E2B354]/55"
               />
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || Boolean(blockedReason)}
                 onClick={() => void handleGate(true)}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#09090B] transition hover:brightness-110 disabled:opacity-60"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {submitting ? '提交中…' : '确认核心笑点，拍板解锁 Step 2'}
+                {submitting ? '提交中…' : '确认拍板，解锁剧本'}
               </button>
             </div>
           </>

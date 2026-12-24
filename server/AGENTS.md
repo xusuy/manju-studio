@@ -3,9 +3,13 @@
 仅在 server 内开发。src 按 security、domain、validators、agents、routes 分层，文件名用 lowerCamelCase，接口以 @manju/shared 为准。templates 存放去剧名化的中文规则模板。tests 下按功能命名 *.test.ts，临时剧目和运行数据放 server/.data/ 下独立测试目录，验收后按用户授权清理。真实剧目只读。dist 由 TypeScript 生成。
 
 ## 当前任务
-2026-12-23 双路验收返工后待 Windows 正常进程权限环境复验 npm run test -w @manju/server，重点确认真实 Node 子进程树取消和释锁。
+2026-12-24 V2 双路验收返工后待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server，重点确认真实 Node 子进程树取消和释锁。
 
 ## 完成记录
+2026-12-24 修复 #4 和 #7。第 2 至 6 步兼容 V1 无规格指纹的基线和已有产物，第 1、2 步挂载与 Agent 任务目标按本集规格生成。类型检查、构建、测试源码类型检查通过。默认 Vitest 进程池受 spawn EPERM 限制，线程池全量运行 58 条，57 条通过（含本次新增 2 条），1 条真实 Node 进程树用例在执行器探测阶段受限。
+
+2026-12-24 实现三模式剧本校验、集级规格持久化、第 2 至 6 步规格变更复核、挂载提示、节拍表版本检查和封面图库。类型检查、构建、测试源码类型检查通过。真实第 01 集原有校验字段逐项一致，HappyWan 8 项门禁结果不变。默认 Vitest 进程池因 spawn EPERM 未启动，线程池运行 56 条，55 条通过（含新增 10 条），1 条真实 Node 进程树用例在执行器探测阶段受限。
+
 2026-12-23 修复 #14、#2、#8、#6、#5、#11、#12。类型检查和构建通过，临时静态页独立检查 4 条通过。默认 Vitest 进程池因 spawn EPERM 未启动，线程池加载构建产物验证 45 条通过、1 条失败，真实 Node 测试仍在执行器探测时受限。
 
 2026-12-23 已实现 Express 4 接口、文件与来源保护、剧目扫描和创建、七步状态、三类校验、Agent 调度与 SSE。沿用冻结的 @manju/shared 契约和既有依赖。build、typecheck 和测试源码类型检查通过。默认 Vitest 工作进程启动报 spawn EPERM。用 Vitest 线程池加载编译产物跑同一批用例，41 条通过、1 条失败。真实剧目只读 5 条全过，真实 Node 取消测试在 where.exe 探测时受限。

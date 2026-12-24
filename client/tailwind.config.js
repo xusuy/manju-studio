@@ -5,17 +5,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: '#09090B',
-        panel: '#111216',
-        surface: '#181920',
-        line: 'rgba(255, 255, 255, 0.08)',
-        'line-strong': 'rgba(255, 255, 255, 0.14)',
+        canvas: '#060608',
+        panel: '#0D0E13',
+        surface: '#13151C',
+        line: 'rgba(255, 255, 255, 0.07)',
+        'line-strong': 'rgba(255, 255, 255, 0.13)',
         amber: {
-          film: '#E5A93C',
-          dim: 'rgba(229, 169, 60, 0.14)',
+          film: '#E2B354',
+          dim: 'rgba(226, 179, 84, 0.14)',
         },
         review: {
-          green: '#22C55E',
+          green: '#34D399',
         },
         alarm: {
           red: '#EF4444',
@@ -25,22 +25,27 @@ export default {
         },
       },
       fontFamily: {
+        display: [
+          '"Noto Serif SC"',
+          '"Songti SC"',
+          'STSong',
+          'Georgia',
+          'serif',
+        ],
         sans: [
           'Inter',
           '"PingFang SC"',
-          '"Hiragino Sans GB"',
-          '"Microsoft YaHei UI"',
+          '"HarmonyOS Sans SC"',
+          'MiSans',
+          '"Noto Sans SC"',
           '"Microsoft YaHei"',
-          'system-ui',
-          '-apple-system',
           'sans-serif',
         ],
         mono: [
           '"JetBrains Mono"',
-          '"Cascadia Mono"',
-          'Consolas',
-          '"SFMono-Regular"',
           'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
           'monospace',
         ],
       },
@@ -48,11 +53,12 @@ export default {
         cinema: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
       transitionDuration: {
-        cinema: '220ms',
+        cinema: '240ms',
       },
       boxShadow: {
-        'cinema-card': '0 18px 50px -24px rgba(0, 0, 0, 0.85)',
-        'amber-glow': '0 0 0 1px rgba(229, 169, 60, 0.35), 0 8px 28px -10px rgba(229, 169, 60, 0.45)',
+        'cinema-card': '0 24px 64px -28px rgba(0, 0, 0, 0.92)',
+        'amber-glow': '0 0 0 1px rgba(226, 179, 84, 0.32), 0 10px 32px -12px rgba(226, 179, 84, 0.42)',
+        'dock': '0 20px 60px -15px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08)',
       },
     },
   },

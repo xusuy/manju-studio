@@ -1,26 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
-  Bot,
+  Check,
   ChevronDown,
-  ChevronRight,
-  Database,
-  FileCode2,
   Lock,
+  PanelLeft,
   Plus,
-  Terminal,
+  Sparkles,
+  X,
 } from 'lucide-react';
+import { PIPELINE_STAGES } from '@manju/shared';
 import type {
   EpisodeDetail,
+  EpisodeSettingsReq,
   ProjectDetail,
   StepNumber,
   StepSummary,
 } from '@manju/shared';
 import { ApiError, api } from '../api/client';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
+import { MarkdownViewer } from '../components/MarkdownViewer';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
 import { RuleLibraryModal } from '../components/RuleLibraryModal';
 import { StudioDrawer, type DrawerTab } from '../components/StudioDrawer';
@@ -35,11 +38,21 @@ import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
   cn,
-  getBadgeToneClass,
   getStepStatusMeta,
   isTypingTarget,
   pad2,
 } from '../utils/format';
+import { episodeRoute, projectRoute } from '../utils/routes';
+
+const STEP_SHORT_LABELS: Record<StepNumber, string> = {
+  1: '节拍',
+  2: '剧本',
+  3: '质检',
+  4: '分镜',
+  5: '视频',
+  6: '账本',
+  7: '确权',
+};
 
 export const EpisodeStudioPage: React.FC = () => {
   const { projectId = '', seasonId = '', episodeId = '' } = useParams();
@@ -54,20 +67,95 @@ export const EpisodeStudioPage: React.FC = () => {
   const [focusedStep, setFocusedStep] = useState<StepNumber>(1);
   const [epMenuOpen, setEpMenuOpen] = useState(false);
 
-  // File buffers keyed by relPath
+  // Unified page-level file buffers (includes Step 6 tri-files!)
   const [files, setFiles] = useState<Record<string, FileBufferState>>({});
-  const [validationVersion, setValidationVersion] = useState(0);
-  const loadReqIdRef = useRef(0);
+  const filesRef = useRef<Record<string, FileBufferState>>({});
+  filesRef.current = files;
 
-  // Right context drawer (default collapsed)
+  const [validationVersion, setValidationVersion] = useState(0);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [dockAdvancing, setDockAdvancing] = useState(false);
+  const loadReqIdRef = useRef(0);
+  const routeKey = `${projectId}/${seasonId}/${episodeId}`;
+  const routeKeyRef = useRef(routeKey);
+  routeKeyRef.current = routeKey;
+
+  // Side panels (default collapsed)
+  const [refPanelOpen, setRefPanelOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('mount');
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('agent');
   const [agentRunning, setAgentRunning] = useState(false);
+
+  // Track narrow viewport (< 1440px) for mutual exclusion of left/right side panels
+  const [isWideViewport, setIsWideViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1440 : true
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      const wide = window.innerWidth >= 1440;
+      setIsWideViewport(wide);
+      if (!wide) {
+        setRefPanelOpen((refOpen) => {
+          if (refOpen) {
+            setDrawerOpen(false);
+          }
+          return refOpen;
+        });
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Modals
   const [rulesOpen, setRulesOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<string | null>(null);
+
+  // Compute dirty files across the entire studio (including Step 6 tri-files)
+  const dirtyPaths = useMemo(
+    () =>
+      Object.values(files)
+        .filter((f) => f.content !== f.savedContent)
+        .map((f) => f.relPath),
+    [files]
+  );
+  const hasAnyDirty = dirtyPaths.length > 0;
+
+  // Browser unload + back button (popstate) warning when unsaved drafts exist
+  useEffect(() => {
+    if (!hasAnyDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onPopState = () => {
+      const ok = window.confirm(
+        `当前有 ${dirtyPaths.length} 个文件存在未保存修改。确定放弃未保存草稿并离开当前页面吗？`
+      );
+      if (!ok) {
+        window.history.pushState(null, '', window.location.href);
+      }
+    };
+    window.history.pushState({ manjuDirtyGuard: true }, '', window.location.href);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [hasAnyDirty, dirtyPaths.length]);
+
+  const confirmLeaveIfDirty = useCallback(
+    (actionLabel: string): boolean => {
+      if (!hasAnyDirty) return true;
+      return window.confirm(
+        `当前有 ${dirtyPaths.length} 个文件存在未保存修改。确定放弃未保存草稿并${actionLabel}吗？`
+      );
+    },
+    [hasAnyDirty, dirtyPaths.length]
+  );
 
   const loadEpisode = useCallback(
     async (keepFocus = false) => {
@@ -114,7 +202,16 @@ export const EpisodeStudioPage: React.FC = () => {
   const loadFileIntoBuffer = useCallback(
     async (relPath: string, force = false) => {
       if (!relPath || !projectId) return;
-      if (!force && files[relPath] && !files[relPath].loading) return;
+      const existing = filesRef.current[relPath];
+      if (!force && existing && (existing.loading || existing.sha256 || existing.exists)) {
+        return;
+      }
+      if (force && existing && existing.content !== existing.savedContent) {
+        const confirmed = window.confirm(
+          '当前文件有未保存修改，刷新将用磁盘最新版本覆盖本地草稿，确认放弃未保存改动？'
+        );
+        if (!confirmed) return;
+      }
       setFiles((prev) => ({
         ...prev,
         [relPath]: {
@@ -160,27 +257,55 @@ export const EpisodeStudioPage: React.FC = () => {
               conflictMessage: null,
             }),
             loading: false,
-            conflictMessage:
-              err instanceof Error ? err.message : '读取文件失败',
+            conflictMessage: err instanceof Error ? err.message : '读取文件失败',
           },
         }));
       }
     },
-    [projectId, files]
+    [projectId]
   );
 
-  // Auto-load primary file when focused step changes
+  const ensureFileLoaded = useCallback(
+    (relPath: string) => {
+      if (!relPath) return;
+      if (!filesRef.current[relPath]) {
+        void loadFileIntoBuffer(relPath, false);
+      }
+    },
+    [loadFileIntoBuffer]
+  );
+
   const activeStepSummary = useMemo<StepSummary | undefined>(
     () => episode?.steps.find((s) => s.step === focusedStep),
     [episode, focusedStep]
   );
 
+  const prevStepSummary = useMemo<StepSummary | undefined>(() => {
+    if (!episode || focusedStep <= 1) return undefined;
+    return episode.steps.find((s) => s.step === focusedStep - 1);
+  }, [episode, focusedStep]);
+
+  const nextStepSummary = useMemo<StepSummary | undefined>(() => {
+    if (!episode || focusedStep >= 7) return undefined;
+    return episode.steps.find((s) => s.step === focusedStep + 1);
+  }, [episode, focusedStep]);
+
+  // Auto-load primary file of focused step
   useEffect(() => {
     const relPath = activeStepSummary?.primaryFileRelPath;
-    if (relPath && !files[relPath]) {
+    if (relPath && !filesRef.current[relPath]) {
       void loadFileIntoBuffer(relPath, false);
     }
-  }, [activeStepSummary?.primaryFileRelPath, validationVersion]);
+  }, [activeStepSummary?.primaryFileRelPath, validationVersion, loadFileIntoBuffer]);
+
+  // Auto-load previous step primary file when left reference panel is open
+  useEffect(() => {
+    if (!refPanelOpen) return;
+    const prevRel = prevStepSummary?.primaryFileRelPath;
+    if (prevRel && !filesRef.current[prevRel]) {
+      void loadFileIntoBuffer(prevRel, false);
+    }
+  }, [refPanelOpen, prevStepSummary?.primaryFileRelPath, loadFileIntoBuffer]);
 
   const handleEditContent = useCallback((relPath: string, nextContent: string) => {
     setFiles((prev) => {
@@ -210,7 +335,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
   const handleSaveFile = useCallback(
     async (relPath: string) => {
-      const entry = files[relPath];
+      const entry = filesRef.current[relPath];
       if (!entry || entry.readOnly || entry.saving) return;
       if (entry.content === entry.savedContent) return;
 
@@ -266,22 +391,97 @@ export const EpisodeStudioPage: React.FC = () => {
         });
       }
     },
-    [files, projectId, pushToast, loadEpisode]
+    [projectId, pushToast, loadEpisode]
   );
 
-  // Global keyboard shortcuts: Ctrl+S, [ / ], Ctrl+J
+  const handleUpdateSettings = useCallback(
+    async (patch: EpisodeSettingsReq): Promise<boolean> => {
+      if (!projectId || !seasonId || !episodeId) return false;
+      const reqRouteKey = routeKeyRef.current;
+      setSettingsSaving(true);
+      try {
+        const updated = await api.updateEpisodeSettings(
+          projectId,
+          seasonId,
+          episodeId,
+          patch
+        );
+        if (reqRouteKey !== routeKeyRef.current) return false;
+        setEpisode(updated);
+        setValidationVersion((v) => v + 1);
+        return true;
+      } catch (err) {
+        if (reqRouteKey !== routeKeyRef.current) return false;
+        pushToast({
+          tone: 'error',
+          title: '同步剧集节奏设置失败',
+          description: err instanceof Error ? err.message : '未知错误',
+        });
+        return false;
+      } finally {
+        if (reqRouteKey === routeKeyRef.current) {
+          setSettingsSaving(false);
+        }
+      }
+    },
+    [projectId, seasonId, episodeId, pushToast]
+  );
+
+  const handleSelectStep = useCallback(
+    (targetStep: StepNumber) => {
+      if (!episode || targetStep === focusedStep) return;
+      const target = episode.steps.find((s) => s.step === targetStep);
+      if (!target) return;
+
+      if (target.status === 'locked') {
+        pushToast({
+          tone: 'info',
+          title: `Step ${pad2(targetStep)} 尚未解锁`,
+          description: target.unlockReason ?? '请先完成前置步骤或人工拍板闸门。',
+        });
+        return;
+      }
+
+      if (!confirmLeaveIfDirty(`切换至 Step ${pad2(targetStep)}`)) return;
+      setFocusedStep(targetStep);
+    },
+    [episode, focusedStep, pushToast, confirmLeaveIfDirty]
+  );
+
+  const toggleRefPanel = () => {
+    setRefPanelOpen((prev) => {
+      const next = !prev;
+      if (next && !isWideViewport) {
+        setDrawerOpen(false);
+      }
+      return next;
+    });
+  };
+
+  const toggleAgentDrawer = () => {
+    if (drawerOpen && drawerTab === 'agent') {
+      setDrawerOpen(false);
+    } else {
+      setDrawerTab('agent');
+      setDrawerOpen(true);
+      if (!isWideViewport) {
+        setRefPanelOpen(false);
+      }
+    }
+  };
+
+  // Global keyboard shortcuts: Ctrl+S, Ctrl+J, [ / ]
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        setDrawerTab('agent');
-        setDrawerOpen((v) => !v);
+        toggleAgentDrawer();
         return;
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         const relPath = activeStepSummary?.primaryFileRelPath;
-        if (relPath) {
+        if (relPath && filesRef.current[relPath]?.content !== filesRef.current[relPath]?.savedContent) {
           e.preventDefault();
           void handleSaveFile(relPath);
         }
@@ -289,48 +489,39 @@ export const EpisodeStudioPage: React.FC = () => {
       }
 
       if (!isTypingTarget(e.target)) {
-        if (e.key === '[') {
-          setFocusedStep((s) => (s > 1 ? ((s - 1) as StepNumber) : s));
-        } else if (e.key === ']') {
-          setFocusedStep((s) => (s < 7 ? ((s + 1) as StepNumber) : s));
+        if (e.key === '[' && focusedStep > 1) {
+          handleSelectStep((focusedStep - 1) as StepNumber);
+        } else if (e.key === ']' && focusedStep < 7) {
+          handleSelectStep((focusedStep + 1) as StepNumber);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeStepSummary?.primaryFileRelPath, handleSaveFile]);
+  }, [activeStepSummary?.primaryFileRelPath, handleSaveFile, focusedStep, handleSelectStep]);
 
-  const handleOpenAgentForStep = (step: StepNumber) => {
-    setFocusedStep(step);
-    setDrawerTab('agent');
-    setDrawerOpen(true);
+  const handleNavigateBack = () => {
+    if (!confirmLeaveIfDirty('返回剧目主殿')) return;
+    navigate(projectRoute(projectId));
   };
 
-  const toggleDrawerTab = (tab: DrawerTab) => {
-    if (drawerOpen && drawerTab === tab) {
-      setDrawerOpen(false);
-    } else {
-      setDrawerTab(tab);
-      setDrawerOpen(true);
-    }
+  const handleSwitchEpisode = (targetEpId: string) => {
+    setEpMenuOpen(false);
+    if (targetEpId === episodeId) return;
+    if (!confirmLeaveIfDirty('切换剧集')) return;
+    navigate(episodeRoute(projectId, seasonId, targetEpId));
   };
 
   const handleCreateNextEpisode = async (force?: boolean, reason?: string) => {
+    if (!confirmLeaveIfDirty('开启下一集')) return;
     try {
       const ep = await api.createNextEpisode(
         projectId,
         seasonId,
         force ? { force: true, reason } : undefined
       );
-      pushToast({
-        tone: 'success',
-        title: `已开启 ${ep.episodeKey}`,
-      });
-      navigate(
-        `/project/${encodeURIComponent(projectId)}/season/${encodeURIComponent(
-          ep.seasonId
-        )}/episode/${encodeURIComponent(ep.episodeId)}`
-      );
+      pushToast({ tone: 'success', title: `已开启 ${ep.episodeKey}` });
+      navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId));
     } catch (err) {
       if (err instanceof ApiError && err.code === 'STEP_GATE_BLOCKED') {
         setForceBlock(err.message);
@@ -341,6 +532,124 @@ export const EpisodeStudioPage: React.FC = () => {
         title: '开启下一集失败',
         description: err instanceof Error ? err.message : '未知错误',
       });
+    }
+  };
+
+  // Bottom floating Dock primary advance action
+  const step1Approved = useMemo(() => {
+    const s1 = episode?.steps.find((s) => s.step === 1);
+    return s1?.gateStatus === 'approved' || s1?.gateStatus === 'legacy_inferred';
+  }, [episode]);
+
+  const activeFileBuf = activeStepSummary?.primaryFileRelPath
+    ? files[activeStepSummary.primaryFileRelPath]
+    : undefined;
+  const activeFileDirty = Boolean(
+    activeFileBuf && activeFileBuf.content !== activeFileBuf.savedContent
+  );
+  const activeFileConflict = Boolean(activeFileBuf?.conflictMessage);
+
+  const dockPrimaryState = useMemo(() => {
+    if (!activeStepSummary) {
+      return { label: '下一步 →', disabled: true, hint: '' };
+    }
+
+    if (focusedStep === 1 && !step1Approved) {
+      if (!activeFileBuf || activeFileBuf.loading) {
+        return { label: '正在加载节拍表…', disabled: true, hint: '等待节拍表加载完成后再拍板' };
+      }
+      if (activeFileBuf.exists && !activeFileBuf.sha256) {
+        return { label: '校验信息缺失', disabled: true, hint: '请先刷新最新内容' };
+      }
+      if (activeFileDirty) {
+        return { label: '请先保存节拍表', disabled: true, hint: '保存后方可拍板推进' };
+      }
+      if (activeFileBuf.saving) {
+        return { label: '保存中…', disabled: true, hint: '' };
+      }
+      if (activeFileConflict) {
+        return { label: '存在版本冲突', disabled: true, hint: '请先刷新最新内容' };
+      }
+      if (settingsSaving) {
+        return { label: '同步设置中…', disabled: true, hint: '' };
+      }
+      return { label: '确认拍板，进入剧本 →', disabled: false, hint: '' };
+    }
+
+    if (focusedStep === 7) {
+      if (episode?.nextEpisodeId) {
+        return { label: '进入下一集 →', disabled: false, hint: '' };
+      }
+      return { label: '开启下一集 →', disabled: false, hint: '' };
+    }
+
+    if (nextStepSummary?.status === 'locked') {
+      return {
+        label: `待解锁：${STEP_SHORT_LABELS[nextStepSummary.step]}`,
+        disabled: true,
+        hint: nextStepSummary.unlockReason ?? '请先完成当前步骤闸门',
+      };
+    }
+
+    return {
+      label: `进入下一步：${nextStepSummary ? STEP_SHORT_LABELS[nextStepSummary.step] : ''} →`,
+      disabled: false,
+      hint: '',
+    };
+  }, [
+    activeStepSummary,
+    focusedStep,
+    step1Approved,
+    activeFileBuf,
+    activeFileDirty,
+    activeFileConflict,
+    settingsSaving,
+    nextStepSummary,
+    episode?.nextEpisodeId,
+  ]);
+
+  const handleDockPrimaryAction = async () => {
+    if (!episode || !activeStepSummary || dockPrimaryState.disabled) return;
+
+    if (focusedStep === 1 && !step1Approved) {
+      const reqRouteKey = routeKeyRef.current;
+      setDockAdvancing(true);
+      try {
+        const updated = await api.approveBeat(projectId, seasonId, episode.episodeId, {
+          approved: true,
+          expectedSha256: activeFileBuf?.sha256 || undefined,
+        });
+        if (reqRouteKey !== routeKeyRef.current) return;
+        setEpisode(updated);
+        pushToast({ tone: 'success', title: '已拍板，正在进入卡秒剧本' });
+        setFocusedStep(2);
+      } catch (err) {
+        if (reqRouteKey !== routeKeyRef.current) return;
+        pushToast({
+          tone: 'error',
+          title: '拍板失败',
+          description: err instanceof Error ? err.message : '未知错误',
+        });
+      } finally {
+        if (reqRouteKey === routeKeyRef.current) {
+          setDockAdvancing(false);
+        }
+      }
+      return;
+    }
+
+    if (focusedStep === 7) {
+      if (episode.nextEpisodeId) {
+        if (!confirmLeaveIfDirty('进入下一集')) return;
+        navigate(episodeRoute(projectId, seasonId, episode.nextEpisodeId));
+        return;
+      }
+      await handleCreateNextEpisode();
+      return;
+    }
+
+    if (nextStepSummary) {
+      handleSelectStep(nextStepSummary.step);
     }
   };
 
@@ -357,10 +666,14 @@ export const EpisodeStudioPage: React.FC = () => {
       episode: episode!,
       stepSummary: step,
       fileState: relPath ? files[relPath] : undefined,
+      filesMap: files,
+      onEnsureFile: ensureFileLoaded,
       onEditContent: handleEditContent,
       onSaveFile: handleSaveFile,
       onReloadFile: (p: string) => loadFileIntoBuffer(p, true),
       onRefreshEpisode: () => loadEpisode(true),
+      onUpdateSettings: handleUpdateSettings,
+      settingsSaving,
       onOpenLightbox: setLightbox,
       validationVersion,
     };
@@ -384,63 +697,63 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   };
 
+  const prevStepBuf = prevStepSummary?.primaryFileRelPath
+    ? files[prevStepSummary.primaryFileRelPath]
+    : undefined;
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
-      {/* Minimal 52px Top Bar */}
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#111216] px-3 sm:px-4">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
+      <div className="film-grain" />
+
+      {/* Top 60px Linear Progressive Rail Bar */}
+      <header className="relative z-40 flex h-[60px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0D0E13]/90 px-4 backdrop-blur-xl sm:px-6">
+        {/* Left: Back + Episode Switcher */}
         <div className="flex min-w-0 items-center gap-2.5">
-          <Link
-            to="/"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
-            title="返回片场首页"
+          <button
+            type="button"
+            onClick={handleNavigateBack}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] text-zinc-300 transition hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+            title="返回剧目主殿"
           >
             <ArrowLeft className="h-4 w-4" />
-          </Link>
+          </button>
 
-          {/* Breadcrumb & episode switcher */}
           <div className="relative flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="hidden max-w-[140px] truncate text-zinc-400 md:inline">
+            <span className="hidden max-w-[120px] truncate font-display text-zinc-400 md:inline">
               {project?.name ?? projectId}
             </span>
-            <span className="hidden text-zinc-600 md:inline">/</span>
-            <span className="hidden font-mono text-zinc-400 lg:inline">
-              S{pad2(episode?.seasonNumber ?? 1)}
-            </span>
-            <span className="hidden text-zinc-600 lg:inline">/</span>
+            <span className="hidden text-zinc-700 md:inline">/</span>
             <button
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
-              className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.08]"
+              className="inline-flex max-w-[180px] items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.07]"
             >
-              <span className="truncate font-mono text-[11.5px]">
-                {episode ? `${episode.episodeKey} ${episode.title}` : episodeId}
+              <span className="truncate font-mono text-[11px] tabular-nums">
+                {episode ? `${episode.episodeKey}` : episodeId}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
             </button>
+
+            {hasAnyDirty && (
+              <span
+                className="hidden h-2 w-2 rounded-full bg-[#E2B354] sm:inline-block"
+                title={`有 ${dirtyPaths.length} 个未保存草稿`}
+              />
+            )}
 
             {epMenuOpen && (
               <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setEpMenuOpen(false)}
-                />
-                <div className="animate-cinema-in absolute left-0 top-9 z-40 w-60 rounded-xl border border-white/[0.1] bg-[#181920] p-1.5 shadow-cinema-card">
+                <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
+                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-60 rounded-xl border border-white/[0.09] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
                   {currentSeasonEpisodes.map((ep) => (
                     <button
                       key={ep.episodeId}
                       type="button"
-                      onClick={() => {
-                        setEpMenuOpen(false);
-                        navigate(
-                          `/project/${encodeURIComponent(projectId)}/season/${encodeURIComponent(
-                            seasonId
-                          )}/episode/${encodeURIComponent(ep.episodeId)}`
-                        );
-                      }}
+                      onClick={() => handleSwitchEpisode(ep.episodeId)}
                       className={cn(
-                        'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition',
+                        'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition',
                         ep.episodeId === episodeId
-                          ? 'bg-[#E5A93C]/15 text-[#F3C363]'
+                          ? 'bg-[#E2B354]/14 text-[#EDD08A]'
                           : 'text-zinc-300 hover:bg-white/[0.05]'
                       )}
                     >
@@ -452,14 +765,14 @@ export const EpisodeStudioPage: React.FC = () => {
                       </span>
                     </button>
                   ))}
-                  <div className="mt-1 border-t border-white/[0.08] pt-1">
+                  <div className="mt-1 border-t border-white/[0.07] pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setEpMenuOpen(false);
                         void handleCreateNextEpisode();
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#E5A93C] transition hover:bg-[#E5A93C]/10"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-[#E2B354] transition hover:bg-[#E2B354]/10"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       开启下一集
@@ -471,249 +784,300 @@ export const EpisodeStudioPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Center 7-step compact indicator pills */}
+        {/* Center: Linear 7-Step Horizontal Progress Rail (Desktop) */}
         {episode && (
-          <div className="hidden items-center gap-1 xl:flex">
-            {episode.steps.map((s) => {
-              const meta = getStepStatusMeta(s.status);
+          <nav
+            aria-label="制作进度轨道"
+            className="hidden items-center lg:flex"
+          >
+            {episode.steps.map((s, idx) => {
               const active = focusedStep === s.step;
+              const completed = s.status === 'completed';
+              const locked = s.status === 'locked';
+              const blocked = s.status === 'blocked_circuit';
               return (
-                <button
-                  key={s.step}
-                  type="button"
-                  onClick={() => setFocusedStep(s.step)}
-                  title={`Step ${s.step} (${s.stageCode}) ${s.title} · ${meta.label}`}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] transition',
-                    active
-                      ? 'border-[#E5A93C]/55 bg-[#E5A93C]/15 text-[#F3C363]'
-                      : 'border-white/[0.06] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
+                <React.Fragment key={s.step}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectStep(s.step)}
+                    title={`Step ${pad2(s.step)} ${s.title}${locked && s.unlockReason ? ` · ${s.unlockReason}` : ''}`}
+                    className={cn(
+                      'group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] transition duration-200',
+                      active
+                        ? 'bg-[#E2B354]/12 text-[#E2B354]'
+                        : completed
+                        ? 'text-[#34D399]/90 hover:bg-white/[0.04]'
+                        : blocked
+                        ? 'text-[#FCA5A5] hover:bg-white/[0.04]'
+                        : locked
+                        ? 'text-zinc-600 hover:text-zinc-400'
+                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'flex h-4.5 w-4.5 items-center justify-center rounded-full font-mono text-[10px] tabular-nums transition',
+                        active
+                          ? 'text-[#E2B354] drop-shadow-[0_0_8px_rgba(226,179,84,0.65)]'
+                          : completed
+                          ? 'text-[#34D399]'
+                          : ''
+                      )}
+                    >
+                      {completed && !active ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : locked ? (
+                        <Lock className="h-2.5 w-2.5" />
+                      ) : (
+                        pad2(s.step)
+                      )}
+                    </span>
+                    <span className={cn(active ? 'font-medium' : 'font-normal')}>
+                      {STEP_SHORT_LABELS[s.step]}
+                    </span>
+                  </button>
+                  {idx < episode.steps.length - 1 && (
+                    <span
+                      className={cn(
+                        'mx-0.5 h-px w-3 transition-colors',
+                        completed ? 'bg-[#34D399]/40' : 'bg-white/[0.08]'
+                      )}
+                    />
                   )}
-                >
-                  <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
-                  {s.step}
-                </button>
+                </React.Fragment>
               );
             })}
-          </div>
+          </nav>
         )}
 
-        {/* Right Drawer Toggle Group */}
+        {/* Right: Exactly 3 restrained buttons */}
         <div className="flex shrink-0 items-center gap-1.5">
-          <div className="hidden items-center rounded-lg border border-white/[0.08] bg-[#0D0E12] p-0.5 sm:flex">
-            {(
-              [
-                { id: 'mount', label: '最小挂载', Icon: FileCode2 },
-                { id: 'assets', label: '资产与账本', Icon: Database },
-                { id: 'agent', label: 'Agent 终端', Icon: Terminal },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = drawerOpen && drawerTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => toggleDrawerTab(id)}
-                  className={cn(
-                    'relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition',
-                    active
-                      ? 'bg-white/[0.1] text-zinc-100'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  )}
-                >
-                  <Icon
-                    className={cn(
-                      'h-3.5 w-3.5',
-                      id === 'agent' && agentRunning && 'text-[#38BDF8]'
-                    )}
-                  />
-                  <span className="hidden lg:inline">{label}</span>
-                  {id === 'agent' && agentRunning && (
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={toggleRefPanel}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition',
+              refPanelOpen
+                ? 'border-[#E2B354]/40 bg-[#E2B354]/10 text-[#EDD08A]'
+                : 'border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+            )}
+          >
+            <PanelLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">对照上一步</span>
+          </button>
 
           <button
             type="button"
             onClick={() => setRulesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-300 transition hover:bg-white/[0.08]"
-            title="规则库只读阅览"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11.5px] font-medium text-zinc-300 transition hover:bg-white/[0.07] hover:text-white"
           >
-            <BookOpen className="h-3.5 w-3.5 text-[#EF4444]/80" />
-            <span className="hidden md:inline">规则库</span>
+            <BookOpen className="h-3.5 w-3.5 text-zinc-400" />
+            <span className="hidden sm:inline">规则库</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleAgentDrawer}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition',
+              drawerOpen
+                ? 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#7DD3FC]'
+                : 'border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+            )}
+          >
+            <Sparkles className={cn('h-3.5 w-3.5', agentRunning && 'text-[#38BDF8]')} />
+            <span>Agent</span>
+            {agentRunning && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
+            )}
           </button>
         </div>
       </header>
 
-      {/* Main Split Workspace */}
+      {/* Narrow Screen Scrollable Pill Rail */}
+      {episode && (
+        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-[#0D0E13]/80 px-4 py-2 lg:hidden">
+          {episode.steps.map((s) => {
+            const active = focusedStep === s.step;
+            const completed = s.status === 'completed';
+            const locked = s.status === 'locked';
+            return (
+              <button
+                key={s.step}
+                type="button"
+                onClick={() => handleSelectStep(s.step)}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition',
+                  active
+                    ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#E2B354]'
+                    : completed
+                    ? 'border-[#34D399]/25 bg-[#34D399]/[0.06] text-[#34D399]'
+                    : locked
+                    ? 'border-white/[0.05] text-zinc-600'
+                    : 'border-white/[0.08] text-zinc-400'
+                )}
+              >
+                {pad2(s.step)} {STEP_SHORT_LABELS[s.step]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Main Three-Column Workspace */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Centered Progressive 7-Step Main Canvas */}
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 scrollbar-thin">
-          <div className="mx-auto max-w-[960px] space-y-3 pb-20">
-            {loading ? (
-              <div className="flex flex-col items-center justify-center gap-3 py-24 text-xs text-zinc-500">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-[#E5A93C]" />
-                正在加载 7 步制作流水线…
+        {/* Left Read-Only Reference Panel (340px) */}
+        {refPanelOpen && (
+          <aside className="flex h-full w-full shrink-0 flex-col border-r border-white/[0.07] bg-[#0D0E13] sm:w-[340px]">
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-white/[0.07] px-4">
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+                  {focusedStep === 1 ? 'LEDGER HOOK' : `STEP ${pad2((focusedStep - 1) as StepNumber)} REF`}
+                </div>
+                <div className="truncate text-xs font-medium text-zinc-200">
+                  {focusedStep === 1
+                    ? '账本无缝衔接状态'
+                    : prevStepSummary?.title ?? '上一步参考'}
+                </div>
               </div>
-            ) : error || !episode ? (
-              <div className="rounded-xl border border-[#EF4444]/35 bg-[#181920] p-6 text-center">
+              <button
+                type="button"
+                onClick={() => setRefPanelOpen(false)}
+                className="rounded-md p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-200"
+                aria-label="关闭对照栏"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-5 scrollbar-thin">
+              {focusedStep === 1 ? (
+                <div className="space-y-4 text-xs leading-relaxed">
+                  {project?.nextEpisodeHook &&
+                  (project.nextEpisodeHook.location ||
+                    project.nextEpisodeHook.time ||
+                    project.nextEpisodeHook.situation) ? (
+                    <>
+                      {project.nextEpisodeHook.location && (
+                        <div>
+                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                            衔接场景
+                          </div>
+                          <div className="mt-1 text-zinc-100">
+                            {project.nextEpisodeHook.location}
+                          </div>
+                        </div>
+                      )}
+                      {project.nextEpisodeHook.time && (
+                        <div>
+                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                            时间节点
+                          </div>
+                          <div className="mt-1 font-mono text-zinc-200">
+                            {project.nextEpisodeHook.time}
+                          </div>
+                        </div>
+                      )}
+                      {project.nextEpisodeHook.situation && (
+                        <div>
+                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                            开场悬念
+                          </div>
+                          <p className="mt-1 text-zinc-300">
+                            {project.nextEpisodeHook.situation}
+                          </p>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="py-8 text-center text-zinc-500">
+                      当前账本暂无下集衔接钩子记录。
+                    </div>
+                  )}
+                </div>
+              ) : prevStepBuf?.loading ? (
+                <div className="py-10 text-center font-mono text-xs text-zinc-500">
+                  正在加载上一步文件…
+                </div>
+              ) : prevStepBuf?.content ? (
+                <MarkdownViewer content={prevStepBuf.content} />
+              ) : (
+                <div className="py-8 text-center text-xs text-zinc-500">
+                  上一步暂无可对照的文本文件。
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* Central Single-Step Focused Canvas */}
+        <main className="relative min-w-0 flex-1 overflow-y-auto px-5 pb-32 pt-10 sm:px-8 scrollbar-thin">
+          <div className="mx-auto max-w-[860px]">
+            {loading ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-28 text-xs tracking-[0.14em] text-zinc-500">
+                <div className="h-6 w-6 animate-spin rounded-full border border-white/10 border-t-[#E2B354]" />
+                正在加载工作台…
+              </div>
+            ) : error || !episode || !activeStepSummary ? (
+              <div className="rounded-2xl border border-white/[0.08] bg-[#0D0E13] p-8 text-center">
                 <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
-                <p className="mt-2 text-sm text-zinc-100">{error ?? '未找到剧集数据'}</p>
+                <p className="mt-3 text-sm text-zinc-200">{error ?? '未找到剧集数据'}</p>
                 <button
                   type="button"
                   onClick={() => void loadEpisode(false)}
-                  className="mt-4 rounded-lg bg-[#E5A93C] px-4 py-1.5 text-xs font-semibold text-[#09090B]"
+                  className="mt-5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608]"
                 >
                   重试
                 </button>
               </div>
             ) : (
-              <>
-                {/* Discrepancy bar */}
+              <div key={focusedStep} className="animate-step-in space-y-7">
+                {/* Step Editorial Title Header */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] uppercase tracking-[0.22em]">
+                    <span className="text-[#E2B354]">
+                      Step {pad2(activeStepSummary.step)} · 阶段 {activeStepSummary.stageCode}
+                    </span>
+                    <span className="text-zinc-600">/</span>
+                    <span className="text-zinc-500">{activeStepSummary.role}</span>
+                    <span
+                      className={cn(
+                        'ml-auto tracking-[0.1em]',
+                        getStepStatusMeta(activeStepSummary.status).textClass
+                      )}
+                    >
+                      {getStepStatusMeta(activeStepSummary.status).label}
+                    </span>
+                  </div>
+                  <h1 className="font-display text-3xl font-semibold tracking-[0.04em] text-white sm:text-[34px]">
+                    {activeStepSummary.title}
+                  </h1>
+                  <p className="text-[13px] leading-relaxed text-zinc-400">
+                    {PIPELINE_STAGES.find((s) => s.step === activeStepSummary.step)?.description}
+                  </p>
+                </div>
+
+                {/* Subtle discrepancy hairline notice */}
                 {episode.progressDiscrepancies.length > 0 && (
-                  <div className="flex items-start gap-2 rounded-xl border border-[#E5A93C]/30 bg-[#E5A93C]/[0.07] px-4 py-2.5 text-xs text-[#F5D08A]">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
-                    <div>
-                      <span className="font-medium">进度差异提示：</span>
-                      {episode.progressDiscrepancies.join('；')}
-                    </div>
+                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/50 pl-3 text-xs text-[#EDD08A]/85">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E2B354]" />
+                    <span>{episode.progressDiscrepancies.join('；')}</span>
                   </div>
                 )}
 
-                {/* 7-Step Vertical Progressive Accordion */}
-                {episode.steps.map((step) => {
-                  const isFocused = focusedStep === step.step;
-                  const meta = getStepStatusMeta(step.status);
-                  const isLocked = step.status === 'locked';
+                {/* Stale upstream banner */}
+                {activeStepSummary.stale?.isStale && (
+                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/60 bg-[#E2B354]/[0.04] px-3.5 py-2.5 text-xs text-[#EDD08A]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E2B354]" />
+                    <span>
+                      上游文件 <code className="font-mono">{activeStepSummary.stale.upstreamFile}</code>{' '}
+                      已更新：{activeStepSummary.stale.reason}
+                    </span>
+                  </div>
+                )}
 
-                  return (
-                    <section
-                      key={step.step}
-                      className={cn(
-                        'overflow-hidden rounded-xl border transition-all duration-200 ease-cinema',
-                        isFocused
-                          ? 'border-[#E5A93C]/40 bg-[#111216] shadow-cinema-card'
-                          : isLocked
-                          ? 'border-white/[0.05] bg-[#111216]/50 opacity-70'
-                          : 'border-white/[0.08] bg-[#111216]/85 hover:border-white/15'
-                      )}
-                    >
-                      {/* Step Header Bar */}
-                      <div
-                        className={cn(
-                          'flex flex-wrap items-center justify-between gap-2 px-4 py-3',
-                          isFocused && 'border-b border-white/[0.08]'
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setFocusedStep(step.step)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          <div
-                            className={cn(
-                              'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-semibold tabular-nums',
-                              isFocused
-                                ? 'bg-[#E5A93C] text-[#09090B]'
-                                : step.status === 'completed'
-                                ? 'bg-[#22C55E]/15 text-[#4ADE80]'
-                                : step.status === 'blocked_circuit'
-                                ? 'bg-[#EF4444]/20 text-[#FCA5A5]'
-                                : 'bg-white/[0.06] text-zinc-400'
-                            )}
-                          >
-                            {step.step}
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-semibold text-zinc-100">
-                                {step.title}
-                              </span>
-                              <span className="font-mono text-[10.5px] text-zinc-500">
-                                阶段 {step.stageCode}
-                              </span>
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px]',
-                                  meta.pillClass
-                                )}
-                              >
-                                <span className={cn('h-1.5 w-1.5 rounded-full', meta.dotClass)} />
-                                {meta.label}
-                              </span>
-                              {step.badges.map((b, bi) => (
-                                <span
-                                  key={bi}
-                                  className={cn(
-                                    'rounded border px-1.5 py-0.5 text-[10px]',
-                                    getBadgeToneClass(b.tone)
-                                  )}
-                                >
-                                  {b.label}
-                                </span>
-                              ))}
-                            </div>
-
-                            {isLocked && step.unlockReason && !isFocused && (
-                              <div className="mt-1 flex items-center gap-1 text-[11px] text-zinc-500">
-                                <Lock className="h-3 w-3" />
-                                解锁前提：{step.unlockReason}
-                              </div>
-                            )}
-                          </div>
-
-                          {isFocused ? (
-                            <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
-                          )}
-                        </button>
-
-                        {!isLocked && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenAgentForStep(step.step)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-2.5 py-1 text-[11px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/20"
-                          >
-                            <Bot className="h-3 w-3" />
-                            用 Agent 执行此步
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Stale upstream review banner */}
-                      {step.stale?.isStale && (
-                        <div className="flex items-center gap-2 border-b border-[#E5A93C]/25 bg-[#E5A93C]/[0.07] px-4 py-2 text-xs text-[#F5D08A]">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E5A93C]" />
-                          <span>
-                            上游文件 <code className="font-mono">{step.stale.upstreamFile}</code>{' '}
-                            已更新：{step.stale.reason}（建议复核本步内容）
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Expanded Body */}
-                      {isFocused && (
-                        <div className="animate-cinema-in p-4 sm:p-5">
-                          {isLocked && (
-                            <div className="mb-4 flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-400">
-                              <Lock className="h-3.5 w-3.5 shrink-0" />
-                              <span>
-                                当前步骤尚未解锁：{step.unlockReason ?? '请先完成前置步骤或人工闸门。'}
-                              </span>
-                            </div>
-                          )}
-                          {renderStepPanel(step)}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-              </>
+                {/* Only the active step renders here */}
+                {renderStepPanel(activeStepSummary)}
+              </div>
             )}
           </div>
         </main>
@@ -729,6 +1093,8 @@ export const EpisodeStudioPage: React.FC = () => {
           episodeId={episodeId}
           episodeKey={episode?.episodeKey}
           focusedStep={focusedStep}
+          rhythmMode={episode?.rhythmMode}
+          scriptSpec={episode?.scriptSpec}
           onOpenLightbox={setLightbox}
           onAgentRunningChange={setAgentRunning}
           onRunFinished={() => {
@@ -736,7 +1102,6 @@ export const EpisodeStudioPage: React.FC = () => {
             setFiles((prev) => {
               const next: Record<string, FileBufferState> = {};
               for (const [k, v] of Object.entries(prev)) {
-                // Keep dirty buffers so user edits are never overwritten
                 if (v.content !== v.savedContent) {
                   next[k] = v;
                 }
@@ -747,6 +1112,52 @@ export const EpisodeStudioPage: React.FC = () => {
           }}
         />
       </div>
+
+      {/* Centered Floating Frosted Glass Director Dock */}
+      {!loading && episode && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#13151C]/82 p-1.5 shadow-dock backdrop-blur-xl">
+            <button
+              type="button"
+              disabled={focusedStep <= 1}
+              onClick={() => handleSelectStep((focusedStep - 1) as StepNumber)}
+              className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">上一步</span>
+            </button>
+
+            <span className="h-4 w-px bg-white/[0.08]" />
+
+            <button
+              type="button"
+              onClick={toggleAgentDrawer}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium transition',
+                drawerOpen && drawerTab === 'agent'
+                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                  : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+              )}
+            >
+              <Sparkles className={cn('h-3.5 w-3.5', agentRunning && 'text-[#38BDF8]')} />
+              <span>Agent</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={dockPrimaryState.disabled || dockAdvancing}
+              title={dockPrimaryState.hint || undefined}
+              onClick={() => void handleDockPrimaryAction()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span>{dockAdvancing ? '处理中…' : dockPrimaryState.label}</span>
+              {!dockPrimaryState.label.includes('→') && !dockAdvancing && (
+                <ArrowRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Modals & Lightbox */}
       <RuleLibraryModal

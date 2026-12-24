@@ -10,6 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@fontsource/noto-serif-sc": "^5.2.5",
     "@manju/shared": "*",
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",

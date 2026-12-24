@@ -65,7 +65,7 @@ export class Runner {
     const profile = mode==='cli' ? found(getProfiles().find(p=>p.id===profileId && p.enabled)) : undefined;
     if (profile && stage.requiresIsolatedSession) requireIsolatedSession(profile);
     const plan = assembleMount(ep,step);
-    const prompt = [stage.role,stage.description,'仅使用以下挂载文件，禁止改写规则库与 AGENTS.md。',
+    const prompt = [stage.role,...(step <= 2 ? [] : [stage.description]),'仅使用以下挂载文件，禁止改写规则库与 AGENTS.md。',
       ...plan.files.map(f=>f.relPath+(f.readOnly?'（只读）':'')),...plan.extraNotes,'输出：'+plan.outputRelPath,userInstruction].join('\n');
     const runId = randomUUID();
     const startedAt = new Date().toISOString();

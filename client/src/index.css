@@ -4,13 +4,13 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #09090b;
-  --bg-panel: #111216;
-  --bg-surface: #181920;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --accent-amber: #e5a93c;
-  --accent-green: #22c55e;
+  --bg-canvas: #060608;
+  --bg-panel: #0d0e13;
+  --bg-surface: #13151c;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --accent-amber: #e2b354;
+  --accent-green: #34d399;
   --accent-red: #ef4444;
   --accent-cyan: #38bdf8;
   --ease-cinema: cubic-bezier(0.22, 1, 0.36, 1);
@@ -22,20 +22,36 @@ body,
   min-height: 100%;
   background-color: var(--bg-canvas);
   color: #f4f4f5;
+  font-family: Inter, 'PingFang SC', 'HarmonyOS Sans SC', MiSans, 'Noto Sans SC',
+    'Microsoft YaHei', sans-serif;
 }
 
 body {
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* Subtle SVG film grain texture overlay to eliminate plastic digital feel */
+.film-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+}
+
 /* Cinema dark scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -43,57 +59,90 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.2);
 }
 
 .scrollbar-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Subtle fallback backdrop when project has no hero image */
 .hero-fallback-bg {
   background:
-    radial-gradient(60% 70% at 72% 28%, rgba(229, 169, 60, 0.18), transparent 65%),
-    radial-gradient(50% 60% at 18% 72%, rgba(56, 189, 248, 0.09), transparent 70%),
-    linear-gradient(135deg, #0b0c10 0%, #111216 48%, #09090b 100%);
+    radial-gradient(55% 65% at 72% 28%, rgba(226, 179, 84, 0.14), transparent 65%),
+    radial-gradient(50% 60% at 18% 72%, rgba(56, 189, 248, 0.07), transparent 70%),
+    linear-gradient(145deg, #090a0e 0%, #0d0e13 48%, #060608 100%);
 }
 
 /* Film vignette overlays */
 .hero-vignette-x {
   background: linear-gradient(
     90deg,
-    rgba(9, 9, 11, 0.94) 0%,
-    rgba(9, 9, 11, 0.78) 38%,
-    rgba(9, 9, 11, 0.34) 72%,
-    rgba(9, 9, 11, 0.62) 100%
+    rgba(6, 6, 8, 0.94) 0%,
+    rgba(6, 6, 8, 0.72) 38%,
+    rgba(6, 6, 8, 0.26) 72%,
+    rgba(6, 6, 8, 0.58) 100%
   );
 }
 
 .hero-vignette-y {
   background: linear-gradient(
     180deg,
-    rgba(9, 9, 11, 0.68) 0%,
-    rgba(9, 9, 11, 0.1) 30%,
-    rgba(9, 9, 11, 0.25) 62%,
-    rgba(9, 9, 11, 0.98) 100%
+    rgba(6, 6, 8, 0.65) 0%,
+    rgba(6, 6, 8, 0.08) 28%,
+    rgba(6, 6, 8, 0.24) 60%,
+    rgba(6, 6, 8, 1) 100%
   );
 }
 
-/* Film perforation aesthetic for episode strip */
-.film-perforations {
-  background-image: repeating-linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.1) 0px,
-    rgba(255, 255, 255, 0.1) 10px,
-    transparent 10px,
-    transparent 24px
-  );
+.platform-radial-vignette {
+  background:
+    radial-gradient(ellipse 68% 62% at 50% 48%, rgba(6, 6, 8, 0.18) 0%, rgba(6, 6, 8, 0.72) 68%, rgba(6, 6, 8, 0.96) 100%),
+    linear-gradient(180deg, rgba(6, 6, 8, 0.62) 0%, transparent 22%, transparent 72%, rgba(6, 6, 8, 0.96) 100%);
+}
+
+/* Gentle staggered floating animation for 3D orbital cards */
+@keyframes orbitalFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+.animate-orbital-float {
+  animation: orbitalFloat 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes emptySlotGlow {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.animate-slot-glow {
+  animation: emptySlotGlow 5.5s ease-in-out infinite;
 }
 
 /* Restrained fade/slide animation */
@@ -109,7 +158,205 @@ body {
 }
 
 .animate-cinema-in {
-  animation: cinemaFadeIn 220ms var(--ease-cinema) both;
+  animation: cinemaFadeIn 240ms var(--ease-cinema) both;
+}
+
+@keyframes studioStepIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-step-in {
+  animation: studioStepIn 240ms var(--ease-cinema) both;
+}
+
+/* =====================================================================
+ * Tactile Collector Card / Steelbook 3D Material Utilities
+ * ===================================================================== */
+
+.card-tactile {
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 1px 0 0 rgba(255, 255, 255, 0.07),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.55),
+    0 14px 30px -12px rgba(0, 0, 0, 0.72),
+    0 28px 64px -26px rgba(0, 0, 0, 0.88);
+  transition:
+    transform 320ms var(--ease-cinema),
+    box-shadow 360ms var(--ease-cinema),
+    border-color 300ms var(--ease-cinema);
+}
+
+.card-tactile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(226, 179, 84, 0.08) 38%,
+    rgba(255, 255, 255, 0.02) 65%,
+    rgba(226, 179, 84, 0.16) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.45;
+  transition: opacity 320ms var(--ease-cinema);
+  z-index: 25;
+}
+
+.card-tactile:hover {
+  border-color: rgba(226, 179, 84, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.11),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 6px 14px rgba(0, 0, 0, 0.65),
+    0 22px 44px -14px rgba(0, 0, 0, 0.82),
+    0 42px 92px -28px rgba(0, 0, 0, 0.96);
+}
+
+.card-tactile:hover::after {
+  opacity: 0.92;
+}
+
+.card-tactile-gold {
+  position: relative;
+  border: 1px solid rgba(226, 179, 84, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 220, 0.3),
+    inset 1px 0 0 rgba(226, 179, 84, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.75),
+    0 4px 12px rgba(0, 0, 0, 0.65),
+    0 22px 48px -16px rgba(0, 0, 0, 0.86),
+    0 44px 104px -26px rgba(0, 0, 0, 0.96),
+    0 0 42px -18px rgba(226, 179, 84, 0.26);
+  transition:
+    transform 320ms var(--ease-cinema),
+    box-shadow 360ms var(--ease-cinema),
+    border-color 300ms var(--ease-cinema);
+}
+
+.card-tactile-gold::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    132deg,
+    rgba(246, 221, 162, 0.68) 0%,
+    rgba(226, 179, 84, 0.28) 32%,
+    rgba(255, 255, 255, 0.08) 58%,
+    rgba(210, 220, 235, 0.38) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.9;
+  transition: opacity 320ms var(--ease-cinema);
+  z-index: 25;
+}
+
+.card-tactile-gold:hover {
+  border-color: rgba(238, 200, 120, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 228, 0.36),
+    inset 1px 0 0 rgba(226, 179, 84, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+    0 10px 20px rgba(0, 0, 0, 0.72),
+    0 30px 60px -16px rgba(0, 0, 0, 0.9),
+    0 54px 118px -28px rgba(0, 0, 0, 0.98),
+    0 0 60px -16px rgba(226, 179, 84, 0.34);
+}
+
+/* Specular cursor sheen overlay driven by --mx / --my (no React re-render) */
+.tactile-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 22;
+  opacity: var(--sheen-opacity, 0);
+  transition: opacity 280ms var(--ease-cinema);
+  background:
+    radial-gradient(
+      320px circle at var(--mx, 50%) var(--my, 30%),
+      rgba(255, 255, 255, 0.14),
+      rgba(226, 179, 84, 0.05) 38%,
+      transparent 66%
+    );
+  mix-blend-mode: screen;
+}
+
+/* Delicate brushed edge specular reflection */
+.tactile-edge-glint {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 23;
+  opacity: var(--sheen-opacity, 0);
+  transition: opacity 300ms var(--ease-cinema);
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.05) 48%,
+    rgba(226, 179, 84, 0.06) 52%,
+    transparent 78%
+  );
+}
+
+/* Ambient pedestal floor glow under center orbital poster */
+.orbital-floor-glow {
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  bottom: -44px;
+  width: 82%;
+  height: 54px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background:
+    radial-gradient(
+      ellipse at center,
+      rgba(226, 179, 84, 0.28) 0%,
+      rgba(226, 179, 84, 0.08) 42%,
+      transparent 76%
+    );
+  filter: blur(18px);
+}
+
+/* Foreground 3D floating typography layers */
+.tactile-layer-front {
+  transform: translateZ(18px);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.72);
+}
+
+.tactile-layer-badge {
+  transform: translateZ(14px);
+}
+
+.tactile-layer-mid {
+  transform: translateZ(6px);
 }
 
 /* Respect prefers-reduced-motion */
@@ -121,5 +368,10 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .tactile-sheen,
+  .tactile-edge-glint {
+    display: none !important;
   }
 }

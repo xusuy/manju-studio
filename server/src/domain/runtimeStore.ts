@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentProfile, AgentRunRecord, StepNumber } from '@manju/shared';
+import type { AgentProfile, AgentRunRecord, RhythmMode, StepNumber } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
 import { checkSegment, projectRoot } from '../security/pathGuard.js';
 
 export interface EpisodeState {
+  rhythmMode?: RhythmMode;
+  scriptSpec?: 90 | 120;
   step1Approved?: boolean;
   step6Committed?: boolean;
   step7Archived?: boolean;

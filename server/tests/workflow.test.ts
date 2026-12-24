@@ -154,7 +154,9 @@ it('回写和归档独立控制，下一集强制创建须留痕',async()=>{
   await api.post(episodes).send({force:true}).expect(409);
   await api.post(episodes).send({force:true,reason:'独立番外'}).expect(200);
   const states = JSON.parse(fs.readFileSync(path.join(dataRoot,'projects',projectId,'state.json'),'utf8'));
-  expect(Object.keys(states.S01E01.baselines[6])).toHaveLength(3);
+  const {__settings__,...files} = states.S01E01.baselines[6];
+  expect(Object.keys(files)).toHaveLength(3);
+  expect(__settings__).toBe('90:four_beat');
   expect(states.S01E03.history[0].note).toBe('独立番外');
 });
 it('dry-run SSE 全流、断线补发、结束自动关闭，运行目录无新增',async()=>{
@@ -237,3 +239,151 @@ it('真实 Node 托管进程树取消后释锁',async()=>{
   const next = await api.post(runs).send(run).expect(200);
   await api.get(runs+'/'+next.body.data.runId+'/stream').expect(200);
 },15000);
+
+it('集级设置拒绝非法类型、未知字段和闸门混写',async()=>{
+  for (const body of [{},{unknown:1},{scriptSpec:'120'},{scriptSpec:91},{rhythmMode:'other'},
+    {rhythmMode:null},{step1Approved:true},{scriptSpec:120,step1Approved:false},[],null]) {
+    const response = await api.patch(episode+'/settings').type('json').send(JSON.stringify(body)).expect(400);
+    expect(response.body.error.code).toBe('BAD_REQUEST');
+  }
+  await api.post(episode+'/validate/script').send({rhythmMode:'other'}).expect(400);
+});
+
+it('节拍表过期拒绝拍板，使用当前哈希可拍板',async()=>{
+  const old = await put(beat,'原节拍').expect(200);
+  const current = await put(beat,'新节拍').expect(200);
+  const gate = episode+'/gates/approve-beat';
+  await api.post(gate).send({approved:false}).expect(200);
+  const conflict = await api.post(gate).send({approved:true,expectedSha256:old.body.data.sha256}).expect(409);
+  expect(conflict.body.error.code).toBe('FILE_CONFLICT');
+  expect((await api.get(episode)).body.data.steps[0].gateStatus).toBe('pending');
+  await api.post(gate).send({approved:true,expectedSha256:current.body.data.sha256}).expect(200);
+});
+
+it('集级设置按字段合并，重新扫描按 120 秒校验并标记第 2 至 6 步待复核',async()=>{
+  const id = '规格复核';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const url = episode.replace(base,projectUrl);
+  const write = (relPath:string,content:string)=>api.put(projectUrl+'/file').send({relPath,content}).expect(200);
+  await write(beat,'节拍表');
+  await api.post(url+'/gates/approve-beat').send({approved:true}).expect(200);
+  await write(dir+'/第01集_剧本.md','00:00—02:00\n**甲**（说）：“'+'字'.repeat(320)+'”');
+  await write(dir+'/第01集_质检报告.md','- **审核结论**：FAIL');
+  await write(dir+'/第01集_分镜表.md','分镜');
+  await write(dir+'/第01集_HappyWan提示词.md','提示词');
+  await api.post(url+'/gates/mark-step').send({step:6,completed:false}).expect(200);
+  const state = ()=>JSON.parse(fs.readFileSync(path.join(dataRoot,'projects',id,'state.json'),'utf8')).S01E01;
+  const before = state();
+  expect(before).toMatchObject({step1Approved:true,qaRejectCount:1});
+  expect((await api.get(url)).body.data.steps[1].status).toBe('in_progress');
+  const patch = await api.patch(url+'/settings').send({scriptSpec:120}).expect(200);
+  expect(patch.body.data).toMatchObject({scriptSpec:120,rhythmMode:'four_beat',qaRejectCount:1});
+  const {body:{data}} = await api.get(url).expect(200);
+  expect(data.steps[0].stale).toBeUndefined();
+  expect(data.steps[1].status).toBe('completed');
+  for (const step of data.steps.slice(1,6)) {
+    expect(step.stale).toMatchObject({isStale:true,upstreamFile:'__settings__'});
+  }
+  await api.patch(url+'/settings').send({rhythmMode:'ensemble'}).expect(200);
+  const after = state();
+  expect(after).toEqual({...before,scriptSpec:120,rhythmMode:'ensemble',
+    history:[...before.history,expect.objectContaining({action:'settings'}),expect.objectContaining({action:'settings'})]});
+  expect((await api.get(projectUrl)).body.data.seasons[0].episodes[0].rhythmMode).toBe('ensemble');
+  const validate = (body:object)=>api.post(url+'/validate/script').send(body).expect(200);
+  expect((await validate({rhythmMode:'continuity'})).body.data).toMatchObject({rhythmMode:'continuity',spec:120});
+  expect((await validate({spec:90})).body.data).toMatchObject({rhythmMode:'ensemble',spec:90,passed:false});
+  expect((await validate({})).body.data).toMatchObject({rhythmMode:'ensemble',spec:120,passed:true});
+  expect(state()).toEqual(after);
+  await api.patch(url+'/settings').send({rhythmMode:'four_beat',scriptSpec:90}).expect(200);
+  expect((await api.get(url)).body.data.steps[2].stale).toBeUndefined();
+  await api.patch(url+'/settings').send({rhythmMode:'continuity'}).expect(200);
+  expect((await api.get(url)).body.data.steps[2].stale.isStale).toBe(true);
+});
+
+it('运行时拒绝修改本集设置，挂载、提示词与演练报告沿用已保存的规格',async()=>{
+  const id = '规格演练';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const url = episode.replace(base,projectUrl);
+  await api.put(projectUrl+'/file').send({relPath:beat,content:'开场'}).expect(200);
+  await api.post(url+'/gates/approve-beat').send({approved:true}).expect(200);
+  await api.patch(url+'/settings').send({rhythmMode:'ensemble',scriptSpec:120}).expect(200);
+  const note = '120s · 修罗场连贯流（快口硬上限 410 字';
+  for (const step of [1,2,3]) {
+    const mount = await api.get(url+'/steps/'+step+'/mount').expect(200);
+    expect(mount.body.data.extraNotes.join('')).toContain(note);
+  }
+  const start = await api.post(runs).send({...run,projectId:id}).expect(200);
+  const conflict = await api.patch(url+'/settings').send({scriptSpec:90}).expect(409);
+  expect(conflict.body.error.code).toBe('RUN_ALREADY_ACTIVE');
+  const stream = events((await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200)).text);
+  expect(stream.find(e=>e.type==='prompt')?.data.content).toContain(note);
+  expect(stream.find(e=>e.type==='validation')?.data).toMatchObject({kind:'script',report:{spec:120,rhythmMode:'ensemble'}});
+  expect((await api.get(url)).body.data.scriptSpec).toBe(120);
+});
+
+it('V1 无规格指纹的基线或已有产物在切换时长、节奏后提示第 2 至 6 步复核',async()=>{
+  const id = '旧集复核';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const url = episode.replace(base,projectUrl);
+  const {body:{data}} = await api.put(projectUrl+'/file').send({relPath:beat,content:'开场'}).expect(200);
+  const {saveState,readState} = await import('../src/domain/runtimeStore.js');
+  const legacy = {[beat]:data.sha256};
+  const baselines = {2:legacy,3:legacy,4:legacy,5:legacy,6:legacy};
+  saveState(id,'S01E01',{baselines});
+  const original = (await api.get(url).expect(200)).body.data.steps;
+  for (const step of original) expect(step.stale).toBeUndefined();
+  const expected = {isStale:true,reason:'剧作规格或节奏模式已变更，请复核',upstreamFile:'剧作规格配置'};
+  for (const settings of [{scriptSpec:120},{scriptSpec:90,rhythmMode:'ensemble'}]) {
+    const {body:{data:{steps}}} = await api.patch(url+'/settings').send(settings).expect(200);
+    for (const step of steps.slice(1,6)) {
+      expect(step.stale).toEqual(expected);
+      expect(step.badges).toEqual([{tone:'warn',label:'待复核'}]);
+    }
+    expect(steps[0].stale).toBeUndefined();
+    expect(steps[6].stale).toBeUndefined();
+    expect(readState(id).S01E01.baselines).toEqual(baselines);
+  }
+  fs.writeFileSync(path.join(root,id,dir,'第01集_质检报告.md'),'- **审核结论**：PASS');
+  saveState(id,'S01E01',{rhythmMode:'ensemble',baselines:{2:{}}});
+  const steps = (await api.get(url).expect(200)).body.data.steps;
+  expect(steps[2].stale).toEqual(expected);
+  for (const index of [1,3,4,5]) expect(steps[index].stale).toBeUndefined();
+});
+
+it('120 秒修罗场的策划和剧本演练只推送本集任务目标',async()=>{
+  const id = '加长集演练';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const url = episode.replace(base,projectUrl);
+  await api.put(projectUrl+'/file').send({relPath:beat,content:'开场'}).expect(200);
+  await api.post(url+'/gates/approve-beat').send({approved:true}).expect(200);
+  await api.patch(url+'/settings').send({scriptSpec:120,rhythmMode:'ensemble'}).expect(200);
+  for (const step of [1,2]) {
+    const start = await api.post(runs).send({...run,projectId:id,step}).expect(200);
+    const stream = events((await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200)).text);
+    const prompt = stream.find(e=>e.type==='prompt')!.data.content;
+    expect(prompt).toContain('120±3 秒加长集与修罗场连贯流');
+    expect(prompt).toContain('2–3 自然幕');
+    expect(prompt).toContain('快口硬上限 410 字');
+    expect(prompt).toContain('防站桩');
+    expect(prompt).toContain(step === 1 ? '人工拍板' : '编写完整对白');
+    expect(prompt).not.toMatch(/90±3 秒|4\s*拍/);
+    expect(JSON.stringify(stream.find(e=>e.type==='mount')!.data)).not.toMatch(/90±3 秒|4\s*拍/);
+  }
+});
+
+it('图库优先本季和共享场景，再用正面定妆图补足四张，排除其他媒体',async()=>{
+  const name = '封面';
+  await api.post('/api/projects').send({...project,name}).expect(200);
+  const season = '分季生产/'+seasonId+'/本季专属资产/场景母图/';
+  const shared = '共享资产库/03_常驻场景母图/';
+  const cast = '共享资产库/01_角色定妆与三视图/';
+  for (const file of [season+'片段.mp4',season+'本季.JPG',shared+'共享.webp',cast+'01三视图.png',
+    cast+'02正面.png',cast+'03正面.jpeg',cast+'04正面.jpg']) fs.writeFileSync(path.join(root,name,file),'');
+  const {body:{data}} = await api.get('/api/projects/'+encodeURIComponent(name)).expect(200);
+  expect(data.coverGallery.map((url:string)=>decodeURIComponent(url).split('/').at(-1)))
+    .toEqual(['本季.JPG','共享.webp','02正面.png','03正面.jpeg']);
+});

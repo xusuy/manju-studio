@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import type { ProjectSummary } from '@manju/shared';
+import type { ProjectSummary, ScriptExtractedLine } from '@manju/shared';
 
 const workspace = process.env.MANJU_WORKSPACE_ROOT ?? 'D:/ducument/ai/project/manju';
 const name = '长生讨债人';
@@ -23,9 +23,14 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
   it('扫描真实资产、进度差异与历史闸门',async()=>{
     expect(project.stats).toMatchObject({ruleCount:8,videoClipCount:1,sceneCount:2,voiceCount:1});
     expect(decodeURIComponent(project.heroSceneUrl!)).toContain('场景01A');
+    expect(project.coverGallery.map(decodeURIComponent).join('')).toContain('场景01A');
+    expect(new Set(project.coverGallery).size).toBe(project.coverGallery.length);
+    expect(project.coverGallery.length).toBeLessThanOrEqual(4);
+    expect(project.seasons[0].episodes[0].rhythmMode).toBe('four_beat');
     expect(project.featuredCharacters[0].sheetUrl).toBeTruthy();
     expect(project.progressDiscrepancies.join('')).toContain('镜03');
     const {body:{data}} = await api.get(episode).expect(200);
+    expect(data).toMatchObject({rhythmMode:'four_beat',scriptSpec:90});
     expect(data.steps[0].gateStatus).toBe('legacy_inferred');
     expect(data.steps[2].validationStatus).toBe('pass');
     expect(data.steps[5].gateStatus).toBe('legacy_inferred');
@@ -35,8 +40,18 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
   });
   it('正文实测 213 字与 90 秒',async()=>{
     const {body:{data}} = await api.post(episode+'/validate/script').send({}).expect(200);
-    expect(data).toMatchObject({passed:true,totalChars:213,totalDurationSec:90});
+    expect(data).toMatchObject({passed:true,totalChars:213,totalDurationSec:90,spec:90,rhythmMode:'four_beat',issues:[]});
     expect(data.beats.map((b:{chars:number})=>b.chars)).toEqual([27,58,55,73]);
+    const season = project.seasons[0];
+    const source = fs.readFileSync(path.join(workspace,project.projectId,'分季生产',season.seasonId,
+      '分集产出',season.episodes[0].episodeId,'第01集_剧本.md'),'utf8').split(/\r?\n/);
+    const lines:ScriptExtractedLine[] = data.extractedLines;
+    expect(lines.map(l=>l.lineNo)).toEqual([33,50,55,61,74,79,87,95,105,111,117,123,128,130]);
+    for (const {lineNo,speaker,text} of lines) {
+      expect(source[lineNo-2].split('**')[1]).toBe(speaker);
+      expect(source[lineNo-1]).toBe('“'+text+'”');
+    }
+    expect(data.silenceRatio).toBeCloseTo(17/90);
   });
   it('20 镜的资产编号、账本与缩略图',async()=>{
     const {body:{data}} = await api.post(episode+'/validate/storyboard').send({}).expect(200);

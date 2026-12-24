@@ -1,4 +1,4 @@
-import type { StageCode, StepNumber, TrustedRunnerType } from './types.js';
+import type { RhythmMode, StageCode, StepNumber, TrustedRunnerType } from './types.js';
 
 export const API_BASE = '/api';
 export const DEFAULT_SERVER_PORT = 3817;
@@ -29,6 +29,64 @@ export const SCRIPT_SPECS = {
     beatLimits: null,
   },
 } as const;
+
+export const RHYTHM_MODES: readonly RhythmMode[] = [
+  'four_beat',
+  'ensemble',
+  'continuity',
+] as const;
+
+export interface RhythmModeConfig {
+  id: RhythmMode;
+  label: string;
+  shortLabel: string;
+  summary: string;
+  enforceBeatLimitsOn90: boolean;
+  maxConsecutiveDialogueWarn: number | null;
+  specs: Record<90 | 120, { recMinChars: number; recMaxChars: number; hardMaxChars: number }>;
+  ruleNotice?: string;
+}
+
+export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
+  four_beat: {
+    id: 'four_beat',
+    label: '经典 4 拍破功流',
+    shortLabel: '4拍破功',
+    summary: '适用于单元开篇与新老赖登场集（蓄势 → 破功 → 翻车 → 拉人下水），90s 规格启用四拍字数配额。',
+    enforceBeatLimitsOn90: true,
+    maxConsecutiveDialogueWarn: null,
+    specs: {
+      90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
+      120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
+    },
+  },
+  ensemble: {
+    id: 'ensemble',
+    label: '修罗场连贯流',
+    shortLabel: '修罗场连贯',
+    summary: '适用于多女拌嘴、绩效修罗场与办公室群像集（2–3 自然幕连贯推演），不因单拍超字判错，增设动作嵌套防站桩提醒。',
+    enforceBeatLimitsOn90: false,
+    maxConsecutiveDialogueWarn: 4,
+    specs: {
+      90: { recMinChars: 210, recMaxChars: 300, hardMaxChars: 320 },
+      120: { recMinChars: 310, recMaxChars: 390, hardMaxChars: 410 },
+    },
+    ruleNotice: '当前启用平台弹性「修罗场连贯流」（90s 快口硬上限 320 字、免单拍字数判错）；若需严格对齐只读规则库 295 字标尺，请留意最终复核。',
+  },
+  continuity: {
+    id: 'continuity',
+    label: '高潮接力流',
+    shortLabel: '高潮接力',
+    summary: '适用于多集单元中后段无缝接戏与季末保卫战，按事件节点自由推进，仅校验全集总时长与总字数上限。',
+    enforceBeatLimitsOn90: false,
+    maxConsecutiveDialogueWarn: null,
+    specs: {
+      90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
+      120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
+    },
+    ruleNotice: '当前启用平台弹性「高潮接力流」（免单拍字数判错，保留 295/390 全集硬上限与红线扫描）。',
+  },
+};
 
 export interface PipelineStageConfig {
   step: StepNumber;

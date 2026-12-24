@@ -22,6 +22,7 @@ import type {
   MediaAssetItem,
   MountPlan,
   ProjectAssetsPayload,
+  RhythmMode,
   StepNumber,
 } from '@manju/shared';
 import { api, subscribeAgentRunStream } from '../api/client';
@@ -42,6 +43,8 @@ interface StudioDrawerProps {
   episodeId: string;
   episodeKey?: string;
   focusedStep: StepNumber;
+  rhythmMode?: RhythmMode;
+  scriptSpec?: 90 | 120;
   onOpenLightbox: (media: LightboxMedia) => void;
   onAgentRunningChange?: (running: boolean) => void;
   onRunFinished?: () => void;
@@ -57,6 +60,8 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
   episodeId,
   episodeKey,
   focusedStep,
+  rhythmMode,
+  scriptSpec,
   onOpenLightbox,
   onAgentRunningChange,
   onRunFinished,
@@ -149,7 +154,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
     if (tab === 'mount') void loadMount();
     if (tab === 'assets') void loadAssetsAndLedger();
     if (tab === 'agent') void loadAgentMeta();
-  }, [open, tab, focusedStep, loadMount, loadAssetsAndLedger, loadAgentMeta]);
+  }, [open, tab, focusedStep, rhythmMode, scriptSpec, loadMount, loadAssetsAndLedger, loadAgentMeta]);
 
   useEffect(() => {
     onAgentRunningChange?.(streaming);
@@ -343,9 +348,9 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
 
   return (
     <>
-      <aside className="flex h-full w-full shrink-0 flex-col border-l border-white/[0.08] bg-[#181920] sm:w-[400px] lg:w-[420px]">
+      <aside className="flex h-full w-full shrink-0 flex-col border-l border-white/[0.07] bg-[#0D0E13] sm:w-[380px] lg:w-[400px]">
         {/* Tabs header */}
-        <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-white/[0.08] px-3">
+        <div className="flex h-[56px] shrink-0 items-center justify-between border-b border-white/[0.07] px-3">
           <div className="flex items-center gap-1">
             {(
               [
@@ -430,8 +435,19 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   </div>
 
                   {mountPlan.requiresIsolatedSession && (
-                    <div className="rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] px-3 py-2 text-[11px] text-[#7DD3FC]">
+                    <div className="rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.06] px-3 py-2 text-[11px] text-[#7DD3FC]">
                       该步骤要求独立全新会话执行（强制编审分离）。
+                    </div>
+                  )}
+
+                  {mountPlan.extraNotes && mountPlan.extraNotes.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-[#E2B354]/25 bg-[#E2B354]/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-[#EDD08A]">
+                      {mountPlan.extraNotes.map((note, idx) => (
+                        <div key={idx} className="flex items-start gap-1.5">
+                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-[#E2B354]" />
+                          <span>{note}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
 

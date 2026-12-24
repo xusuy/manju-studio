@@ -54,13 +54,13 @@ export const Step7ArchivePanel: React.FC<StepPanelProps> = ({
   return (
     <div className="space-y-4">
       {/* Shared Evidences Gallery */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
-            <ShieldCheck className="h-4 w-4 text-[#22C55E]" />
+      <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-5">
+        <div className="mb-4 flex items-center justify-between">
+          <div className="flex items-center gap-2 font-display text-sm font-semibold tracking-[0.04em] text-zinc-100">
+            <ShieldCheck className="h-4 w-4 text-[#34D399]" />
             项目级共享确权证物（{episode.projectSharedEvidences.length} 份）
           </div>
-          <span className="text-[11px] text-zinc-500">红果预检 / 虚拟形象确权</span>
+          <span className="font-mono text-[10.5px] tracking-[0.08em] text-zinc-500">红果预检 / 虚拟形象确权</span>
         </div>
 
         {episode.projectSharedEvidences.length === 0 ? (
@@ -137,10 +137,10 @@ export const Step7ArchivePanel: React.FC<StepPanelProps> = ({
       )}
 
       {/* Archive Switch */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111216] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5">
         <div>
-          <div className="text-xs font-semibold text-zinc-100">本集归档完成开关</div>
-          <p className="mt-0.5 text-[11.5px] text-zinc-400">
+          <div className="text-xs font-medium text-zinc-100">本集归档完成开关</div>
+          <p className="mt-0.5 text-[11.5px] text-zinc-500">
             确认预检截图与确权文件齐备后，标记本集全流程闭环。
           </p>
         </div>
@@ -149,10 +149,10 @@ export const Step7ArchivePanel: React.FC<StepPanelProps> = ({
           disabled={saving}
           onClick={() => void toggleArchive()}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition disabled:opacity-60',
+            'inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition disabled:opacity-60',
             done
-              ? 'border border-[#22C55E]/40 bg-[#22C55E]/15 text-[#4ADE80]'
-              : 'bg-[#E5A93C] text-[#09090B] hover:brightness-110'
+              ? 'border border-[#34D399]/35 bg-[#34D399]/12 text-[#34D399]'
+              : 'bg-[#E2B354] text-[#060608] hover:brightness-110'
           )}
         >
           <CheckCircle2 className="h-3.5 w-3.5" />

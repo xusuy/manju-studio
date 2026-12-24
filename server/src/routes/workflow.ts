@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { PIPELINE_STAGES } from '@manju/shared';
+import { PIPELINE_STAGES, RHYTHM_MODES, type EpisodeSettingsReq } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode } from '../domain/projectScanner.js';
 import { createEpisode } from '../domain/projectScaffolder.js';
@@ -21,6 +21,26 @@ export function workflowRoutes(runner:Runner) {
     const {projectId,seasonId,episodeId} = req.params;
     res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
   });
+  router.patch(single+'/settings',(req,res,next)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    withProjectLock(projectId,()=>{
+      const {state,detail} = getEpisode(projectId,seasonId,episodeId);
+      if (runner.active().some(r=>r.projectId===projectId && r.episodeKey===detail.episodeKey))
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中，暂不能修改剧作规格');
+      const body = req.body;
+      requireInput(body && typeof body === 'object' && Object.getPrototypeOf(body) === Object.prototype);
+      const keys = Object.keys(body);
+      requireInput(keys.length && keys.every(key=>key==='rhythmMode' || key==='scriptSpec'));
+      const {rhythmMode,scriptSpec}:EpisodeSettingsReq = body;
+      requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
+      requireInput(scriptSpec === undefined || scriptSpec===90 || scriptSpec===120);
+      if (rhythmMode !== undefined) state.rhythmMode = rhythmMode;
+      if (scriptSpec !== undefined) state.scriptSpec = scriptSpec;
+      (state.history ??= []).push({at:new Date().toISOString(),action:'settings',note:JSON.stringify(body)});
+      saveState(projectId,detail.episodeKey,state);
+      res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
+    }).catch(next);
+  });
   router.post(single+'/gates/:action',(req,res,next)=>{
     const {projectId,seasonId,episodeId,action} = req.params;
     withProjectLock(projectId,()=>{
@@ -31,6 +51,10 @@ export function workflowRoutes(runner:Runner) {
       (state.history ??= []).push({at:new Date().toISOString(),action,note:reason ?? note});
       if (action === 'approve-beat') {
         requireInput(typeof approved === 'boolean');
+        const {expectedSha256} = req.body;
+        requireInput(expectedSha256 === undefined || typeof expectedSha256 === 'string');
+        if (expectedSha256 !== undefined && expectedSha256 !== ep.files[0].sha256)
+          throw new ApiError(409,'FILE_CONFLICT','节拍表已变化，请刷新后重试');
         if (approved && !ep.files[0].exists) throw new ApiError(409,'STEP_GATE_BLOCKED','请先填写节拍表');
         state.step1Approved = approved;
         recordStep(ep,1);
@@ -52,10 +76,11 @@ export function workflowRoutes(runner:Runner) {
   });
   router.post(single+'/validate/:kind',(req,res)=>{
     const {projectId,seasonId,episodeId,kind} = req.params;
-    const {content,spec} = req.body;
+    const {content,spec,rhythmMode} = req.body;
     requireInput(kind === 'script' || kind === 'storyboard' || kind === 'happywan');
     requireInput((content === undefined || typeof content === 'string') && (spec === undefined || spec===90 || spec===120));
-    res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec)});
+    requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
+    res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec,rhythmMode)});
   });
   router.get(single+'/steps/:step/mount',(req,res)=>{
     const {projectId,seasonId,episodeId,step} = req.params;

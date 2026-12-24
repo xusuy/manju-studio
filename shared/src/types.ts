@@ -1,5 +1,6 @@
 export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type StageCode = '1' | '2' | '3' | '4' | '4B' | '5' | '6';
+export type RhythmMode = 'four_beat' | 'ensemble' | 'continuity';
 export type StepStatus =
   | 'locked'
   | 'ready'
@@ -90,6 +91,7 @@ export interface EpisodeBrief {
   currentStep: StepNumber;
   stepStatuses: StepStatus[];
   hasVideoClip: boolean;
+  rhythmMode: RhythmMode;
 }
 
 export interface SeasonSummary {
@@ -111,6 +113,7 @@ export interface ProjectSummary {
   heroSceneUrl?: string;
   heroVideoUrl?: string;
   heroVideoName?: string;
+  coverGallery: string[];
   nextEpisodeHook?: {
     location?: string;
     time?: string;
@@ -167,6 +170,8 @@ export interface EpisodeDetail {
   episodeNumber: number;
   episodeKey: string;
   title: string;
+  rhythmMode: RhythmMode;
+  scriptSpec: 90 | 120;
   steps: StepSummary[];
   qaRejectCount: number;
   maxQaRetries: number;
@@ -179,6 +184,11 @@ export interface EpisodeDetail {
   nextEpisodeId?: string;
   canCreateNextEpisode: boolean;
   nextEpisodeBlockReason?: string;
+}
+
+export interface EpisodeSettingsReq {
+  rhythmMode?: RhythmMode;
+  scriptSpec?: 90 | 120;
 }
 
 export interface CreateProjectReq {
@@ -236,14 +246,23 @@ export interface ValidationIssue {
   snippet?: string;
 }
 
+export interface ScriptActionDensity {
+  maxConsecutiveDialogueLines: number;
+  actionCount: number;
+  passed: boolean;
+}
+
 export interface ScriptValidationReport {
   passed: boolean;
   spec: 90 | 120;
+  rhythmMode: RhythmMode;
   totalChars: number;
   charLimit: { min: number; max: number; hardMax: number };
   totalDurationSec: number;
   durationRange: { min: number; max: number };
   silenceRatio: number;
+  actionDensity: ScriptActionDensity;
+  ruleNotes?: string[];
   beats: ScriptBeatResult[];
   extractedLines: ScriptExtractedLine[];
   issues: ValidationIssue[];

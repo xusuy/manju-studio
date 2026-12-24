@@ -13,13 +13,16 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
   episode,
   stepSummary,
   fileState,
+  filesMap,
+  onEnsureFile,
   onEditContent,
   onSaveFile,
   onReloadFile,
   onRefreshEpisode,
+  validationVersion = 0,
 }) => {
   const { pushToast } = useToast();
-  const files = [
+  const triFiles = [
     {
       id: 'ledger',
       label: '06_实时状态账本.json',
@@ -42,85 +45,29 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
 
   const [activeTab, setActiveTab] = useState<'ledger' | 'pool' | 'progress'>('ledger');
   const [mode, setMode] = useState<'visual' | 'source'>('source');
-  const [subTabContent, setSubTabContent] = useState<Record<string, { content: string; sha256: string; savedContent: string; readOnly: boolean }>>({});
-  const [loadingSub, setLoadingSub] = useState(false);
   const [marking, setMarking] = useState(false);
 
-  const activeFile = files.find((f) => f.id === activeTab)!;
-  const isPrimary = activeTab === 'ledger' && fileState?.relPath === activeFile.relPath;
+  const activeFile = triFiles.find((f) => f.id === activeTab)!;
+  const activeEntryExists = Boolean(filesMap?.[activeFile.relPath]);
 
   useEffect(() => {
-    if (isPrimary) return;
-    if (subTabContent[activeFile.relPath]) return;
-    setLoadingSub(true);
-    api
-      .readFile(projectId, activeFile.relPath)
-      .then((res) => {
-        setSubTabContent((prev) => ({
-          ...prev,
-          [activeFile.relPath]: {
-            content: res.content,
-            savedContent: res.content,
-            sha256: res.sha256,
-            readOnly: res.readOnly,
-          },
-        }));
-      })
-      .catch(() => {
-        // Silent fallback if season folder name differs
-      })
-      .finally(() => setLoadingSub(false));
-  }, [projectId, activeFile.relPath, isPrimary]);
-
-  const currentContent = isPrimary
-    ? fileState?.content ?? ''
-    : subTabContent[activeFile.relPath]?.content ?? '';
-  const currentReadOnly = isPrimary
-    ? fileState?.readOnly
-    : subTabContent[activeFile.relPath]?.readOnly;
-  const currentDirty = isPrimary
-    ? Boolean(fileState && fileState.content !== fileState.savedContent)
-    : Boolean(
-        subTabContent[activeFile.relPath] &&
-          subTabContent[activeFile.relPath].content !==
-            subTabContent[activeFile.relPath].savedContent
-      );
-
-  const handleSubSave = async () => {
-    const entry = subTabContent[activeFile.relPath];
-    if (!entry) return;
-    try {
-      const res = await api.writeFile(projectId, {
-        relPath: activeFile.relPath,
-        content: entry.content,
-        expectedSha256: entry.sha256,
-      });
-      setSubTabContent((prev) => ({
-        ...prev,
-        [activeFile.relPath]: {
-          ...entry,
-          savedContent: entry.content,
-          sha256: res.sha256,
-        },
-      }));
-      pushToast({ tone: 'success', title: `已保存 ${activeFile.label}` });
-    } catch (err) {
-      pushToast({
-        tone: 'error',
-        title: '保存失败',
-        description: err instanceof Error ? err.message : '未知错误',
-      });
+    if (!activeEntryExists) {
+      onEnsureFile?.(activeFile.relPath);
     }
-  };
+  }, [activeFile.relPath, activeEntryExists, validationVersion, onEnsureFile]);
 
-  const primaryDirty = Boolean(fileState && fileState.content !== fileState.savedContent);
-  const hasAnyDirty =
-    primaryDirty ||
-    files.some((f) => {
-      if (f.id === 'ledger' && fileState?.relPath === f.relPath) return false;
-      const entry = subTabContent[f.relPath];
-      return Boolean(entry && entry.content !== entry.savedContent);
-    });
+  const currentBuf =
+    filesMap?.[activeFile.relPath] ??
+    (fileState?.relPath === activeFile.relPath ? fileState : undefined);
+
+  const currentContent = currentBuf?.content ?? '';
+  const currentReadOnly = currentBuf?.readOnly;
+  const currentDirty = Boolean(currentBuf && currentBuf.content !== currentBuf.savedContent);
+
+  const hasAnyDirty = triFiles.some((f) => {
+    const entry = filesMap?.[f.relPath];
+    return Boolean(entry && entry.content !== entry.savedContent);
+  });
 
   const handleMarkDone = async (completed: boolean) => {
     if (completed && hasAnyDirty) {
@@ -155,88 +102,77 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
   const completed = stepSummary.status === 'completed';
 
   return (
-    <div className="space-y-4">
-      {/* Tri-file writeback board */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        {files.map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setActiveTab(id)}
-            className={cn(
-              'flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-xs transition',
-              activeTab === id
-                ? 'border-[#E5A93C]/50 bg-[#E5A93C]/12 text-[#F3C363]'
-                : 'border-white/[0.08] bg-[#0D0E12] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
-            )}
-          >
-            <Icon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate font-mono text-[11px]">{label}</span>
-          </button>
-        ))}
+    <div className="space-y-6">
+      {/* Minimal tri-file underline tabs */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.07]">
+        {triFiles.map(({ id, label, relPath, Icon }) => {
+          const active = activeTab === id;
+          const entry = filesMap?.[relPath];
+          const isDirty = Boolean(entry && entry.content !== entry.savedContent);
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={cn(
+                'relative inline-flex items-center gap-2 px-3.5 py-2.5 text-xs transition',
+                active ? 'text-[#E2B354]' : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-mono text-[11px]">{label}</span>
+              {isDirty && (
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[#E2B354]"
+                  title="有未保存修改"
+                />
+              )}
+              {active && (
+                <span className="absolute inset-x-2 bottom-0 h-[1.5px] bg-[#E2B354]" />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       <FileEditorHeader
         relPath={activeFile.relPath}
         readOnly={currentReadOnly}
         dirty={currentDirty}
-        saving={isPrimary ? fileState?.saving : false}
-        conflictMessage={isPrimary ? fileState?.conflictMessage : null}
+        saving={currentBuf?.saving}
+        conflictMessage={currentBuf?.conflictMessage}
         mode={mode}
         onModeChange={setMode}
-        onSave={
-          isPrimary
-            ? () => void onSaveFile(activeFile.relPath)
-            : () => void handleSubSave()
-        }
-        onReload={
-          isPrimary ? () => void onReloadFile(activeFile.relPath) : undefined
-        }
+        onSave={() => void onSaveFile(activeFile.relPath)}
+        onReload={() => void onReloadFile(activeFile.relPath)}
       />
 
-      {loadingSub ? (
-        <div className="py-10 text-center text-xs text-zinc-500">正在加载文件…</div>
+      {currentBuf?.loading ? (
+        <div className="py-12 text-center font-mono text-xs text-zinc-500">
+          正在加载文件…
+        </div>
       ) : mode === 'visual' && !activeFile.relPath.endsWith('.json') ? (
-        <div className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-5">
+        <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/85 p-6">
           <MarkdownViewer content={currentContent} />
         </div>
       ) : (
         <MarkdownSourceEditor
           value={currentContent}
           readOnly={currentReadOnly}
-          onChange={(v) => {
-            if (isPrimary) {
-              onEditContent(activeFile.relPath, v);
-            } else {
-              setSubTabContent((prev) => ({
-                ...prev,
-                [activeFile.relPath]: {
-                  ...(prev[activeFile.relPath] ?? {
-                    sha256: '',
-                    savedContent: '',
-                    readOnly: false,
-                  }),
-                  content: v,
-                },
-              }));
-            }
-          }}
-          onSaveShortcut={() =>
-            isPrimary ? void onSaveFile(activeFile.relPath) : void handleSubSave()
-          }
+          onChange={(v) => onEditContent(activeFile.relPath, v)}
+          onSaveShortcut={() => void onSaveFile(activeFile.relPath)}
+          minHeightClass="min-h-[380px]"
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111216] p-4">
-        <div className="text-xs text-zinc-300">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5">
+        <div className="text-xs text-zinc-400">
           {!completed && hasAnyDirty ? (
-            <span className="font-medium text-[#F3C363]">
-              请先保存所有已修改文件后再确认回写
-            </span>
+            <span className="text-[#E2B354]">请先保存所有已修改文件后再确认回写</span>
           ) : completed ? (
-            '三文件回写已完成，可以开启下一集生产。'
+            <span className="text-[#34D399]">三文件回写已完成，可以开启下一集生产。</span>
           ) : (
-            '核对账本、点子池与 PROGRESS.md 全部更新后，点击右侧按钮解锁下一集。'
+            '核对账本、点子池与 PROGRESS.md 全部更新后，确认解锁下一集。'
           )}
         </div>
         <button
@@ -244,14 +180,14 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
           disabled={marking || (!completed && hasAnyDirty)}
           onClick={() => void handleMarkDone(!completed)}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed',
+            'inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45',
             completed
-              ? 'border border-[#22C55E]/35 bg-[#22C55E]/15 text-[#4ADE80] hover:bg-[#22C55E]/25'
-              : 'bg-[#E5A93C] text-[#09090B] hover:brightness-110'
+              ? 'border border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399] hover:bg-[#34D399]/20'
+              : 'bg-[#E2B354] text-[#060608] hover:brightness-110'
           )}
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
-          {completed ? '已完成回写（点击撤销）' : '确认三文件回写完成，解锁下一集'}
+          {completed ? '已完成回写（点击撤销）' : '确认三文件回写完成'}
         </button>
       </div>
     </div>

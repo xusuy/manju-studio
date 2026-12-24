@@ -1,0 +1,900 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  Cpu,
+  Film,
+  Image as ImageIcon,
+  Layers,
+  Mic,
+  Play,
+  Plus,
+  ShieldCheck,
+  User,
+  Volume2,
+} from 'lucide-react';
+import { RHYTHM_MODE_CONFIG } from '@manju/shared';
+import type {
+  MediaAssetItem,
+  ProjectAssetsPayload,
+  ProjectDetail,
+  ProjectSummary,
+} from '@manju/shared';
+import { ApiError, api } from '../api/client';
+import { AgentConfigModal } from '../components/AgentConfigModal';
+import { CinematicBackdrop } from '../components/CinematicBackdrop';
+import { CreateProjectModal } from '../components/CreateProjectModal';
+import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
+import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
+import { TactileCard } from '../components/TactileCard';
+import { useToast } from '../components/Toast';
+import { cn, formatBytes, getStepStatusMeta, pad2 } from '../utils/format';
+import { usePrefersReducedMotion } from '../utils/motion';
+import { episodeRoute, platformRoute, projectRoute } from '../utils/routes';
+
+type AssetTab = 'scenes' | 'propsAndUi' | 'voices' | 'evidences';
+
+function isImageAsset(item: MediaAssetItem): boolean {
+  const ext = item.ext.toLowerCase();
+  return ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp';
+}
+
+function isSeasonSceneAsset(item: MediaAssetItem): boolean {
+  if (item.category === 'scene_season' || item.category === 'scene_shared') return true;
+  if (!isImageAsset(item)) return false;
+  const hay = `${item.name} ${item.relPath}`;
+  return /场景|母图|scene/i.test(hay);
+}
+
+export const SeriesHomePage: React.FC = () => {
+  const { projectId = '' } = useParams();
+  const navigate = useNavigate();
+  const { pushToast } = useToast();
+  const reducedMotion = usePrefersReducedMotion();
+
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [assets, setAssets] = useState<ProjectAssetsPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notFoundError, setNotFoundError] = useState<string | null>(null);
+  const [assetTab, setAssetTab] = useState<AssetTab>('scenes');
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [agentConfigOpen, setAgentConfigOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
+  const [forceBlock, setForceBlock] = useState<{
+    seasonId: string;
+    reason: string;
+  } | null>(null);
+
+  // Interactive ambient backdrop hover state (350ms leave restore delay)
+  const [hoveredBackdropUrl, setHoveredBackdropUrl] = useState<string | null>(null);
+  const restoreTimerRef = useRef<number | null>(null);
+
+  const clearRestoreTimer = () => {
+    if (restoreTimerRef.current !== null) {
+      window.clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = null;
+    }
+  };
+
+  const handleBackdropEnter = useCallback((url?: string | null) => {
+    if (!url) return;
+    clearRestoreTimer();
+    setHoveredBackdropUrl(url);
+  }, []);
+
+  const handleBackdropLeave = useCallback(() => {
+    clearRestoreTimer();
+    restoreTimerRef.current = window.setTimeout(() => {
+      setHoveredBackdropUrl(null);
+      restoreTimerRef.current = null;
+    }, 350);
+  }, []);
+
+  useEffect(() => {
+    return () => clearRestoreTimer();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setNotFoundError(null);
+    setHoveredBackdropUrl(null);
+    clearRestoreTimer();
+
+    Promise.all([
+      api.listProjects().catch(() => [] as ProjectSummary[]),
+      api.getProject(projectId),
+      api.getProjectAssets(projectId),
+    ])
+      .then(([list, detail, assetPayload]) => {
+        if (cancelled) return;
+        setProjects(list);
+        setProject(detail);
+        setAssets(assetPayload);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setProject(null);
+        setAssets(null);
+        setNotFoundError(err instanceof Error ? err.message : '未找到该剧目或加载失败');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const currentSeason = useMemo(() => {
+    if (!project || project.seasons.length === 0) return null;
+    return (
+      project.seasons.find((s) => s.seasonNumber === project.currentSeason) ??
+      project.seasons[project.seasons.length - 1]
+    );
+  }, [project]);
+
+  const currentEpisode = useMemo(() => {
+    if (!currentSeason || currentSeason.episodes.length === 0) return null;
+    return currentSeason.episodes[currentSeason.episodes.length - 1];
+  }, [currentSeason]);
+
+  const allEpisodes = useMemo(() => {
+    if (!project) return [];
+    return project.seasons.flatMap((season) =>
+      season.episodes.map((ep) => ({
+        seasonId: season.seasonId,
+        seasonNumber: season.seasonNumber,
+        seasonTitle: season.title,
+        ...ep,
+      }))
+    );
+  }, [project]);
+
+  const progressPct = useMemo(() => {
+    if (!project || project.targetEpisodes <= 0) return 0;
+    return Math.min(
+      100,
+      Math.round((project.completedEpisodes / project.targetEpisodes) * 100)
+    );
+  }, [project]);
+
+  const defaultHeroUrl = project?.heroSceneUrl ?? project?.coverGallery?.[0] ?? null;
+  const activeBackdropUrl = hoveredBackdropUrl ?? defaultHeroUrl;
+
+  const mergedSceneItems = useMemo<MediaAssetItem[]>(() => {
+    if (!assets) return [];
+    const seen = new Set<string>();
+    const out: MediaAssetItem[] = [];
+    for (const item of [...assets.scenes, ...assets.seasonAssets.filter(isSeasonSceneAsset)]) {
+      if (seen.has(item.relPath)) continue;
+      seen.add(item.relPath);
+      out.push(item);
+    }
+    return out;
+  }, [assets]);
+
+  const currentTabItems: MediaAssetItem[] = useMemo(() => {
+    if (!assets) return [];
+    switch (assetTab) {
+      case 'scenes':
+        return mergedSceneItems;
+      case 'propsAndUi':
+        return assets.propsAndUi;
+      case 'voices':
+        return assets.voices;
+      case 'evidences':
+        return assets.evidences;
+      default:
+        return [];
+    }
+  }, [assets, assetTab, mergedSceneItems]);
+
+  const handleEnterStudio = () => {
+    if (!project || !currentSeason || !currentEpisode) {
+      pushToast({ tone: 'warn', title: '当前剧目暂无可打开的剧集' });
+      return;
+    }
+    navigate(episodeRoute(project.projectId, currentSeason.seasonId, currentEpisode.episodeId));
+  };
+
+  const handleCreateNextEpisode = async (force?: boolean, reason?: string) => {
+    if (!project || !currentSeason) return;
+    try {
+      const ep = await api.createNextEpisode(
+        project.projectId,
+        currentSeason.seasonId,
+        force ? { force: true, reason } : undefined
+      );
+      pushToast({
+        tone: 'success',
+        title: `已开启新剧集 ${ep.episodeKey}`,
+        description: ep.title,
+      });
+      navigate(episodeRoute(project.projectId, ep.seasonId, ep.episodeId));
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'STEP_GATE_BLOCKED') {
+        setForceBlock({
+          seasonId: currentSeason.seasonId,
+          reason: err.message,
+        });
+        return;
+      }
+      pushToast({
+        tone: 'error',
+        title: '开启下一集失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    }
+  };
+
+  const openMediaItem = (item: MediaAssetItem) => {
+    const ext = item.ext.toLowerCase();
+    const kind: LightboxMedia['kind'] =
+      ext === '.mp4'
+        ? 'video'
+        : ext === '.wav' || ext === '.mp3'
+        ? 'audio'
+        : ext === '.pdf'
+        ? 'pdf'
+        : 'image';
+    setLightbox({
+      kind,
+      url: item.url,
+      title: item.name,
+      relPath: item.relPath,
+    });
+  };
+
+  const hookSentence = useMemo(() => {
+    const hook = project?.nextEpisodeHook;
+    if (!hook) return '';
+    const parts = [hook.location, hook.time, hook.situation].filter(Boolean);
+    return parts.join(' · ');
+  }, [project]);
+
+  const videoClipLabel = useMemo(() => {
+    const raw = project?.heroVideoName ?? '';
+    const shotMatch = raw.match(/镜\s*\d+|shot\s*\d+/i);
+    if (shotMatch) return `${shotMatch[0]} · 1080P`;
+    return '底片预览 · 1080P';
+  }, [project?.heroVideoName]);
+
+  return (
+    <div className="relative min-h-screen bg-[#060608] text-zinc-100">
+      <div className="film-grain" />
+
+      {/* Full-screen double-buffered ambient backdrop */}
+      <div className="fixed inset-0 z-0">
+        <CinematicBackdrop
+          src={activeBackdropUrl}
+          opacity={hoveredBackdropUrl ? 0.34 : 0.3}
+          transitionMs={500}
+          scaleClass="scale-[1.03]"
+          vignette="hero"
+        />
+      </div>
+
+      {/* Minimal 60px Transparent Floating Top Bar */}
+      <header className="fixed inset-x-0 top-0 z-40 h-[60px] bg-gradient-to-b from-[#060608]/85 to-transparent backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              to={platformRoute()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">平台星环</span>
+            </Link>
+
+            <div className="h-4 w-px bg-white/[0.08]" />
+
+            {/* Project Switcher */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setProjectMenuOpen((v) => !v)}
+                className="flex max-w-[220px] items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-md transition hover:bg-white/[0.08]"
+              >
+                <span className="truncate font-display tracking-[0.04em]">
+                  {project?.name ?? projectId}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+              </button>
+              {projectMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-10"
+                    onClick={() => setProjectMenuOpen(false)}
+                  />
+                  <div className="animate-cinema-in absolute left-0 z-20 mt-2 w-64 rounded-xl border border-white/[0.09] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
+                    {projects.map((p) => (
+                      <button
+                        key={p.projectId}
+                        type="button"
+                        onClick={() => {
+                          setProjectMenuOpen(false);
+                          navigate(projectRoute(p.projectId));
+                        }}
+                        className={cn(
+                          'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition',
+                          p.projectId === projectId
+                            ? 'bg-[#E2B354]/14 text-[#EDD08A]'
+                            : 'text-zinc-300 hover:bg-white/[0.05]'
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{p.name}</div>
+                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-zinc-500">
+                            S{pad2(p.currentSeason)} · {p.completedEpisodes}/{p.targetEpisodes} 集
+                          </div>
+                        </div>
+                        {p.projectId === projectId && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354]" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-3.5 py-1.5 text-xs font-semibold text-[#060608] transition hover:brightness-110"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">新建剧目</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAgentConfigOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-zinc-300 backdrop-blur-md transition hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white"
+            >
+              <Cpu className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span className="hidden sm:inline">Agent 配置</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <div className="relative z-10">
+        {loading ? (
+          <div className="flex min-h-screen items-center justify-center">
+            <div className="flex flex-col items-center gap-3 text-xs tracking-[0.14em] text-zinc-500">
+              <div className="h-6 w-6 animate-spin rounded-full border border-white/10 border-t-[#E2B354]" />
+              正在点亮剧目主殿…
+            </div>
+          </div>
+        ) : notFoundError || !project ? (
+          <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
+            <div className="max-w-md rounded-2xl border border-white/[0.08] bg-[#0D0E13]/85 p-8 backdrop-blur-xl">
+              <AlertTriangle className="mx-auto h-8 w-8 text-[#E2B354]" />
+              <h1 className="mt-4 font-display text-xl font-semibold text-white">
+                未找到该剧目
+              </h1>
+              <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                {notFoundError ?? `剧目标识 "${projectId}" 不存在或已被移除。`}
+              </p>
+              <Link
+                to={platformRoute()}
+                className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                返回平台星环
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <main className="pb-24">
+            {/* Cinematic Poster Hero (~76vh) */}
+            <section className="mx-auto flex min-h-[560px] h-[76vh] max-h-[820px] w-full max-w-[1440px] flex-col justify-end px-5 pb-12 pt-20 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
+              {/* Bottom-left Pure Editorial Typography */}
+              <div className="max-w-2xl animate-cinema-in">
+                <div className="font-mono text-[10.5px] uppercase tracking-[0.22em] text-[#E2B354]">
+                  第 {pad2(project.currentSeason)} 季
+                  {currentSeason ? ` · ${currentSeason.title}` : ''}
+                  {' · '}
+                  <span className="text-zinc-300/80">{project.visualStyle}</span>
+                </div>
+
+                <h1 className="mt-3.5 font-display text-4xl font-semibold leading-[1.08] tracking-[0.04em] text-white sm:text-5xl lg:text-6xl">
+                  {project.name}
+                </h1>
+
+                {hookSentence && (
+                  <p className="mt-4 max-w-xl text-[14px] leading-relaxed text-zinc-300/90">
+                    {hookSentence}
+                  </p>
+                )}
+
+                {/* Ultra-thin 3px progress line + stats */}
+                <div className="mt-6 max-w-md">
+                  <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-zinc-400">
+                    <span>
+                      已完成 {project.completedEpisodes} / {project.targetEpisodes} 集
+                    </span>
+                    <span className="text-[#E2B354]">{progressPct}%</span>
+                  </div>
+                  <div className="mt-2 h-[3px] w-full overflow-hidden rounded-full bg-white/[0.1]">
+                    <div
+                      className="h-full rounded-full bg-[#E2B354] transition-all duration-500"
+                      style={{
+                        width: `${Math.max(progressPct, project.completedEpisodes > 0 ? 3 : 0)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Dual CTAs */}
+                <div className="mt-7 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleEnterStudio}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#E2B354] px-6 py-2.5 text-sm font-semibold text-[#060608] shadow-amber-glow transition duration-200 hover:brightness-110"
+                  >
+                    进入当前工作台
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateNextEpisode()}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/[0.16] bg-[#060608]/45 px-5 py-2.5 text-sm font-medium text-zinc-100 backdrop-blur-md transition duration-200 hover:border-white/30 hover:bg-white/[0.1]"
+                  >
+                    <Plus className="h-4 w-4 text-[#E2B354]" />
+                    开启下一集
+                  </button>
+                </div>
+              </div>
+
+              {/* Bottom-right Tactile Frameless Rounded Video Preview Card */}
+              {project.heroVideoUrl && (
+                <TactileCard
+                  variant="gold"
+                  maxTiltDeg={4.5}
+                  liftPx={5}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setLightbox({
+                      kind: 'video',
+                      url: project.heroVideoUrl!,
+                      title: project.heroVideoName ?? '片场底片预览',
+                      subtitle: `${project.name} · 1080P 成片底片`,
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setLightbox({
+                        kind: 'video',
+                        url: project.heroVideoUrl!,
+                        title: project.heroVideoName ?? '片场底片预览',
+                        subtitle: `${project.name} · 1080P 成片底片`,
+                      });
+                    }
+                  }}
+                  className="group mt-8 w-full max-w-[300px] shrink-0 cursor-pointer rounded-2xl bg-black/60 lg:mt-0"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden bg-black">
+                    <video
+                      src={project.heroVideoUrl}
+                      muted
+                      loop
+                      autoPlay={!reducedMotion}
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full object-cover opacity-90 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
+                    />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/75 via-transparent to-transparent" />
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-[#060608]/60 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
+                      </div>
+                    </div>
+                    <span className="absolute bottom-2.5 right-3 font-mono text-[10px] tracking-[0.12em] text-zinc-200/90 drop-shadow">
+                      {videoClipLabel}
+                    </span>
+                  </div>
+                </TactileCard>
+              )}
+            </section>
+
+            {/* Discrepancy subtle hairline notice */}
+            {project.progressDiscrepancies.length > 0 && (
+              <div className="mx-auto max-w-[1440px] px-5 sm:px-8">
+                <div className="flex items-center gap-2.5 border-y border-[#E2B354]/20 py-2.5 text-xs text-[#EDD08A]/90">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E2B354]" />
+                  <span className="truncate">
+                    进度日志与磁盘存在差异：{project.progressDiscrepancies.join('；')}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Protagonist Portrait Wall */}
+            <section className="mx-auto mt-16 max-w-[1440px] px-5 sm:px-8">
+              <div className="mb-7 flex items-end justify-between">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+                    CAST & VISUAL ANCHORS
+                  </div>
+                  <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
+                    主角团定妆肖像墙
+                  </h2>
+                </div>
+                <span className="font-mono text-xs tabular-nums text-zinc-500">
+                  {project.stats.characterCount} 份角色资产
+                </span>
+              </div>
+
+              {project.featuredCharacters.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.08] py-14 text-center text-xs text-zinc-500">
+                  尚未检测到主角团定妆肖像
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
+                  {project.featuredCharacters.map((char) => {
+                    const hoverBg = char.frontUrl ?? char.sheetUrl;
+                    return (
+                      <TactileCard
+                        key={char.name}
+                        variant="default"
+                        preserve3d
+                        maxTiltDeg={5}
+                        liftPx={6}
+                        role="button"
+                        tabIndex={0}
+                        onMouseEnter={() => handleBackdropEnter(hoverBg)}
+                        onMouseLeave={handleBackdropLeave}
+                        onClick={() => {
+                          if (!hoverBg) return;
+                          setLightbox({
+                            kind: 'image',
+                            url: hoverBg,
+                            title: `${char.name} · 定妆档案`,
+                            subtitle: char.role,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && hoverBg) {
+                            e.preventDefault();
+                            setLightbox({
+                              kind: 'image',
+                              url: hoverBg,
+                              title: `${char.name} · 定妆档案`,
+                              subtitle: char.role,
+                            });
+                          }
+                        }}
+                        className="group aspect-[3/4] cursor-pointer rounded-2xl bg-[#0D0E13]"
+                      >
+                        {/* Clipped portrait & vignette container (keeps translateZ layers truly 3D) */}
+                        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+                          {char.frontUrl ? (
+                            <img
+                              src={char.frontUrl}
+                              alt={char.name}
+                              className="absolute inset-0 h-full w-full object-cover object-top transition duration-500 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#13151C] to-[#090A0E] text-zinc-600">
+                              <User className="h-14 w-14 stroke-[1.2]" />
+                              <span className="font-mono text-[10px] tracking-[0.18em] text-zinc-600">
+                                待定妆
+                              </span>
+                            </div>
+                          )}
+
+                          {char.sheetUrl && (
+                            <img
+                              src={char.sheetUrl}
+                              alt={`${char.name} 三视图`}
+                              className="absolute inset-0 h-full w-full object-cover object-center opacity-0 transition duration-500 group-hover:opacity-100"
+                            />
+                          )}
+
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/92 via-[#060608]/35 to-transparent" />
+                        </div>
+
+                        {char.sheetUrl && (
+                          <span className="tactile-layer-badge absolute right-3 top-3 z-10 rounded-full border border-white/15 bg-[#060608]/60 px-2 py-0.5 font-mono text-[9.5px] tracking-[0.08em] text-zinc-200/85 backdrop-blur-md">
+                            三视图
+                          </span>
+                        )}
+
+                        <div className="tactile-layer-front absolute inset-x-0 bottom-0 z-10 p-5">
+                          <div className="font-display text-xl font-semibold tracking-[0.04em] text-white">
+                            {char.name}
+                          </div>
+                          <div className="mt-1 line-clamp-1 text-xs text-zinc-300/85">
+                            {char.role}
+                          </div>
+                          {char.debt !== undefined && (
+                            <div className="mt-2 font-mono text-[11px] tabular-nums text-[#E2B354]">
+                              欠款 {char.debt.toLocaleString()} 灵石
+                            </div>
+                          )}
+                        </div>
+                      </TactileCard>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Episode Progress Rail */}
+            <section className="mx-auto mt-20 max-w-[1440px] px-5 sm:px-8">
+              <div className="mb-7 flex items-end justify-between">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+                    EPISODES PIPELINE
+                  </div>
+                  <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
+                    分集进度轨道
+                  </h2>
+                </div>
+                <span className="font-mono text-xs tabular-nums text-zinc-500">
+                  已挂载 {allEpisodes.length} 集
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {allEpisodes.map((ep) => {
+                  const rhythmLabel =
+                    RHYTHM_MODE_CONFIG[ep.rhythmMode]?.shortLabel ?? '4拍破功';
+                  return (
+                    <TactileCard
+                      key={`${ep.seasonId}-${ep.episodeId}`}
+                      variant="default"
+                      maxTiltDeg={3}
+                      liftPx={4}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        navigate(episodeRoute(project.projectId, ep.seasonId, ep.episodeId))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          navigate(episodeRoute(project.projectId, ep.seasonId, ep.episodeId));
+                        }
+                      }}
+                      className="group cursor-pointer rounded-2xl bg-[#0D0E13]/82 backdrop-blur-md"
+                      innerClassName="flex flex-col justify-between p-5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-medium tabular-nums text-[#E2B354]">
+                            S{pad2(ep.seasonNumber)} · {ep.episodeKey}
+                          </span>
+                          <span className="font-mono text-[10px] tracking-[0.08em] text-zinc-500">
+                            {rhythmLabel}
+                          </span>
+                        </div>
+                        <div className="mt-2.5 line-clamp-1 font-display text-base font-semibold tracking-[0.03em] text-zinc-100 group-hover:text-white">
+                          {ep.title || ep.episodeKey}
+                        </div>
+                      </div>
+
+                      <div className="mt-5">
+                        <div className="grid grid-cols-7 gap-1">
+                          {ep.stepStatuses.map((st, idx) => {
+                            const meta = getStepStatusMeta(st);
+                            const barClass =
+                              st === 'completed'
+                                ? 'bg-[#34D399]'
+                                : st === 'waiting_gate' || st === 'ready'
+                                ? 'bg-[#E2B354]'
+                                : st === 'in_progress'
+                                ? 'bg-[#38BDF8]'
+                                : st === 'blocked_circuit'
+                                ? 'bg-[#EF4444]'
+                                : 'bg-white/[0.1]';
+                            return (
+                              <span
+                                key={idx}
+                                title={`Step ${idx + 1}: ${meta.label}`}
+                                className={cn('h-[3px] rounded-full transition-colors', barClass)}
+                              />
+                            );
+                          })}
+                        </div>
+                        <div className="mt-2.5 flex items-center justify-between font-mono text-[10.5px] tabular-nums text-zinc-500">
+                          <span className="inline-flex items-center gap-1.5">
+                            {ep.hasVideoClip && (
+                              <span className="inline-flex items-center gap-1 text-[#34D399]">
+                                <Film className="h-3 w-3" /> 底片
+                              </span>
+                            )}
+                          </span>
+                          <span>
+                            {ep.completedSteps}/{ep.totalSteps}
+                          </span>
+                        </div>
+                      </div>
+                    </TactileCard>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => void handleCreateNextEpisode()}
+                  className="flex min-h-[132px] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/[0.12] bg-white/[0.015] p-5 text-zinc-500 transition hover:border-[#E2B354]/40 hover:bg-[#E2B354]/[0.04] hover:text-[#E2B354]"
+                >
+                  <Plus className="h-5 w-5" />
+                  <span className="text-xs font-medium tracking-wide">开启下一集</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Studio Asset Library */}
+            <section className="mx-auto mt-20 max-w-[1440px] px-5 sm:px-8">
+              <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-zinc-500">
+                    STUDIO ARCHIVE
+                  </div>
+                  <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
+                    片场资产库
+                  </h2>
+                </div>
+
+                <div className="inline-flex items-center gap-1 border-b border-white/[0.08]">
+                  {(
+                    [
+                      { id: 'scenes', label: '场景母图', count: mergedSceneItems.length, Icon: Layers },
+                      {
+                        id: 'propsAndUi',
+                        label: '道具与全息 UI',
+                        count: assets?.propsAndUi.length ?? 0,
+                        Icon: ImageIcon,
+                      },
+                      { id: 'voices', label: '音色试听', count: assets?.voices.length ?? 0, Icon: Mic },
+                      {
+                        id: 'evidences',
+                        label: '确权证物',
+                        count: assets?.evidences.length ?? 0,
+                        Icon: ShieldCheck,
+                      },
+                    ] as const
+                  ).map(({ id, label, count, Icon }) => {
+                    const active = assetTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setAssetTab(id)}
+                        className={cn(
+                          'relative inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium transition',
+                          active ? 'text-[#E2B354]' : 'text-zinc-400 hover:text-zinc-200'
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{label}</span>
+                        <span className="font-mono text-[10.5px] tabular-nums opacity-70">
+                          {count}
+                        </span>
+                        {active && (
+                          <span className="absolute inset-x-2 bottom-0 h-[1.5px] bg-[#E2B354]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {currentTabItems.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.08] py-14 text-center text-xs text-zinc-500">
+                  当前分类暂无资产文件
+                </div>
+              ) : assetTab === 'voices' ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {currentTabItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-4 backdrop-blur-md"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#38BDF8]/10 text-[#38BDF8]">
+                          <Volume2 className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium text-zinc-100">
+                            {item.name}
+                          </div>
+                          <div className="font-mono text-[10px] tabular-nums text-zinc-500">
+                            {formatBytes(item.size)} · {item.ext.toUpperCase()}
+                          </div>
+                        </div>
+                      </div>
+                      <audio controls preload="none" src={item.url} className="mt-3.5 h-8 w-full" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+                  {currentTabItems.map((item) => {
+                    const isImg = isImageAsset(item);
+                    return (
+                      <TactileCard
+                        key={item.id}
+                        variant="default"
+                        maxTiltDeg={3.5}
+                        liftPx={4}
+                        role="button"
+                        tabIndex={0}
+                        onMouseEnter={() => isImg && handleBackdropEnter(item.url)}
+                        onMouseLeave={() => isImg && handleBackdropLeave()}
+                        onClick={() => openMediaItem(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openMediaItem(item);
+                          }
+                        }}
+                        className="group cursor-pointer rounded-2xl bg-[#0D0E13]/82"
+                      >
+                        <div className="aspect-video w-full overflow-hidden bg-[#060608]">
+                          {item.ext.toLowerCase() === '.pdf' ? (
+                            <div className="flex h-full items-center justify-center font-mono text-[11px] text-zinc-500">
+                              PDF 证物预览
+                            </div>
+                          ) : (
+                            <img
+                              src={item.url}
+                              alt={item.name}
+                              loading="lazy"
+                              className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
+                            />
+                          )}
+                        </div>
+                        <div className="px-3.5 py-2.5">
+                          <div className="truncate text-xs font-medium text-zinc-200 group-hover:text-white">
+                            {item.name}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-zinc-500">
+                            {formatBytes(item.size)}
+                          </div>
+                        </div>
+                      </TactileCard>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </main>
+        )}
+      </div>
+
+      {/* Modals */}
+      <CreateProjectModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(created) => navigate(projectRoute(created.projectId))}
+      />
+      <AgentConfigModal
+        open={agentConfigOpen}
+        onClose={() => setAgentConfigOpen(false)}
+      />
+      <ForceEpisodeModal
+        open={Boolean(forceBlock)}
+        blockReason={forceBlock?.reason ?? ''}
+        onClose={() => setForceBlock(null)}
+        onConfirmForce={(reason) => handleCreateNextEpisode(true, reason)}
+      />
+      <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+    </div>
+  );
+};

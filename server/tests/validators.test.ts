@@ -3,6 +3,7 @@ import { validateScript } from '../src/validators/scriptValidator.js';
 import { validateStoryboard } from '../src/validators/storyboardValidator.js';
 import { validateHappywan } from '../src/validators/happywanValidator.js';
 import { qaConclusion } from '../src/domain/pipelineState.js';
+import { RHYTHM_MODE_CONFIG } from '@manju/shared';
 
 it('无正文、无台词均不可通过',()=>{
   for (const text of ['**甲**（低声）：“不是正文”','## 二、正文\n△ “不是台词”\n## 三、附录']) {
@@ -25,6 +26,56 @@ it('120 秒不使用四拍上限，仍应用全文硬限制',()=>{
   expect(validateScript(body(320),120).passed).toBe(true);
   expect(validateScript(body(391),120).passed).toBe(false);
   expect(validateScript(body(41).replace('02:00','01:30')).beats[0].passed).toBe(false);
+});
+
+const dialogue = (chars:number)=>'**甲**（说）：“'+'字'.repeat(chars)+'”';
+
+it('修罗场按幕解析，310 字与动作穿插通过，超过 320 字判错',()=>{
+  const body = ['### 【第 1 幕】','**`00:00—01:30`**',dialogue(100),dialogue(100),'△ 乙挑眉',dialogue(110)].join('\n');
+  const report = validateScript(body,90,'ensemble');
+  expect(report).toMatchObject({passed:true,rhythmMode:'ensemble',totalChars:310,charLimit:{max:300,hardMax:320},
+    beats:[{beat:1,limit:null,chars:310,passed:true}],ruleNotes:[RHYTHM_MODE_CONFIG.ensemble.ruleNotice],
+    actionDensity:{actionCount:1,maxConsecutiveDialogueLines:2,passed:true}});
+  expect(report.issues.map(i=>i.rule)).toEqual(['CHAR_LIMIT']);
+  const over = validateScript(body+'\n'+dialogue(11),90,'ensemble');
+  expect(over.passed).toBe(false);
+  expect(over.issues).toContainEqual(expect.objectContaining({severity:'error',rule:'CHAR_LIMIT'}));
+});
+
+it('连续五句仅在修罗场提醒，空动作、花字和分幕不重置，正文外动作不计',()=>{
+  const body = ['△ 序言','## 二、正文','00:00—01:30',dialogue(50),'“第二句”','△','【花字】','### 【第 2 幕】',
+    dialogue(50),dialogue(60),dialogue(60),'## 三、附录','△ 退场'].join('\n');
+  const report = validateScript(body,90,'ensemble');
+  expect(report).toMatchObject({passed:true,actionDensity:{actionCount:0,maxConsecutiveDialogueLines:5,passed:false}});
+  expect(report.issues).toMatchObject([{severity:'warn',rule:'ACTION_DENSITY'}]);
+  expect(validateScript(body,90,'continuity').actionDensity.passed).toBe(true);
+  expect(validateScript(body.replace('“第二句”',''),90,'ensemble').actionDensity).toMatchObject({maxConsecutiveDialogueLines:4,passed:true});
+});
+
+it('高潮接力允许无标题的 280 字正文，经典 90 秒仅警告缺拍',()=>{
+  const body = '**`00:00—01:30`**\n'+dialogue(280);
+  expect(validateScript(body,90,'continuity')).toMatchObject({passed:true,totalChars:280,beats:[],issues:[],
+    ruleNotes:[RHYTHM_MODE_CONFIG.continuity.ruleNotice]});
+  expect(validateScript(body)).toMatchObject({passed:true,issues:[{severity:'warn',rule:'BEAT_MISSING'}]});
+});
+
+it('时间轴拒绝仅尾段、零长、倒序、重叠和断档，分拍标注不能掩盖错误',()=>{
+  expect(validateScript('01:29—01:30\n'+dialogue(280),90,'continuity').totalDurationSec).toBe(1);
+  for (const timing of ['01:29—01:30','00:00—01:30\n01:30—01:30','00:00—01:30\n01:30—01:20',
+    '00:00—00:45\n00:40—01:30','00:00—00:10\n01:29—01:30','### 【第 1 幕】00:00—01:30\n01:29—01:30']) {
+    const report = validateScript(timing+'\n'+dialogue(280),90,'continuity');
+    expect(report.passed).toBe(false);
+    expect(report.issues).toContainEqual(expect.objectContaining({severity:'error',rule:'DURATION'}));
+  }
+});
+
+it('120 秒三模式均免单拍限制，并按各自硬上限判错',()=>{
+  for (const mode of ['four_beat','ensemble','continuity'] as const) {
+    const max = mode === 'ensemble' ? 410 : 390;
+    const body = '### 【第 1 拍】00:00—02:00\n'+dialogue(max);
+    expect(validateScript(body,120,mode)).toMatchObject({passed:true,beats:[{limit:null}],charLimit:{hardMax:max}});
+    expect(validateScript(body+'\n“一”',120,mode).passed).toBe(false);
+  }
 });
 
 it('审核结论不从正文推断，拒绝多条相互冲突的结论',()=>{

@@ -1,4 +1,4 @@
-import { SCRIPT_SPECS, type ScriptValidationReport, type ValidationIssue } from '@manju/shared';
+import { RHYTHM_MODE_CONFIG, SCRIPT_SPECS, type RhythmMode, type ScriptValidationReport, type ValidationIssue } from '@manju/shared';
 
 const bans: [string, RegExp][] = [
   ['五大套路', /霸总|霸道总裁|重生|逆袭|甜宠|穿越/],
@@ -9,15 +9,22 @@ const bans: [string, RegExp][] = [
 const range = /(\d+):(\d+(?:\.\d+)?)\s*[-—–~至]\s*(\d+):(\d+(?:\.\d+)?)/;
 export const countChars = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
 
-export function validateScript(content: string, spec: 90 | 120 = 90): ScriptValidationReport {
-  const rules = SCRIPT_SPECS[spec];
+export function validateScript(content: string, spec: 90 | 120 = 90, rhythmMode: RhythmMode = 'four_beat'): ScriptValidationReport {
+  const mode = RHYTHM_MODE_CONFIG[rhythmMode];
+  const rules = mode.specs[spec];
+  const {minSec,maxSec} = SCRIPT_SPECS[spec];
+  const limits = spec === 90 && mode.enforceBeatLimitsOn90 ? SCRIPT_SPECS[90].beatLimits : null;
   const lines = content.split(/\r?\n/);
-  let start = lines.findIndex(line => /^##\s*二、/.test(line));
-  if (start === -1) start = lines.findIndex(line => /^###\s*【第\s*1\s*拍/.test(line));
+  const timePrefix = /^(?:\*\*)?`?\d+:\d+/;
+  let start = lines.findIndex(line => /^##\s*二、/.test(line.trim()));
+  if (start === -1) start = lines.findIndex(line => /^###\s*【第\s*1\s*[拍幕]/.test(line.trim()) || timePrefix.test(line.trim()));
   const beats: ScriptValidationReport['beats'] = [];
   const extractedLines: ScriptValidationReport['extractedLines'] = [];
   const issues: ValidationIssue[] = [];
-  let speaker = '', totalDurationSec = 0, silent = 0;
+  let speaker = '', silent = 0;
+  let actionCount = 0, consecutive = 0, maxConsecutiveDialogueLines = 0;
+  const sections: [number,number][] = [], paragraphs: [number,number][] = [];
+  let invalidRange = false;
   let window: { duration: number; spoken: boolean } | undefined;
   for (let i = start; i >= 0 && i < lines.length; i++) {
     const line = lines[i].trim();
@@ -29,23 +36,30 @@ export function validateScript(content: string, spec: 90 | 120 = 90): ScriptVali
         issues.push({severity:'error', rule, message:'命中禁词 ' + match[0], lineNo:i+1, snippet:line});
       }
     }
+    if (/^△\s*\S/.test(line)) {
+      actionCount++;
+      consecutive = 0;
+    }
     if (/^(?:△|\||(?:\*\*)?【(?:音效|花字|合规标识|混响指令))/.test(line)) {
       speaker = '';
       continue;
     }
-    const heading = /^###\s*【第\s*(\d+)\s*拍([^】]*)】/.exec(line);
+    const heading = /^###\s*【第\s*(\d+)\s*[拍幕]([^】]*)】/.exec(line);
     const timing = range.exec(line);
-    if (heading || (timing && /^(?:\*\*)?`?\d+:/.test(line))) {
+    if (heading || (timing && timePrefix.test(line))) {
       speaker = '';
       const from = timing ? +timing[1]*60 + +timing[2] : 0;
       const to = timing ? +timing[3]*60 + +timing[4] : 0;
-      totalDurationSec = Math.max(totalDurationSec, to);
+      if (timing) {
+        if (to <= from) invalidRange = true;
+        (heading ? sections : paragraphs).push([from,to]);
+      }
       if (window && !window.spoken) silent += window.duration;
       window = heading ? undefined : {duration: to - from, spoken: false};
       if (heading) {
         const beat = Number(heading[1]);
         beats.push({beat, label:heading[2].replace(/^[\s·]+/, ''), timeRange:timing?.[0] ?? '',
-          chars:0, limit:rules.beatLimits?.[beat-1] ?? null, durationSec:to-from, passed:true});
+          chars:0, limit:limits?.[beat-1] ?? null, durationSec:to-from, passed:true});
       }
       continue;
     }
@@ -61,21 +75,38 @@ export function validateScript(content: string, spec: 90 | 120 = 90): ScriptVali
       if (beat) beat.chars += chars;
       if (window) window.spoken = true;
       extractedLines.push({beat:beat?.beat ?? 0, lineNo:i+1, speaker, text, chars});
+      maxConsecutiveDialogueLines = Math.max(maxConsecutiveDialogueLines, ++consecutive);
     }
   }
   if (window && !window.spoken) silent += window.duration;
+  // 分拍标题与正文段落会重复标注时间，优先检查更细的段落时间轴。
+  const timeline = paragraphs.length ? paragraphs : sections;
+  const firstStartSec = timeline[0]?.[0];
+  let maxEndSec = 0;
+  for (const [i,[from,to]] of timeline.entries()) {
+    if (i > 0 && from !== maxEndSec) invalidRange = true;
+    maxEndSec = Math.max(maxEndSec,to);
+  }
+  const totalDurationSec = firstStartSec === undefined ? 0 : Math.max(0,maxEndSec-firstStartSec);
   const totalChars = extractedLines.reduce((sum, line) => sum + line.chars, 0);
   if (!totalChars) issues.push({severity:'error',rule:'PARSE_EMPTY_BODY',message:'未识别正文或配音台词'});
-  if (totalDurationSec < rules.minSec || totalDurationSec > rules.maxSec)
-    issues.push({severity:'error',rule:'DURATION',message:'总时长超出规格'});
+  if (invalidRange || firstStartSec === undefined || firstStartSec > 5 || totalDurationSec < minSec || totalDurationSec > maxSec)
+    issues.push({severity:'error',rule:'DURATION',message:'请检查时间轴起点、区间连续性和总时长'});
   if (totalChars < rules.recMinChars || totalChars > rules.recMaxChars)
     issues.push({severity:totalChars > rules.hardMaxChars ? 'error':'warn',rule:'CHAR_LIMIT',message:'字数超出建议区间'});
+  if (limits && !beats.length)
+    issues.push({severity:'warn',rule:'BEAT_MISSING',message:'缺少四拍标题，请标注每拍以核对配额'});
   for (const beat of beats) {
     beat.passed = beat.limit === null || beat.chars <= beat.limit;
     if (!beat.passed) issues.push({severity:'error',rule:'BEAT_LIMIT',message:'第'+beat.beat+'拍超字数'});
   }
-  return {passed:!issues.some(i => i.severity === 'error'), spec, totalChars, totalDurationSec,
+  const densityPassed = mode.maxConsecutiveDialogueWarn === null || maxConsecutiveDialogueLines <= mode.maxConsecutiveDialogueWarn;
+  if (!densityPassed)
+    issues.push({severity:'warn',rule:'ACTION_DENSITY',message:'请在连续台词间穿插 △ 3D 动作或微表情，避免站桩广播剧'});
+  return {passed:!issues.some(i => i.severity === 'error'), spec, rhythmMode, totalChars, totalDurationSec,
+    actionDensity:{actionCount,maxConsecutiveDialogueLines,passed:densityPassed},
+    ruleNotes:mode.ruleNotice ? [mode.ruleNotice] : [],
     charLimit:{min:rules.recMinChars,max:rules.recMaxChars,hardMax:rules.hardMaxChars},
-    durationRange:{min:rules.minSec,max:rules.maxSec}, silenceRatio:totalDurationSec ? silent/totalDurationSec : 0,
+    durationRange:{min:minSec,max:maxSec}, silenceRatio:maxEndSec ? silent/maxEndSec : 0,
     beats, extractedLines, issues};
 }

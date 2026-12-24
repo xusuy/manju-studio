@@ -1,5 +1,5 @@
 import { MAX_QA_RETRIES, PIPELINE_STAGES, type EpisodeDetail, type FileReadPayload,
-  type MediaAssetItem, type StepNumber, type StepSummary } from '@manju/shared';
+  type MediaAssetItem, type RhythmMode, type StepNumber, type StepSummary } from '@manju/shared';
 import { readFile } from './files.js';
 import { saveState, type EpisodeState } from './runtimeStore.js';
 import { validateScript } from '../validators/scriptValidator.js';
@@ -29,8 +29,16 @@ export function qaConclusion(content:string) {
   if (verdicts?.length === 1) return verdicts[0];
 }
 
-export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:90|120) {
-  const script = validateScript(kind === 'script' && content !== undefined ? content : ep.files[1].content,spec);
+export function episodeScriptConfig(state:EpisodeState) {
+  const spec = state.scriptSpec ?? 90;
+  const rhythmMode = state.rhythmMode ?? 'four_beat';
+  return {spec,rhythmMode,configFingerprint:`${spec}:${rhythmMode}`};
+}
+
+export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:90|120, rhythmMode?:RhythmMode) {
+  const cfg = episodeScriptConfig(ep.state);
+  const script = validateScript(kind === 'script' && content !== undefined ? content : ep.files[1].content,
+    spec ?? cfg.spec,rhythmMode ?? cfg.rhythmMode);
   if (kind === 'script') return script;
   const board = validateStoryboard(kind === 'storyboard' && content !== undefined ? content : ep.files[3].content,ep.assets,ep.ledger);
   if (kind === 'storyboard') return board;
@@ -39,7 +47,8 @@ export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan
 
 export function buildSteps(ep:Episode, activeStep?:StepNumber) {
   const {state,files,detail,ledger} = ep;
-  const script = validateScript(files[1].content);
+  const cfg = episodeScriptConfig(state);
+  const script = validateScript(files[1].content,cfg.spec,cfg.rhythmMode);
   const board = validateStoryboard(files[3].content,ep.assets,ledger);
   const wan = files[4].exists && validateHappywan(files[4].content,ep.assets,script.extractedLines,board.shots,detail.videoClips);
   const steps:StepSummary[] = [];
@@ -82,13 +91,22 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
     }
     if (activeStep === step) item.status = 'in_progress';
     if (item.status === 'locked') item.unlockReason = '请先完成上一步';
-    for (const [rel,hash] of Object.entries(state.baselines?.[step] ?? {})) {
-      if (readFile(ep.root,rel).sha256 !== hash) {
-        item.stale = {isStale:true,reason:'上游文件已变化，请复核',upstreamFile:rel};
-        item.badges.push({tone:'warn',label:'待复核'});
+    const baseline = state.baselines?.[step] ?? {};
+    // 第 6 步的账本全剧共享，只有本集已回写时才算本集产物。
+    const hasOutput = file.exists && (step !== 6 || item.status === 'completed');
+    if (step >= 2 && step <= 6 && baseline.__settings__ === undefined &&
+        (Object.keys(baseline).length || hasOutput) && cfg.configFingerprint !== '90:four_beat') {
+      item.stale = {isStale:true,reason:'剧作规格或节奏模式已变更，请复核',upstreamFile:'剧作规格配置'};
+    }
+    for (const [rel,hash] of Object.entries(baseline)) {
+      if (item.stale) break;
+      const settings = rel === '__settings__';
+      if (settings ? step >= 2 && step <= 6 && cfg.configFingerprint !== hash : readFile(ep.root,rel).sha256 !== hash) {
+        item.stale = {isStale:true,reason:settings ? '剧作规格已变化，请复核' : '上游文件已变化，请复核',upstreamFile:rel};
         break;
       }
     }
+    if (item.stale) item.badges.push({tone:'warn',label:'待复核'});
     steps.push(item);
   }
   return steps;
@@ -99,7 +117,9 @@ export function recordStep(ep:Episode, step:StepNumber) {
   const upstream = step === 6 ? PIPELINE_STAGES[5].mountTemplates.slice(1).map(m => expand(m.pathTemplate,ep))
     : step === 1 ? [files[0].relPath]
     : step === 4 || step === 5 ? [files[1].relPath,files[step-2].relPath] : [files[step-2].relPath];
-  (state.baselines ??= {})[step] = Object.fromEntries(upstream.map(rel => [rel,readFile(ep.root,rel).sha256]));
+  const baseline = Object.fromEntries(upstream.map(rel => [rel,readFile(ep.root,rel).sha256]));
+  if (step >= 2 && step <= 6) baseline.__settings__ = episodeScriptConfig(state).configFingerprint;
+  (state.baselines ??= {})[step] = baseline;
   if (step === 3) {
     const report = readFile(ep.root,files[2].relPath);
     const hashes = state.rejectedHashes ??= [];

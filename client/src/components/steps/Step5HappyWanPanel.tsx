@@ -113,24 +113,16 @@ export const Step5HappyWanPanel: React.FC<StepPanelProps> = ({
           {/* 8-Gate Matrix */}
           {report && (
             <>
-              <div className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold text-zinc-100">
+              <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-5">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-display text-sm font-semibold tracking-[0.04em] text-zinc-100">
                     8 项自动校验门禁矩阵
                   </h4>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
-                    <span className="rounded border border-[#22C55E]/30 bg-[#22C55E]/10 px-2 py-0.5 text-[#4ADE80]">
-                      1080P: {report.resolutionSummary.res1080Sec}s
-                    </span>
-                    <span className="rounded border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-2 py-0.5 text-[#7DD3FC]">
-                      720P: {report.resolutionSummary.res720Sec}s
-                    </span>
-                    <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300">
-                      SKIP: {report.resolutionSummary.skipSec}s
-                    </span>
-                    <span className="text-zinc-500">
-                      合计 {report.resolutionSummary.totalSec}s
-                    </span>
+                  <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] tabular-nums text-zinc-400">
+                    <span>1080P <strong className="text-[#34D399]">{report.resolutionSummary.res1080Sec}s</strong></span>
+                    <span>720P <strong className="text-[#38BDF8]">{report.resolutionSummary.res720Sec}s</strong></span>
+                    <span>SKIP <strong className="text-zinc-300">{report.resolutionSummary.skipSec}s</strong></span>
+                    <span className="text-zinc-500">合计 {report.resolutionSummary.totalSec}s</span>
                   </div>
                 </div>
 
@@ -159,13 +151,13 @@ export const Step5HappyWanPanel: React.FC<StepPanelProps> = ({
                         type="button"
                         onClick={() => setOpenGateId(active ? null : gate.id)}
                         className={cn(
-                          'rounded-lg border p-2.5 text-left transition',
+                          'rounded-xl border p-3 text-left transition',
                           gate.status === 'pass' &&
-                            'border-[#22C55E]/25 bg-[#22C55E]/[0.06] hover:border-[#22C55E]/45',
+                            'border-[#34D399]/20 bg-[#34D399]/[0.04] hover:border-[#34D399]/40',
                           gate.status === 'warn' &&
-                            'border-[#E5A93C]/35 bg-[#E5A93C]/[0.08] hover:border-[#E5A93C]/55',
+                            'border-[#E2B354]/25 bg-[#E2B354]/[0.05] hover:border-[#E2B354]/45',
                           gate.status === 'fail' &&
-                            'border-[#EF4444]/40 bg-[#EF4444]/[0.1] hover:border-[#EF4444]/60'
+                            'border-[#EF4444]/30 bg-[#EF4444]/[0.07] hover:border-[#EF4444]/50'
                         )}
                       >
                         <div className="flex items-center justify-between gap-1.5">

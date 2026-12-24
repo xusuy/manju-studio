@@ -59,27 +59,27 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Separation & Circuit Breaker banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.07] px-4 py-3">
-        <div className="flex items-center gap-2.5 text-xs text-[#7DD3FC]">
-          <ShieldCheck className="h-4 w-4 shrink-0" />
+      {/* Separation & Circuit Breaker strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+        <div className="flex items-center gap-2 text-xs text-[#7DD3FC]">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#38BDF8]" />
           <span>
-            <strong>强制编审分离（独立会话）</strong>：终审质检必须使用全新 Agent 上下文，结合脚本核对字数与红线禁词。
+            <strong className="font-medium text-zinc-100">强制编审分离</strong>：终审质检须使用全新独立会话，核对字数与红线禁词。
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-zinc-400">熔断计数</span>
+        <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+          <span className="text-zinc-500">熔断计数</span>
           <span
             className={cn(
-              'rounded-full border px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums',
+              'font-medium',
               tripped
-                ? 'border-[#EF4444]/50 bg-[#EF4444]/20 text-[#FCA5A5]'
+                ? 'text-[#FCA5A5]'
                 : episode.qaRejectCount > 0
-                ? 'border-[#E5A93C]/40 bg-[#E5A93C]/15 text-[#F3C363]'
-                : 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]'
+                ? 'text-[#E2B354]'
+                : 'text-[#34D399]'
             )}
           >
-            已打回 {episode.qaRejectCount} / {maxRetries} 次
+            {episode.qaRejectCount} / {maxRetries}
           </span>
         </div>
       </div>
@@ -132,7 +132,7 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
       {fileState?.loading ? (
         <div className="py-10 text-center text-xs text-zinc-500">正在加载质检报告…</div>
       ) : mode === 'visual' ? (
-        <div className="rounded-xl border border-white/[0.08] bg-[#0D0E12] p-5">
+        <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/85 p-6 sm:p-8">
           <MarkdownViewer content={content} />
         </div>
       ) : (
