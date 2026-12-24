@@ -814,19 +814,43 @@ export const EpisodeStudioPage: React.FC = () => {
                       <Plus className="h-4 w-4" />
                       开启下一集
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEpMenuOpen(false);
-                        setCreateSeasonOpen(true);
-                      }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/10"
-                    >
-                      <Plus className="h-4 w-4" />
-                      {nextUncreatedBlueprint
-                        ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
-                        : '开启新一季'}
-                    </button>
+                    {(() => {
+                      const nextSeasonLocked = Boolean(project && !project.canCreateNextSeason);
+                      return (
+                        <button
+                          type="button"
+                          aria-disabled={nextSeasonLocked || undefined}
+                          title={nextSeasonLocked ? project?.nextSeasonBlockReason : undefined}
+                          onClick={() => {
+                            setEpMenuOpen(false);
+                            if (nextSeasonLocked) {
+                              pushToast({
+                                tone: 'warn',
+                                title: '上一季尚未完结',
+                                description: project?.nextSeasonBlockReason,
+                              });
+                              return;
+                            }
+                            setCreateSeasonOpen(true);
+                          }}
+                          className={cn(
+                            'flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium transition',
+                            nextSeasonLocked
+                              ? 'cursor-not-allowed text-zinc-400 opacity-70 hover:bg-white/[0.04]'
+                              : 'text-[#7DD3FC] hover:bg-[#38BDF8]/10'
+                          )}
+                        >
+                          {nextSeasonLocked ? (
+                            <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          ) : (
+                            <Plus className="h-4 w-4" />
+                          )}
+                          {nextUncreatedBlueprint
+                            ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
+                            : '开启新一季'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               </>

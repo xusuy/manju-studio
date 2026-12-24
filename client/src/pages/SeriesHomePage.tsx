@@ -9,6 +9,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Lock,
   Mic,
   Play,
   Plus,
@@ -132,10 +133,21 @@ export const SeriesHomePage: React.FC = () => {
     [projectId, setSearchParams]
   );
 
-  const openCreateSeasonModal = useCallback((initialBp: number | null | undefined) => {
-    setCreateSeasonInitialBp(initialBp);
-    setCreateSeasonOpen(true);
-  }, []);
+  const openCreateSeasonModal = useCallback(
+    (initialBp: number | null | undefined) => {
+      if (project && !project.canCreateNextSeason) {
+        pushToast({
+          tone: 'warn',
+          title: '上一季尚未完结',
+          description: project.nextSeasonBlockReason,
+        });
+        return;
+      }
+      setCreateSeasonInitialBp(initialBp);
+      setCreateSeasonOpen(true);
+    },
+    [project, pushToast]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -653,26 +665,51 @@ export const SeriesHomePage: React.FC = () => {
                   );
                 })}
 
-                {uncreatedBlueprints.map((bp) => (
-                  <button
-                    key={`bp-${bp.seasonNumber}`}
-                    type="button"
-                    onClick={() => openCreateSeasonModal(bp.seasonNumber)}
-                    title={`点击一键开启第 ${pad2(bp.seasonNumber)} 季：${bp.positioning || bp.suggestedTitle}`}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/[0.28] bg-[#0D0E13]/52 px-3.5 py-1.5 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition duration-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]"
-                  >
-                    <span>
-                      第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
-                    </span>
-                  </button>
-                ))}
+                {uncreatedBlueprints.map((bp) => {
+                  const locked = !project.canCreateNextSeason;
+                  return (
+                    <button
+                      key={`bp-${bp.seasonNumber}`}
+                      type="button"
+                      aria-disabled={locked || undefined}
+                      onClick={() => openCreateSeasonModal(bp.seasonNumber)}
+                      title={
+                        locked
+                          ? project.nextSeasonBlockReason
+                          : `点击一键开启第 ${pad2(bp.seasonNumber)} 季：${bp.positioning || bp.suggestedTitle}`
+                      }
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
+                        locked
+                          ? 'cursor-not-allowed border-white/[0.16] bg-[#0D0E13]/40 text-zinc-400 opacity-70 hover:border-white/[0.22] hover:bg-white/[0.04]'
+                          : 'border-white/[0.28] bg-[#0D0E13]/52 text-zinc-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]'
+                      )}
+                    >
+                      {locked && <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
+                      <span>
+                        第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
+                      </span>
+                    </button>
+                  );
+                })}
 
                 <button
                   type="button"
+                  aria-disabled={!project.canCreateNextSeason || undefined}
                   onClick={() => openCreateSeasonModal(null)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#E2B354]/10 px-3.5 py-1.5 text-[13px] font-semibold text-[#F2D898] backdrop-blur-md transition duration-200 hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
+                  title={!project.canCreateNextSeason ? project.nextSeasonBlockReason : undefined}
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] backdrop-blur-md transition duration-200',
+                    !project.canCreateNextSeason
+                      ? 'cursor-not-allowed border border-dashed border-white/[0.16] bg-[#0D0E13]/40 font-medium text-zinc-400 opacity-70 hover:border-white/[0.22] hover:bg-white/[0.04]'
+                      : 'border border-[#E2B354]/45 bg-[#E2B354]/10 font-semibold text-[#F2D898] hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20'
+                  )}
                 >
-                  <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
+                  {!project.canCreateNextSeason ? (
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
+                  )}
                   <span>自定义新季</span>
                 </button>
               </div>
