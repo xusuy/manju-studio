@@ -387,10 +387,22 @@ export interface MountPlan {
   extraNotes: string[];
 }
 
+export type AgentTaskKind = 'general' | 'image_gen';
+export type AgentProfileRole = 'primary' | 'image_gen' | 'custom';
+export type AgentProgressPhase =
+  | 'mounting'
+  | 'prompting'
+  | 'generating'
+  | 'validating'
+  | 'finalizing';
+
 export interface AgentProfile {
   id: string;
   name: string;
   runnerType: TrustedRunnerType;
+  role?: AgentProfileRole;
+  modelLabel?: string;
+  autoConfigured?: boolean;
   resolvedPath?: string;
   argsTemplate: string[];
   promptMode: 'stdin' | 'file';
@@ -413,6 +425,7 @@ export interface StartAgentRunReq {
   episodeId: string;
   step: StepNumber;
   mode: 'dry-run' | 'cli';
+  taskKind?: AgentTaskKind;
   profileId?: string;
   userInstruction?: string;
 }
@@ -428,7 +441,9 @@ export interface AgentRunRecord {
   step: StepNumber;
   stageCode: StageCode;
   mode: 'dry-run' | 'cli';
+  taskKind?: AgentTaskKind;
   profileId?: string;
+  engineLabel?: string;
   nonSandboxedCli: boolean;
   status: AgentRunStatus;
   startedAt: string;
@@ -439,6 +454,15 @@ export interface AgentRunRecord {
   errorMessage?: string;
 }
 
+export interface AgentProgressPayload {
+  phase: AgentProgressPhase;
+  percent: number;
+  headline: string;
+  detail?: string;
+  engineLabel: string;
+  ts: string;
+}
+
 export type AgentStreamEvent =
   | {
       id: number;
@@ -446,12 +470,15 @@ export type AgentStreamEvent =
       data: {
         runId: string;
         mode: 'dry-run' | 'cli';
+        taskKind?: AgentTaskKind;
+        engineLabel?: string;
         step: StepNumber;
         stageCode: StageCode;
         nonSandboxedCli: boolean;
         startedAt: string;
       };
     }
+  | { id: number; type: 'progress'; data: AgentProgressPayload }
   | { id: number; type: 'mount'; data: MountPlan }
   | { id: number; type: 'prompt'; data: { content: string; truncated: boolean } }
   | { id: number; type: 'stdout' | 'stderr'; data: { chunk: string; ts: string } }
