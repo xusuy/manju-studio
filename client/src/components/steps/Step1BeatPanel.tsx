@@ -101,7 +101,7 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
       />
 
       {fileState?.loading ? (
-        <div className="py-14 text-center font-mono text-xs text-zinc-500">
+        <div className="py-14 text-center font-mono text-sm text-zinc-400">
           正在加载节拍表…
         </div>
       ) : mode === 'visual' ? (
@@ -140,16 +140,16 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
               type="button"
               disabled={submitting}
               onClick={() => void handleGate(false)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.04] px-4 py-2 text-[13px] text-zinc-200 transition hover:bg-white/[0.09] disabled:opacity-50"
             >
-              <Undo2 className="h-3.5 w-3.5" />
+              <Undo2 className="h-4 w-4" />
               撤销拍板
             </button>
           </>
         ) : (
           <>
-            <div className="flex items-center gap-2 text-xs text-[#E2B354]">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex items-center gap-2 text-[13px] text-[#E2B354]">
+              <Sparkles className="h-4 w-4 shrink-0" />
               <span>
                 {blockedReason ?? '人工拍板闸门：确认本集核心笑点与节奏结构无误后，解锁 Step 2 剧本创作'}
               </span>
@@ -160,15 +160,15 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="可选：拍板备注（例如：第 3 拍反转再狠一点）"
-                className="flex-1 rounded-full border border-white/[0.1] bg-[#0D0E13] px-4 py-2 text-xs text-zinc-100 outline-none transition focus:border-[#E2B354]/55"
+                className="flex-1 rounded-full border border-white/[0.14] bg-[#0D0E13] px-4 py-2.5 text-sm text-zinc-100 outline-none transition focus:border-[#E2B354]/60"
               />
               <button
                 type="button"
                 disabled={submitting || Boolean(blockedReason)}
                 onClick={() => void handleGate(true)}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2.5 text-sm font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
+                <CheckCircle2 className="h-4 w-4" />
                 {submitting ? '提交中…' : '确认拍板，解锁剧本'}
               </button>
             </div>

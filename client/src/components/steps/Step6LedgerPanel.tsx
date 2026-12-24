@@ -115,12 +115,12 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
               type="button"
               onClick={() => setActiveTab(id)}
               className={cn(
-                'relative inline-flex items-center gap-2 px-3.5 py-2.5 text-xs transition',
-                active ? 'text-[#E2B354]' : 'text-zinc-400 hover:text-zinc-200'
+                'relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] transition',
+                active ? 'text-[#E2B354]' : 'text-zinc-300 hover:text-white'
               )}
             >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate font-mono text-[11px]">{label}</span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate font-mono text-[13px]">{label}</span>
               {isDirty && (
                 <span
                   className="h-1.5 w-1.5 rounded-full bg-[#E2B354]"
@@ -148,7 +148,7 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
       />
 
       {currentBuf?.loading ? (
-        <div className="py-12 text-center font-mono text-xs text-zinc-500">
+        <div className="py-12 text-center font-mono text-sm text-zinc-400">
           正在加载文件…
         </div>
       ) : mode === 'visual' && !activeFile.relPath.endsWith('.json') ? (
@@ -165,8 +165,8 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5">
-        <div className="text-xs text-zinc-400">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-5">
+        <div className="text-[13px] text-zinc-300">
           {!completed && hasAnyDirty ? (
             <span className="text-[#E2B354]">请先保存所有已修改文件后再确认回写</span>
           ) : completed ? (
@@ -180,13 +180,13 @@ export const Step6LedgerPanel: React.FC<StepPanelProps> = ({
           disabled={marking || (!completed && hasAnyDirty)}
           onClick={() => void handleMarkDone(!completed)}
           className={cn(
-            'inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45',
+            'inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-45',
             completed
-              ? 'border border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399] hover:bg-[#34D399]/20'
+              ? 'border border-[#34D399]/35 bg-[#34D399]/12 text-[#34D399] hover:bg-[#34D399]/20'
               : 'bg-[#E2B354] text-[#060608] hover:brightness-110'
           )}
         >
-          <CheckCircle2 className="h-3.5 w-3.5" />
+          <CheckCircle2 className="h-4 w-4" />
           {completed ? '已完成回写（点击撤销）' : '确认三文件回写完成'}
         </button>
       </div>

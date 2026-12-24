@@ -79,11 +79,11 @@ export const ForceEpisodeModal: React.FC<ForceEpisodeModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          <div className="rounded-lg border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-3 py-2.5 text-xs leading-relaxed text-[#F5D08A]">
+          <div className="rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/12 px-3.5 py-2.5 text-[13px] leading-relaxed text-[#F5D08A]">
             {blockReason || '当前上一集尚未完成 Step 6 三文件回写，默认阻止开启下一集。'}
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+            <label className="mb-1.5 block text-[13px] font-medium text-zinc-200">
               强制开启原因（将记入审计记录） *
             </label>
             <textarea
@@ -91,23 +91,23 @@ export const ForceEpisodeModal: React.FC<ForceEpisodeModalProps> = ({
               onChange={(e) => setReason(e.target.value)}
               rows={3}
               placeholder="例如：提前构思下一集节拍，稍后补齐上集账本回写"
-              className="w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3 py-2 text-xs text-zinc-100 outline-none transition focus:border-[#E5A93C]/60"
+              className="w-full rounded-lg border border-white/15 bg-[#0D0E12] px-3 py-2.5 text-sm text-zinc-100 outline-none transition focus:border-[#E5A93C]/60"
               autoFocus
             />
           </div>
-          {error && <p className="text-xs text-[#FCA5A5]">{error}</p>}
+          {error && <p className="text-[13px] text-[#FCA5A5]">{error}</p>}
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.08]"
+              className="rounded-lg border border-white/15 bg-white/[0.04] px-4 py-2 text-[13px] text-zinc-200 transition hover:bg-white/[0.1]"
             >
               返回完善
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#09090B] transition hover:brightness-110 disabled:opacity-60"
+              className="rounded-lg bg-[#E5A93C] px-4 py-2 text-[13px] font-semibold text-[#09090B] transition hover:brightness-110 disabled:opacity-60"
             >
               {submitting ? '正在开启…' : '强制开启下一集'}
             </button>

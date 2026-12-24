@@ -60,15 +60,15 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
   return (
     <div className="space-y-4">
       {/* Separation & Circuit Breaker strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
-        <div className="flex items-center gap-2 text-xs text-[#7DD3FC]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div className="flex items-center gap-2 text-[13px] text-[#7DD3FC]">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#38BDF8]" />
           <span>
             <strong className="font-medium text-zinc-100">强制编审分离</strong>：终审质检须使用全新独立会话，核对字数与红线禁词。
           </span>
         </div>
-        <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-          <span className="text-zinc-500">熔断计数</span>
+        <div className="flex items-center gap-2 font-mono text-[13px] tabular-nums">
+          <span className="text-zinc-400">熔断计数</span>
           <span
             className={cn(
               'font-medium',
@@ -94,7 +94,7 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
             <AlertOctagon className="h-4 w-4" />
             已触发自动熔断拦截（打回超过 {maxRetries} 次）
           </div>
-          <p className="text-xs leading-relaxed text-zinc-300">
+          <p className="text-sm leading-relaxed text-zinc-200">
             为防止无限返工，流水线已自动锁定下游步骤。如需人工强行放行或重置质检，请填写明确理由。
           </p>
           <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -103,14 +103,14 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="填写人工解除熔断的原因…"
-              className="flex-1 rounded-lg border border-[#EF4444]/40 bg-[#0D0E12] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-[#EF4444]"
+              className="flex-1 rounded-lg border border-[#EF4444]/40 bg-[#0D0E12] px-3.5 py-2.5 text-sm text-zinc-100 outline-none focus:border-[#EF4444]"
             />
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#EF4444] px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#EF4444] px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-60"
             >
-              <ShieldAlert className="h-3.5 w-3.5" />
+              <ShieldAlert className="h-4 w-4" />
               {submitting ? '处理中…' : '人工解除熔断'}
             </button>
           </div>
@@ -130,7 +130,7 @@ export const Step3QaPanel: React.FC<StepPanelProps> = ({
       />
 
       {fileState?.loading ? (
-        <div className="py-10 text-center text-xs text-zinc-500">正在加载质检报告…</div>
+        <div className="py-10 text-center text-sm text-zinc-400">正在加载质检报告…</div>
       ) : mode === 'visual' ? (
         <div className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/85 p-6 sm:p-8">
           <MarkdownViewer content={content} />

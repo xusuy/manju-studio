@@ -82,9 +82,9 @@ export function getStepStatusMeta(status: StepStatus): {
     default:
       return {
         label: '未解锁',
-        dotClass: 'bg-zinc-600',
-        pillClass: 'border-white/[0.06] bg-white/[0.02] text-zinc-500',
-        textClass: 'text-zinc-500',
+        dotClass: 'bg-zinc-500',
+        pillClass: 'border-white/[0.08] bg-white/[0.03] text-zinc-400',
+        textClass: 'text-zinc-400',
       };
   }
 }

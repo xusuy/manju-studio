@@ -116,8 +116,8 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
               <Cpu className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">本机 Agent CLI 配置</h2>
-              <p className="text-[11px] text-zinc-400">
+              <h2 className="text-base font-semibold text-zinc-100">本机 Agent CLI 配置</h2>
+              <p className="text-[13px] text-zinc-300">
                 仅允许受信任的 Runner 类型（codex / claude / agy / python / node）
               </p>
             </div>
@@ -127,9 +127,9 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
               type="button"
               onClick={handleProbe}
               disabled={probing}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-3 py-1.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/20 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/14 px-3.5 py-2 text-[13px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-60"
             >
-              <Radar className={cn('h-3.5 w-3.5', probing && 'animate-spin')} />
+              <Radar className={cn('h-4 w-4', probing && 'animate-spin')} />
               {probing ? '探测中…' : '探测本机 CLI'}
             </button>
             <button
@@ -145,9 +145,9 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
 
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {loading ? (
-            <div className="py-12 text-center text-xs text-zinc-500">正在加载配置…</div>
+            <div className="py-12 text-center text-sm text-zinc-400">正在加载配置…</div>
           ) : profiles.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-white/10 py-10 text-center text-xs text-zinc-500">
+            <div className="rounded-lg border border-dashed border-white/15 py-10 text-center text-sm text-zinc-400">
               后端未返回 Agent Profile，请检查 `/api/agents/profiles`。
             </div>
           ) : (
@@ -173,7 +173,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           onChange={(e) => updateProfile(idx, { name: e.target.value })}
                           className="rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-medium text-zinc-100 outline-none focus:border-white/15 focus:bg-white/[0.03]"
                         />
-                        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-400">
+                        <span className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-zinc-300">
                           {profile.id}
                         </span>
                       </div>
@@ -181,29 +181,29 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       {probe ? (
                         <span
                           className={cn(
-                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]',
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs',
                             probe.available
-                              ? 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#4ADE80]'
-                              : 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]'
+                              ? 'border-[#22C55E]/35 bg-[#22C55E]/12 text-[#4ADE80]'
+                              : 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]'
                           )}
                         >
                           {probe.available ? (
-                            <CheckCircle2 className="h-3 w-3" />
+                            <CheckCircle2 className="h-3.5 w-3.5" />
                           ) : (
-                            <XCircle className="h-3 w-3" />
+                            <XCircle className="h-3.5 w-3.5" />
                           )}
                           {probe.available
                             ? `可用${probe.version ? ` · ${probe.version}` : ''}`
                             : '未检测到'}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-zinc-500">未探测</span>
+                        <span className="text-xs text-zinc-400">未探测</span>
                       )}
                     </div>
 
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
                       <div>
-                        <label className="mb-1 block text-[10.5px] text-zinc-500">Runner</label>
+                        <label className="mb-1 block text-xs text-zinc-300">Runner</label>
                         <select
                           value={profile.runnerType}
                           onChange={(e) =>
@@ -211,7 +211,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                               runnerType: e.target.value as TrustedRunnerType,
                             })
                           }
-                          className="w-full rounded border border-white/10 bg-[#181920] px-2 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-[#E5A93C]/50"
+                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
                         >
                           {TRUSTED_RUNNER_TYPES.map((rt) => (
                             <option key={rt} value={rt}>
@@ -221,7 +221,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[10.5px] text-zinc-500">Prompt 传入</label>
+                        <label className="mb-1 block text-xs text-zinc-300">Prompt 传入</label>
                         <select
                           value={profile.promptMode}
                           onChange={(e) =>
@@ -229,14 +229,14 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                               promptMode: e.target.value as 'stdin' | 'file',
                             })
                           }
-                          className="w-full rounded border border-white/10 bg-[#181920] px-2 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-[#E5A93C]/50"
+                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
                         >
                           <option value="stdin">stdin</option>
                           <option value="file">file</option>
                         </select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[10.5px] text-zinc-500">超时 (秒)</label>
+                        <label className="mb-1 block text-xs text-zinc-300">超时 (秒)</label>
                         <input
                           type="number"
                           min={10}
@@ -245,11 +245,11 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           onChange={(e) =>
                             updateProfile(idx, { timeoutSec: Number(e.target.value) || 300 })
                           }
-                          className="w-full rounded border border-white/10 bg-[#181920] px-2 py-1.5 font-mono text-xs tabular-nums text-zinc-200 outline-none focus:border-[#E5A93C]/50"
+                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] tabular-nums text-zinc-100 outline-none focus:border-[#E5A93C]/55"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[10.5px] text-zinc-500">参数模板</label>
+                        <label className="mb-1 block text-xs text-zinc-300">参数模板</label>
                         <input
                           type="text"
                           value={profile.argsTemplate.join(' ')}
@@ -260,18 +260,18 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                                 .filter(Boolean),
                             })
                           }
-                          className="w-full rounded border border-white/10 bg-[#181920] px-2 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-[#E5A93C]/50"
+                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
                         />
                       </div>
                     </div>
 
                     {(probe?.resolvedPath || profile.resolvedPath) && (
-                      <p className="mt-2 truncate font-mono text-[11px] text-zinc-500">
+                      <p className="mt-2 truncate font-mono text-xs text-zinc-400">
                         路径：{probe?.resolvedPath ?? profile.resolvedPath}
                       </p>
                     )}
                     {probe?.error && !probe.available && (
-                      <p className="mt-1 font-mono text-[11px] text-[#FCA5A5]">{probe.error}</p>
+                      <p className="mt-1 font-mono text-xs text-[#FCA5A5]">{probe.error}</p>
                     )}
                   </div>
                 );

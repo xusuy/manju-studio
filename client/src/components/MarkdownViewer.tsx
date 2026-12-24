@@ -201,25 +201,25 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
 
   if (!content.trim()) {
     return (
-      <div className={cn('rounded-lg border border-dashed border-white/10 p-6 text-center text-xs text-zinc-500', className)}>
+      <div className={cn('rounded-lg border border-dashed border-white/15 p-6 text-center text-sm text-zinc-400', className)}>
         暂无文件内容，可切换至 Markdown 源码模式新建或使用 Agent 生成。
       </div>
     );
   }
 
   return (
-    <div className={cn('space-y-3 text-[13.5px] leading-relaxed text-zinc-300', className)}>
+    <div className={cn('space-y-3.5 text-[15px] leading-7 text-zinc-200', className)}>
       {blocks.map((block, idx) => {
         switch (block.type) {
           case 'heading': {
             const cls =
               block.level === 1
-                ? 'border-b border-white/[0.08] pb-2 text-lg font-semibold text-zinc-50'
+                ? 'border-b border-white/[0.1] pb-2 text-xl font-semibold text-zinc-50'
                 : block.level === 2
-                ? 'pt-2 text-[15px] font-semibold text-[#F3C363]'
+                ? 'pt-2 text-lg font-semibold text-[#F3C363]'
                 : block.level === 3
-                ? 'pt-1 text-sm font-semibold text-zinc-100'
-                : 'text-[13px] font-semibold text-zinc-200';
+                ? 'pt-1 text-base font-semibold text-zinc-100'
+                : 'text-[15px] font-semibold text-zinc-100';
             return (
               <h4 key={idx} className={cls}>
                 {renderInline(block.text)}
@@ -227,16 +227,16 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
             );
           }
           case 'hr':
-            return <hr key={idx} className="my-3 border-white/[0.08]" />;
+            return <hr key={idx} className="my-4 border-white/[0.1]" />;
           case 'code':
             return (
-              <div key={idx} className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0C10]">
+              <div key={idx} className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0B0C10]">
                 {block.lang && (
-                  <div className="border-b border-white/[0.06] px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+                  <div className="border-b border-white/[0.08] px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-zinc-400">
                     {block.lang}
                   </div>
                 )}
-                <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-zinc-200">
+                <pre className="overflow-x-auto p-3.5 font-mono text-[13.5px] leading-6 text-zinc-100">
                   <code>{block.code}</code>
                 </pre>
               </div>
@@ -245,7 +245,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
             return (
               <blockquote
                 key={idx}
-                className="border-l-2 border-[#E5A93C]/50 bg-[#E5A93C]/[0.05] px-3.5 py-2 text-[13px] text-zinc-300"
+                className="border-l-2 border-[#E5A93C]/60 bg-[#E5A93C]/[0.06] px-4 py-2.5 text-[14.5px] leading-7 text-zinc-200"
               >
                 {block.lines.map((l, li) => (
                   <p key={li}>{renderInline(l)}</p>
@@ -254,14 +254,14 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
             );
           case 'table':
             return (
-              <div key={idx} className="overflow-x-auto rounded-lg border border-white/[0.08]">
-                <table className="w-full border-collapse text-left text-[12.5px]">
-                  <thead className="bg-white/[0.04] text-zinc-200">
+              <div key={idx} className="overflow-x-auto rounded-lg border border-white/[0.1]">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead className="bg-white/[0.05] text-zinc-100">
                     <tr>
                       {block.headers.map((h, hi) => (
                         <th
                           key={hi}
-                          className="border-b border-white/[0.08] px-3 py-2 font-medium whitespace-nowrap"
+                          className="border-b border-white/[0.1] px-3.5 py-2.5 font-medium whitespace-nowrap"
                         >
                           {renderInline(h)}
                         </th>
@@ -270,9 +270,9 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
                   </thead>
                   <tbody>
                     {block.rows.map((row, ri) => (
-                      <tr key={ri} className="border-b border-white/[0.05] last:border-b-0 hover:bg-white/[0.02]">
+                      <tr key={ri} className="border-b border-white/[0.06] last:border-b-0 hover:bg-white/[0.03]">
                         {block.headers.map((_, ci) => (
-                          <td key={ci} className="px-3 py-2 align-top text-zinc-300">
+                          <td key={ci} className="px-3.5 py-2.5 align-top text-zinc-200">
                             {renderInline(row[ci] ?? '')}
                           </td>
                         ))}

@@ -85,9 +85,9 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
             type="button"
             onClick={() => void runValidate(true)}
             disabled={loading}
-            className="inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-2.5 py-1 text-[11.5px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/20 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/14 px-3 py-1.5 text-[13px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-60"
           >
-            <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
             解析校验
           </button>
         }
@@ -105,7 +105,7 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
         <div className="space-y-4">
           {report && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4 text-sm">
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     {report.passed ? (
@@ -116,42 +116,42 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                     <span className="font-mono tabular-nums text-zinc-100">
                       共 {report.shotCount} 镜
                     </span>
-                    <span className="text-zinc-500">
+                    <span className="text-zinc-400">
                       (建议 {report.recommendedRange.min}–{report.recommendedRange.max} 镜)
                     </span>
                   </span>
                 </div>
-                <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-zinc-400">
+                <div className="flex items-center gap-3 font-mono text-[13px] tabular-nums text-zinc-300">
                   <span>S <strong className="text-[#E2B354]">{report.tierSummary.S}</strong></span>
                   <span>A <strong className="text-[#38BDF8]">{report.tierSummary.A}</strong></span>
-                  <span>B <strong className="text-zinc-200">{report.tierSummary.B}</strong></span>
+                  <span>B <strong className="text-zinc-100">{report.tierSummary.B}</strong></span>
                 </div>
               </div>
 
               {report.shots.length > 0 && (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {report.shots.map((shot, idx) => (
                     <div
                       key={`${shot.shotNo}-${idx}`}
-                      className="rounded-2xl border border-white/[0.07] bg-[#0D0E13]/80 p-5 transition hover:border-white/[0.13]"
+                      className="rounded-2xl border border-white/[0.08] bg-[#0D0E13]/85 p-5 transition hover:border-white/[0.16]"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-xs font-semibold tabular-nums text-[#E5A93C]">
+                          <span className="font-mono text-sm font-semibold tabular-nums text-[#E5A93C]">
                             {shot.shotNo}
                           </span>
-                          <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                          <span className="font-mono text-[13px] tabular-nums text-zinc-300">
                             {shot.timeRange} · {shot.durationSec}s
                           </span>
                           {shot.framing && (
-                            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] text-zinc-300">
+                            <span className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 text-xs text-zinc-200">
                               {shot.framing}
                             </span>
                           )}
                         </div>
                         <span
                           className={cn(
-                            'rounded border px-2 py-0.5 font-mono text-[10.5px] font-semibold',
+                            'rounded border px-2.5 py-0.5 font-mono text-xs font-semibold',
                             tierClass(shot.tier)
                           )}
                         >
@@ -160,13 +160,13 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                       </div>
 
                       {shot.actionPrompt && (
-                        <p className="mt-2.5 text-[12.5px] leading-relaxed text-zinc-200">
+                        <p className="mt-3 text-[14.5px] leading-7 text-zinc-100">
                           {shot.actionPrompt}
                         </p>
                       )}
 
                       {(shot.uiOverlay || shot.audioCue) && (
-                        <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-zinc-400">
+                        <div className="mt-2.5 flex flex-wrap gap-4 text-[13px] text-zinc-300">
                           {shot.uiOverlay && <span>花字/UI：{shot.uiOverlay}</span>}
                           {shot.audioCue && <span>音效：{shot.audioCue}</span>}
                         </div>
@@ -174,7 +174,7 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
 
                       {/* Clickable asset ref thumbnail capsules */}
                       {shot.resolvedAssets.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-2">
+                        <div className="mt-3.5 flex flex-wrap gap-2">
                           {shot.resolvedAssets.map((asset) => (
                             <button
                               key={asset.ref}
@@ -190,10 +190,10 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                               }}
                               disabled={!asset.url}
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-1 pr-2.5 text-[11px] transition',
+                                'inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-[13px] transition',
                                 asset.existsOnDisk && asset.url
-                                  ? 'border-white/12 bg-white/[0.04] text-zinc-200 hover:border-[#E5A93C]/50'
-                                  : 'border-[#EF4444]/35 bg-[#EF4444]/10 text-[#FCA5A5]'
+                                  ? 'border-white/15 bg-white/[0.05] text-zinc-100 hover:border-[#E5A93C]/55'
+                                  : 'border-[#EF4444]/40 bg-[#EF4444]/12 text-[#FCA5A5]'
                               )}
                             >
                               {asset.url ? (
@@ -207,9 +207,9 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
                                   <ImageIcon className="h-3 w-3" />
                                 </span>
                               )}
-                              <span className="font-mono text-[10.5px]">{asset.ref}</span>
+                              <span className="font-mono text-xs">{asset.ref}</span>
                               {asset.name && (
-                                <span className="max-w-[100px] truncate text-zinc-400">
+                                <span className="max-w-[120px] truncate text-zinc-300">
                                   {asset.name}
                                 </span>
                               )}
@@ -223,12 +223,12 @@ export const Step4StoryboardPanel: React.FC<StepPanelProps> = ({
               )}
 
               {report.issues.length > 0 && (
-                <div className="space-y-1.5 rounded-xl border border-[#E5A93C]/30 bg-[#E5A93C]/[0.07] p-3.5 text-xs text-[#F5D08A]">
+                <div className="space-y-1.5 rounded-xl border border-[#E5A93C]/35 bg-[#E5A93C]/[0.08] p-4 text-[13px] text-[#F5D08A]">
                   {report.issues.map((issue, idx) => (
                     <div key={idx} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
-                        <strong className="font-mono text-[10.5px]">[{issue.rule}]</strong>{' '}
+                        <strong className="font-mono text-xs">[{issue.rule}]</strong>{' '}
                         {issue.message}
                       </span>
                     </div>

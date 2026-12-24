@@ -35,10 +35,10 @@ export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
                 disabled={saving}
                 onClick={() => onChangeMode(modeId)}
                 className={cn(
-                  'rounded-full px-3.5 py-1.5 text-xs font-medium transition duration-200 disabled:opacity-60',
+                  'rounded-full px-3.5 py-1.5 text-[13px] font-medium transition duration-200 disabled:opacity-60',
                   active
                     ? 'bg-[#E2B354] text-[#060608] font-semibold'
-                    : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
+                    : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
                 )}
               >
                 {cfg.label}
@@ -58,10 +58,10 @@ export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
                 disabled={saving}
                 onClick={() => onChangeSpec(s)}
                 className={cn(
-                  'rounded-full px-3 py-1 font-mono text-[11px] tabular-nums transition duration-200 disabled:opacity-60',
+                  'rounded-full px-3.5 py-1 font-mono text-[13px] tabular-nums transition duration-200 disabled:opacity-60',
                   active
-                    ? 'bg-white/[0.12] text-zinc-100'
-                    : 'text-zinc-500 hover:text-zinc-200'
+                    ? 'bg-white/[0.14] text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-100'
                 )}
               >
                 {s}s
@@ -71,10 +71,10 @@ export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] leading-relaxed text-zinc-500">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] leading-relaxed text-zinc-300">
         <span>{activeConfig.summary}</span>
         {saving && (
-          <span className="font-mono text-[10.5px] text-[#E2B354]">正在同步设置…</span>
+          <span className="font-mono text-xs text-[#E2B354]">正在同步设置…</span>
         )}
       </div>
     </div>

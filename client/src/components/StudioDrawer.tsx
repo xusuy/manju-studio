@@ -291,10 +291,10 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
         );
       case 'prompt':
         return (
-          <div key={idx} className="rounded bg-white/[0.03] px-2 py-1 text-zinc-400">
-            <span className="text-zinc-500">[prompt]</span>{' '}
+          <div key={idx} className="rounded bg-white/[0.04] px-2.5 py-1.5 text-zinc-300">
+            <span className="text-zinc-400">[prompt]</span>{' '}
             <span className="whitespace-pre-wrap">{ev.data.content.slice(0, 320)}</span>
-            {ev.data.truncated && <span className="text-zinc-500"> …（已截断）</span>}
+            {ev.data.truncated && <span className="text-zinc-400"> …（已截断）</span>}
           </div>
         );
       case 'stdout':
@@ -364,10 +364,10 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                 type="button"
                 onClick={() => onTabChange(id)}
                 className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition',
+                  'relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition',
                   tab === id
-                    ? 'bg-white/[0.08] text-zinc-100'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-white/[0.1] text-zinc-100'
+                    : 'text-zinc-300 hover:text-white'
                 )}
               >
                 <Icon
@@ -400,34 +400,34 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-semibold text-zinc-100">
+                  <div className="text-sm font-semibold text-zinc-100">
                     Step {focusedStep} 最小上下文挂载
                   </div>
-                  <div className="text-[11px] text-zinc-500">
+                  <div className="text-xs text-zinc-400">
                     自动装配必需输入，严控 Token 预算
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void loadMount()}
-                  className="rounded-md border border-white/10 bg-white/[0.03] p-1.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-100"
+                  className="rounded-md border border-white/15 bg-white/[0.05] p-1.5 text-zinc-300 transition hover:bg-white/[0.1] hover:text-white"
                   title="刷新挂载"
                 >
-                  <RefreshCw className={cn('h-3.5 w-3.5', mountLoading && 'animate-spin')} />
+                  <RefreshCw className={cn('h-4 w-4', mountLoading && 'animate-spin')} />
                 </button>
               </div>
 
               {mountPlan && (
                 <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg border border-white/[0.08] bg-[#111216] px-3 py-2">
-                      <div className="text-[10.5px] text-zinc-500">挂载总量</div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-lg border border-white/[0.1] bg-[#111216] px-3 py-2.5">
+                      <div className="text-xs text-zinc-400">挂载总量</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-zinc-100">
                         {formatBytes(mountPlan.totalBytes)}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-white/[0.08] bg-[#111216] px-3 py-2">
-                      <div className="text-[10.5px] text-zinc-500">估算 Tokens</div>
+                    <div className="rounded-lg border border-white/[0.1] bg-[#111216] px-3 py-2.5">
+                      <div className="text-xs text-zinc-400">估算 Tokens</div>
                       <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-[#F3C363]">
                         ~{mountPlan.totalEstimatedTokens.toLocaleString()}
                       </div>
@@ -435,45 +435,45 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   </div>
 
                   {mountPlan.requiresIsolatedSession && (
-                    <div className="rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.06] px-3 py-2 text-[11px] text-[#7DD3FC]">
+                    <div className="rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] px-3 py-2.5 text-[13px] text-[#7DD3FC]">
                       该步骤要求独立全新会话执行（强制编审分离）。
                     </div>
                   )}
 
                   {mountPlan.extraNotes && mountPlan.extraNotes.length > 0 && (
-                    <div className="space-y-1 rounded-lg border border-[#E2B354]/25 bg-[#E2B354]/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-[#EDD08A]">
+                    <div className="space-y-1.5 rounded-lg border border-[#E2B354]/30 bg-[#E2B354]/[0.08] px-3 py-2.5 text-[13px] leading-relaxed text-[#F2D898]">
                       {mountPlan.extraNotes.map((note, idx) => (
                         <div key={idx} className="flex items-start gap-1.5">
-                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full bg-[#E2B354]" />
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#E2B354]" />
                           <span>{note}</span>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {mountPlan.files.map((f) => (
                       <button
                         key={f.relPath}
                         type="button"
                         onClick={() => f.exists && void handlePreviewMountFile(f.relPath)}
-                        className="w-full rounded-lg border border-white/[0.08] bg-[#111216] p-3 text-left transition hover:border-[#E5A93C]/40"
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#111216] p-3 text-left transition hover:border-[#E5A93C]/50"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-zinc-200">
-                            {f.readOnly && <Lock className="h-3 w-3 shrink-0 text-[#EF4444]/80" />}
+                          <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-zinc-100">
+                            {f.readOnly && <Lock className="h-3.5 w-3.5 shrink-0 text-[#EF4444]/85" />}
                             <span className="truncate">{f.label}</span>
                           </span>
                           {f.exists ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#22C55E]" />
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#22C55E]" />
                           ) : (
-                            <XCircle className="h-3.5 w-3.5 shrink-0 text-[#EF4444]" />
+                            <XCircle className="h-4 w-4 shrink-0 text-[#EF4444]" />
                           )}
                         </div>
-                        <div className="mt-1 truncate font-mono text-[10.5px] text-zinc-500">
+                        <div className="mt-1 truncate font-mono text-xs text-zinc-400">
                           {f.relPath}
                         </div>
-                        <div className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-zinc-400">
+                        <div className="mt-1 flex items-center justify-between font-mono text-xs tabular-nums text-zinc-300">
                           <span>{formatBytes(f.sizeBytes)}</span>
                           <span>~{f.estimatedTokens.toLocaleString()} tok</span>
                         </div>
@@ -489,13 +489,13 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
           {tab === 'assets' && (
             <div className="space-y-4">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+                <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-zinc-400" />
                 <input
                   type="text"
                   value={assetQuery}
                   onChange={(e) => setAssetQuery(e.target.value)}
                   placeholder="检索角色 / 道具 / UI / 场景…"
-                  className="w-full rounded-lg border border-white/10 bg-[#111216] py-2 pl-8 pr-3 text-xs text-zinc-100 outline-none focus:border-[#E5A93C]/50"
+                  className="w-full rounded-lg border border-white/15 bg-[#111216] py-2.5 pl-9 pr-3 text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/60"
                 />
               </div>
 
@@ -512,11 +512,11 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                         relPath: item.relPath,
                       })
                     }
-                    className="group overflow-hidden rounded-lg border border-white/[0.08] bg-[#111216] text-left transition hover:border-[#E5A93C]/50"
+                    className="group overflow-hidden rounded-lg border border-white/[0.1] bg-[#111216] text-left transition hover:border-[#E5A93C]/55"
                   >
                     <div className="aspect-square bg-black/40">
                       {item.ext.toLowerCase() === '.mp4' ? (
-                        <div className="flex h-full items-center justify-center text-zinc-500">
+                        <div className="flex h-full items-center justify-center text-zinc-400">
                           <ImageIcon className="h-4 w-4" />
                         </div>
                       ) : (
@@ -528,7 +528,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                         />
                       )}
                     </div>
-                    <div className="truncate px-1.5 py-1 text-[10px] text-zinc-300">
+                    <div className="truncate px-1.5 py-1.5 text-xs text-zinc-200">
                       {item.name}
                     </div>
                   </button>
@@ -537,13 +537,13 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
 
               {/* Structured Ledger Summary */}
               {ledger && (
-                <div className="space-y-2 border-t border-white/[0.08] pt-3">
-                  <div className="text-xs font-semibold text-zinc-100">实时状态账本摘要</div>
-                  <div className="max-h-72 space-y-1.5 overflow-auto rounded-lg border border-white/[0.08] bg-[#111216] p-3 font-mono text-[11px]">
+                <div className="space-y-2 border-t border-white/[0.1] pt-3">
+                  <div className="text-sm font-semibold text-zinc-100">实时状态账本摘要</div>
+                  <div className="max-h-72 space-y-2 overflow-auto rounded-lg border border-white/[0.1] bg-[#111216] p-3 font-mono text-[13px]">
                     {Object.entries(ledger).map(([k, v]) => (
-                      <div key={k} className="border-b border-white/[0.05] pb-1.5 last:border-b-0">
-                        <div className="text-[10.5px] text-[#E5A93C]">{k}</div>
-                        <div className="mt-0.5 break-all text-zinc-300">
+                      <div key={k} className="border-b border-white/[0.06] pb-2 last:border-b-0">
+                        <div className="text-xs text-[#E5A93C]">{k}</div>
+                        <div className="mt-0.5 break-all text-zinc-200">
                           {formatLedgerValue(v)}
                         </div>
                       </div>
@@ -558,15 +558,15 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
           {tab === 'agent' && (
             <div className="flex h-full flex-col gap-3">
               {/* Mode selector */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#111216] p-1">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#111216] p-1">
                 <button
                   type="button"
                   onClick={() => setMode('dry-run')}
                   className={cn(
-                    'rounded-md py-1.5 text-xs font-medium transition',
+                    'rounded-md py-2 text-[13px] font-medium transition',
                     mode === 'dry-run'
                       ? 'bg-[#22C55E]/20 text-[#4ADE80]'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      : 'text-zinc-300 hover:text-white'
                   )}
                 >
                   Dry-Run 演练
@@ -575,10 +575,10 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   type="button"
                   onClick={() => setMode('cli')}
                   className={cn(
-                    'rounded-md py-1.5 text-xs font-medium transition',
+                    'rounded-md py-2 text-[13px] font-medium transition',
                     mode === 'cli'
                       ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      : 'text-zinc-300 hover:text-white'
                   )}
                 >
                   本机 CLI
@@ -587,8 +587,8 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
 
               {mode === 'cli' && (
                 <>
-                  <div className="flex items-start gap-2 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/[0.08] px-3 py-2 text-[11px] leading-relaxed text-[#F5D08A]">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="flex items-start gap-2 rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/[0.08] px-3 py-2.5 text-[13px] leading-relaxed text-[#F5D08A]">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
                       本机 CLI 将作为非沙箱本地进程运行，执行前请确认已配置受信任的 Runner。
                     </span>
@@ -596,7 +596,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   <select
                     value={selectedProfileId}
                     onChange={(e) => setSelectedProfileId(e.target.value)}
-                    className="w-full rounded-lg border border-white/10 bg-[#111216] px-2.5 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-[#38BDF8]/60"
+                    className="w-full rounded-lg border border-white/15 bg-[#111216] px-3 py-2.5 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#38BDF8]/60"
                   >
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -612,7 +612,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                 onChange={(e) => setInstruction(e.target.value)}
                 rows={2}
                 placeholder={`可选：给 Step ${focusedStep} Agent 的附加指令…`}
-                className="w-full rounded-lg border border-white/10 bg-[#111216] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-[#38BDF8]/60"
+                className="w-full rounded-lg border border-white/15 bg-[#111216] px-3 py-2.5 text-[13px] text-zinc-100 outline-none focus:border-[#38BDF8]/60"
               />
 
               <div className="flex items-center gap-2">
@@ -620,27 +620,27 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleCancelRun()}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#EF4444] px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#EF4444] px-3 py-2.5 text-sm font-semibold text-white transition hover:brightness-110"
                   >
-                    <Square className="h-3.5 w-3.5 fill-current" />
+                    <Square className="h-4 w-4 fill-current" />
                     中止运行
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void handleStartRun()}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#38BDF8] px-3 py-2 text-xs font-semibold text-[#09090B] transition hover:brightness-110"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#38BDF8] px-3 py-2.5 text-sm font-semibold text-[#09090B] transition hover:brightness-110"
                   >
-                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <Play className="h-4 w-4 fill-current" />
                     启动 Step {focusedStep} Agent
                   </button>
                 )}
               </div>
 
               {/* SSE Log Terminal */}
-              <div className="min-h-[220px] flex-1 overflow-y-auto rounded-lg border border-white/[0.08] bg-[#09090B] p-3 font-mono text-[11px] leading-relaxed scrollbar-thin">
+              <div className="min-h-[220px] flex-1 overflow-y-auto rounded-lg border border-white/[0.1] bg-[#09090B] p-3.5 font-mono text-[13.5px] leading-6 scrollbar-thin">
                 {events.length === 0 ? (
-                  <div className="text-zinc-600">
+                  <div className="text-zinc-400">
                     等待启动 Agent 运行… SSE 实时日志将在此输出。
                   </div>
                 ) : (
@@ -653,12 +653,12 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
 
               {/* Run History */}
               {runs.length > 0 && (
-                <div className="space-y-1.5 border-t border-white/[0.08] pt-2.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                    <History className="h-3.5 w-3.5" />
+                <div className="space-y-1.5 border-t border-white/[0.1] pt-2.5">
+                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-300">
+                    <History className="h-4 w-4" />
                     历史运行记录
                   </div>
-                  <div className="max-h-32 space-y-1 overflow-y-auto">
+                  <div className="max-h-36 space-y-1.5 overflow-y-auto">
                     {runs.slice(0, 8).map((r) => (
                       <button
                         key={r.runId}
@@ -668,10 +668,10 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                           attachStream(r.runId);
                         }}
                         className={cn(
-                          'flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left font-mono text-[10.5px] transition',
+                          'flex w-full items-center justify-between rounded-md border px-3 py-2 text-left font-mono text-xs transition',
                           activeRun?.runId === r.runId
-                            ? 'border-[#38BDF8]/40 bg-[#38BDF8]/10 text-[#7DD3FC]'
-                            : 'border-white/[0.06] bg-[#111216] text-zinc-400 hover:bg-white/[0.04]'
+                            ? 'border-[#38BDF8]/45 bg-[#38BDF8]/12 text-[#7DD3FC]'
+                            : 'border-white/[0.08] bg-[#111216] text-zinc-300 hover:bg-white/[0.06]'
                         )}
                       >
                         <span className="truncate">

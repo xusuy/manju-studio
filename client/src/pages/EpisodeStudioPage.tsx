@@ -705,33 +705,33 @@ export const EpisodeStudioPage: React.FC = () => {
     <div className="relative flex h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
       <div className="film-grain" />
 
-      {/* Top 60px Linear Progressive Rail Bar */}
-      <header className="relative z-40 flex h-[60px] shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0D0E13]/90 px-4 backdrop-blur-xl sm:px-6">
+      {/* Top 56px Linear Progressive Rail Bar */}
+      <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0E13]/92 px-4 backdrop-blur-xl sm:px-6">
         {/* Left: Back + Episode Switcher */}
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={handleNavigateBack}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.03] text-zinc-300 transition hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] text-zinc-200 transition hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white"
             title="返回剧目主殿"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
 
-          <div className="relative flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="hidden max-w-[120px] truncate font-display text-zinc-400 md:inline">
+          <div className="relative flex min-w-0 items-center gap-1.5 text-[13px]">
+            <span className="hidden max-w-[120px] truncate font-display text-zinc-300 md:inline">
               {project?.name ?? projectId}
             </span>
-            <span className="hidden text-zinc-700 md:inline">/</span>
+            <span className="hidden text-zinc-600 md:inline">/</span>
             <button
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
-              className="inline-flex max-w-[180px] items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.07]"
+              className="inline-flex max-w-[180px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09]"
             >
-              <span className="truncate font-mono text-[11px] tabular-nums">
+              <span className="truncate font-mono text-[13px] tabular-nums">
                 {episode ? `${episode.episodeKey}` : episodeId}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
             </button>
 
             {hasAnyDirty && (
@@ -744,37 +744,37 @@ export const EpisodeStudioPage: React.FC = () => {
             {epMenuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-60 rounded-xl border border-white/[0.09] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
+                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-64 rounded-xl border border-white/[0.12] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
                   {currentSeasonEpisodes.map((ep) => (
                     <button
                       key={ep.episodeId}
                       type="button"
                       onClick={() => handleSwitchEpisode(ep.episodeId)}
                       className={cn(
-                        'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition',
+                        'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13px] transition',
                         ep.episodeId === episodeId
                           ? 'bg-[#E2B354]/14 text-[#EDD08A]'
-                          : 'text-zinc-300 hover:bg-white/[0.05]'
+                          : 'text-zinc-200 hover:bg-white/[0.06]'
                       )}
                     >
                       <span className="truncate">
                         {ep.episodeKey} · {ep.title}
                       </span>
-                      <span className="ml-2 font-mono text-[10px] tabular-nums text-zinc-500">
+                      <span className="ml-2 font-mono text-xs tabular-nums text-zinc-400">
                         {ep.completedSteps}/7
                       </span>
                     </button>
                   ))}
-                  <div className="mt-1 border-t border-white/[0.07] pt-1">
+                  <div className="mt-1 border-t border-white/[0.08] pt-1">
                     <button
                       type="button"
                       onClick={() => {
                         setEpMenuOpen(false);
                         void handleCreateNextEpisode();
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs text-[#E2B354] transition hover:bg-[#E2B354]/10"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium text-[#E2B354] transition hover:bg-[#E2B354]/10"
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      <Plus className="h-4 w-4" />
                       开启下一集
                     </button>
                   </div>
@@ -802,21 +802,21 @@ export const EpisodeStudioPage: React.FC = () => {
                     onClick={() => handleSelectStep(s.step)}
                     title={`Step ${pad2(s.step)} ${s.title}${locked && s.unlockReason ? ` · ${s.unlockReason}` : ''}`}
                     className={cn(
-                      'group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] transition duration-200',
+                      'group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[13px] transition duration-200',
                       active
-                        ? 'bg-[#E2B354]/12 text-[#E2B354]'
+                        ? 'bg-[#E2B354]/15 text-[#E2B354]'
                         : completed
-                        ? 'text-[#34D399]/90 hover:bg-white/[0.04]'
+                        ? 'text-[#34D399] hover:bg-white/[0.06]'
                         : blocked
-                        ? 'text-[#FCA5A5] hover:bg-white/[0.04]'
+                        ? 'text-[#FCA5A5] hover:bg-white/[0.06]'
                         : locked
-                        ? 'text-zinc-600 hover:text-zinc-400'
-                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+                        ? 'text-zinc-400 hover:text-zinc-200'
+                        : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
                     )}
                   >
                     <span
                       className={cn(
-                        'flex h-4.5 w-4.5 items-center justify-center rounded-full font-mono text-[10px] tabular-nums transition',
+                        'flex h-5 w-5 items-center justify-center rounded-full font-mono text-xs tabular-nums transition',
                         active
                           ? 'text-[#E2B354] drop-shadow-[0_0_8px_rgba(226,179,84,0.65)]'
                           : completed
@@ -827,20 +827,20 @@ export const EpisodeStudioPage: React.FC = () => {
                       {completed && !active ? (
                         <Check className="h-3.5 w-3.5" />
                       ) : locked ? (
-                        <Lock className="h-2.5 w-2.5" />
+                        <Lock className="h-3 w-3" />
                       ) : (
                         pad2(s.step)
                       )}
                     </span>
-                    <span className={cn(active ? 'font-medium' : 'font-normal')}>
+                    <span className={cn(active ? 'font-semibold' : 'font-medium')}>
                       {STEP_SHORT_LABELS[s.step]}
                     </span>
                   </button>
                   {idx < episode.steps.length - 1 && (
                     <span
                       className={cn(
-                        'mx-0.5 h-px w-3 transition-colors',
-                        completed ? 'bg-[#34D399]/40' : 'bg-white/[0.08]'
+                        'mx-0.5 h-px w-2.5 transition-colors',
+                        completed ? 'bg-[#34D399]/50' : 'bg-white/[0.14]'
                       )}
                     />
                   )}
@@ -856,10 +856,10 @@ export const EpisodeStudioPage: React.FC = () => {
             type="button"
             onClick={toggleRefPanel}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition',
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition',
               refPanelOpen
-                ? 'border-[#E2B354]/40 bg-[#E2B354]/10 text-[#EDD08A]'
-                : 'border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+                ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#F2D898]'
+                : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}
           >
             <PanelLeft className="h-3.5 w-3.5" />
@@ -869,9 +869,9 @@ export const EpisodeStudioPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setRulesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 text-[11.5px] font-medium text-zinc-300 transition hover:bg-white/[0.07] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-[13px] font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
           >
-            <BookOpen className="h-3.5 w-3.5 text-zinc-400" />
+            <BookOpen className="h-3.5 w-3.5 text-zinc-300" />
             <span className="hidden sm:inline">规则库</span>
           </button>
 
@@ -879,10 +879,10 @@ export const EpisodeStudioPage: React.FC = () => {
             type="button"
             onClick={toggleAgentDrawer}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition',
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition',
               drawerOpen
-                ? 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#7DD3FC]'
-                : 'border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+                ? 'border-[#38BDF8]/45 bg-[#38BDF8]/14 text-[#7DD3FC]'
+                : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}
           >
             <Sparkles className={cn('h-3.5 w-3.5', agentRunning && 'text-[#38BDF8]')} />
@@ -896,7 +896,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
       {/* Narrow Screen Scrollable Pill Rail */}
       {episode && (
-        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-[#0D0E13]/80 px-4 py-2 lg:hidden">
+        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.08] bg-[#0D0E13]/85 px-4 py-2 lg:hidden">
           {episode.steps.map((s) => {
             const active = focusedStep === s.step;
             const completed = s.status === 'completed';
@@ -907,14 +907,14 @@ export const EpisodeStudioPage: React.FC = () => {
                 type="button"
                 onClick={() => handleSelectStep(s.step)}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition',
+                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 font-mono text-xs transition',
                   active
-                    ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#E2B354]'
+                    ? 'border-[#E2B354]/50 bg-[#E2B354]/14 text-[#E2B354]'
                     : completed
-                    ? 'border-[#34D399]/25 bg-[#34D399]/[0.06] text-[#34D399]'
+                    ? 'border-[#34D399]/30 bg-[#34D399]/[0.08] text-[#34D399]'
                     : locked
-                    ? 'border-white/[0.05] text-zinc-600'
-                    : 'border-white/[0.08] text-zinc-400'
+                    ? 'border-white/[0.08] text-zinc-400'
+                    : 'border-white/[0.12] text-zinc-300'
                 )}
               >
                 {pad2(s.step)} {STEP_SHORT_LABELS[s.step]}
@@ -928,13 +928,13 @@ export const EpisodeStudioPage: React.FC = () => {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Read-Only Reference Panel (340px) */}
         {refPanelOpen && (
-          <aside className="flex h-full w-full shrink-0 flex-col border-r border-white/[0.07] bg-[#0D0E13] sm:w-[340px]">
-            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-white/[0.07] px-4">
+          <aside className="flex h-full w-full shrink-0 flex-col border-r border-white/[0.08] bg-[#0D0E13] sm:w-[340px]">
+            <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
               <div className="min-w-0">
-                <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500">
+                <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
                   {focusedStep === 1 ? 'LEDGER HOOK' : `STEP ${pad2((focusedStep - 1) as StepNumber)} REF`}
                 </div>
-                <div className="truncate text-xs font-medium text-zinc-200">
+                <div className="truncate text-[13px] font-medium text-zinc-100">
                   {focusedStep === 1
                     ? '账本无缝衔接状态'
                     : prevStepSummary?.title ?? '上一步参考'}
@@ -943,7 +943,7 @@ export const EpisodeStudioPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRefPanelOpen(false)}
-                className="rounded-md p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-200"
+                className="rounded-md p-1.5 text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
                 aria-label="关闭对照栏"
               >
                 <X className="h-4 w-4" />
@@ -951,7 +951,7 @@ export const EpisodeStudioPage: React.FC = () => {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-5 scrollbar-thin">
               {focusedStep === 1 ? (
-                <div className="space-y-4 text-xs leading-relaxed">
+                <div className="space-y-4 text-sm leading-relaxed">
                   {project?.nextEpisodeHook &&
                   (project.nextEpisodeHook.location ||
                     project.nextEpisodeHook.time ||
@@ -959,7 +959,7 @@ export const EpisodeStudioPage: React.FC = () => {
                     <>
                       {project.nextEpisodeHook.location && (
                         <div>
-                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
                             衔接场景
                           </div>
                           <div className="mt-1 text-zinc-100">
@@ -969,7 +969,7 @@ export const EpisodeStudioPage: React.FC = () => {
                       )}
                       {project.nextEpisodeHook.time && (
                         <div>
-                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
                             时间节点
                           </div>
                           <div className="mt-1 font-mono text-zinc-200">
@@ -979,29 +979,29 @@ export const EpisodeStudioPage: React.FC = () => {
                       )}
                       {project.nextEpisodeHook.situation && (
                         <div>
-                          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
                             开场悬念
                           </div>
-                          <p className="mt-1 text-zinc-300">
+                          <p className="mt-1 leading-7 text-zinc-200">
                             {project.nextEpisodeHook.situation}
                           </p>
                         </div>
                       )}
                     </>
                   ) : (
-                    <div className="py-8 text-center text-zinc-500">
+                    <div className="py-8 text-center text-sm text-zinc-400">
                       当前账本暂无下集衔接钩子记录。
                     </div>
                   )}
                 </div>
               ) : prevStepBuf?.loading ? (
-                <div className="py-10 text-center font-mono text-xs text-zinc-500">
+                <div className="py-10 text-center font-mono text-[13px] text-zinc-400">
                   正在加载上一步文件…
                 </div>
               ) : prevStepBuf?.content ? (
                 <MarkdownViewer content={prevStepBuf.content} />
               ) : (
-                <div className="py-8 text-center text-xs text-zinc-500">
+                <div className="py-8 text-center text-sm text-zinc-400">
                   上一步暂无可对照的文本文件。
                 </div>
               )}
@@ -1010,38 +1010,38 @@ export const EpisodeStudioPage: React.FC = () => {
         )}
 
         {/* Central Single-Step Focused Canvas */}
-        <main className="relative min-w-0 flex-1 overflow-y-auto px-5 pb-32 pt-10 sm:px-8 scrollbar-thin">
-          <div className="mx-auto max-w-[860px]">
+        <main className="relative min-w-0 flex-1 overflow-y-auto px-5 pb-28 pt-6 sm:px-8 scrollbar-thin">
+          <div className="mx-auto max-w-[920px]">
             {loading ? (
-              <div className="flex flex-col items-center justify-center gap-3 py-28 text-xs tracking-[0.14em] text-zinc-500">
-                <div className="h-6 w-6 animate-spin rounded-full border border-white/10 border-t-[#E2B354]" />
+              <div className="flex flex-col items-center justify-center gap-3 py-28 text-sm tracking-[0.12em] text-zinc-300">
+                <div className="h-6 w-6 animate-spin rounded-full border border-white/15 border-t-[#E2B354]" />
                 正在加载工作台…
               </div>
             ) : error || !episode || !activeStepSummary ? (
-              <div className="rounded-2xl border border-white/[0.08] bg-[#0D0E13] p-8 text-center">
+              <div className="rounded-2xl border border-white/[0.1] bg-[#0D0E13] p-8 text-center">
                 <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
-                <p className="mt-3 text-sm text-zinc-200">{error ?? '未找到剧集数据'}</p>
+                <p className="mt-3 text-base text-zinc-100">{error ?? '未找到剧集数据'}</p>
                 <button
                   type="button"
                   onClick={() => void loadEpisode(false)}
-                  className="mt-5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608]"
+                  className="mt-5 rounded-full bg-[#E2B354] px-5 py-2.5 text-sm font-semibold text-[#060608]"
                 >
                   重试
                 </button>
               </div>
             ) : (
-              <div key={focusedStep} className="animate-step-in space-y-7">
+              <div key={focusedStep} className="animate-step-in space-y-6">
                 {/* Step Editorial Title Header */}
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] uppercase tracking-[0.22em]">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[13px] uppercase tracking-[0.16em]">
                     <span className="text-[#E2B354]">
                       Step {pad2(activeStepSummary.step)} · 阶段 {activeStepSummary.stageCode}
                     </span>
                     <span className="text-zinc-600">/</span>
-                    <span className="text-zinc-500">{activeStepSummary.role}</span>
+                    <span className="text-zinc-300">{activeStepSummary.role}</span>
                     <span
                       className={cn(
-                        'ml-auto tracking-[0.1em]',
+                        'ml-auto tracking-[0.08em]',
                         getStepStatusMeta(activeStepSummary.status).textClass
                       )}
                     >
@@ -1051,23 +1051,23 @@ export const EpisodeStudioPage: React.FC = () => {
                   <h1 className="font-display text-3xl font-semibold tracking-[0.04em] text-white sm:text-[34px]">
                     {activeStepSummary.title}
                   </h1>
-                  <p className="text-[13px] leading-relaxed text-zinc-400">
+                  <p className="text-[15px] leading-7 text-zinc-300">
                     {PIPELINE_STAGES.find((s) => s.step === activeStepSummary.step)?.description}
                   </p>
                 </div>
 
                 {/* Subtle discrepancy hairline notice */}
                 {episode.progressDiscrepancies.length > 0 && (
-                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/50 pl-3 text-xs text-[#EDD08A]/85">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E2B354]" />
+                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/60 pl-3.5 text-[13px] text-[#F2D898]">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#E2B354]" />
                     <span>{episode.progressDiscrepancies.join('；')}</span>
                   </div>
                 )}
 
                 {/* Stale upstream banner */}
                 {activeStepSummary.stale?.isStale && (
-                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/60 bg-[#E2B354]/[0.04] px-3.5 py-2.5 text-xs text-[#EDD08A]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#E2B354]" />
+                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/70 bg-[#E2B354]/[0.06] px-4 py-3 text-[13px] text-[#F2D898]">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#E2B354]" />
                     <span>
                       上游文件 <code className="font-mono">{activeStepSummary.stale.upstreamFile}</code>{' '}
                       已更新：{activeStepSummary.stale.reason}
@@ -1116,30 +1116,30 @@ export const EpisodeStudioPage: React.FC = () => {
       {/* Centered Floating Frosted Glass Director Dock */}
       {!loading && episode && (
         <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#13151C]/82 p-1.5 shadow-dock backdrop-blur-xl">
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#13151C]/88 p-1.5 shadow-dock backdrop-blur-xl">
             <button
               type="button"
               disabled={focusedStep <= 1}
               onClick={() => handleSelectStep((focusedStep - 1) as StepNumber)}
-              className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.06] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-4 w-4" />
               <span className="hidden sm:inline">上一步</span>
             </button>
 
-            <span className="h-4 w-px bg-white/[0.08]" />
+            <span className="h-4 w-px bg-white/[0.12]" />
 
             <button
               type="button"
               onClick={toggleAgentDrawer}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition',
                 drawerOpen && drawerTab === 'agent'
-                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
-                  : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+                  ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                  : 'text-zinc-200 hover:bg-white/[0.08] hover:text-white'
               )}
             >
-              <Sparkles className={cn('h-3.5 w-3.5', agentRunning && 'text-[#38BDF8]')} />
+              <Sparkles className={cn('h-4 w-4', agentRunning && 'text-[#38BDF8]')} />
               <span>Agent</span>
             </button>
 
@@ -1148,11 +1148,11 @@ export const EpisodeStudioPage: React.FC = () => {
               disabled={dockPrimaryState.disabled || dockAdvancing}
               title={dockPrimaryState.hint || undefined}
               onClick={() => void handleDockPrimaryAction()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-sm font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <span>{dockAdvancing ? '处理中…' : dockPrimaryState.label}</span>
               {!dockPrimaryState.label.includes('→') && !dockAdvancing && (
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-4 w-4" />
               )}
             </button>
           </div>

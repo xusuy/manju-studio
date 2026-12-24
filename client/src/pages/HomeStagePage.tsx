@@ -232,7 +232,7 @@ export const HomeStagePage: React.FC = () => {
                 <div className="text-[13px] font-semibold tracking-wide text-zinc-100">
                   漫剧片场
                 </div>
-                <div className="font-mono text-[9.5px] uppercase tracking-[0.18em] text-zinc-500">
+                <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
                   Manju Studio
                 </div>
               </div>
@@ -259,7 +259,7 @@ export const HomeStagePage: React.FC = () => {
                   />
                   <div className="animate-cinema-in absolute left-0 z-20 mt-1.5 w-64 rounded-xl border border-white/[0.1] bg-[#181920] p-1.5 shadow-cinema-card">
                     {projects.length === 0 ? (
-                      <div className="px-3 py-2 text-xs text-zinc-500">暂无项目</div>
+                      <div className="px-3 py-2 text-xs text-zinc-400">暂无项目</div>
                     ) : (
                       projects.map((p) => (
                         <button
@@ -278,7 +278,7 @@ export const HomeStagePage: React.FC = () => {
                         >
                           <div className="min-w-0">
                             <div className="truncate font-medium">{p.name}</div>
-                            <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                            <div className="mt-0.5 font-mono text-xs text-zinc-400">
                               S{pad2(p.currentSeason)} · {p.completedEpisodes}/{p.targetEpisodes} 集
                             </div>
                           </div>
@@ -319,7 +319,7 @@ export const HomeStagePage: React.FC = () => {
       {/* Main Content */}
       {loading ? (
         <div className="flex min-h-screen items-center justify-center pt-14">
-          <div className="flex flex-col items-center gap-3 text-xs text-zinc-500">
+          <div className="flex flex-col items-center gap-3 text-xs text-zinc-400">
             <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/10 border-t-[#E5A93C]" />
             正在点亮片场主舞台…
           </div>
@@ -385,7 +385,7 @@ export const HomeStagePage: React.FC = () => {
               <div className="max-w-2xl animate-cinema-in">
                 <div className="inline-flex items-center gap-2 rounded-full border border-[#E5A93C]/35 bg-[#09090B]/60 px-3 py-1 backdrop-blur-md">
                   <Sparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
-                  <span className="text-[11.5px] font-medium tracking-wide text-[#F3C363]">
+                  <span className="text-[13px] font-medium tracking-wide text-[#F3C363]">
                     {project.visualStyle}
                   </span>
                 </div>
@@ -419,7 +419,7 @@ export const HomeStagePage: React.FC = () => {
                     project.nextEpisodeHook.location ||
                     project.nextEpisodeHook.time) && (
                     <div className="mt-5 max-w-xl rounded-xl border border-white/[0.1] bg-[#111216]/75 p-3.5 backdrop-blur-md">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-[#E5A93C]">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-medium uppercase tracking-wider text-[#E5A93C]">
                         <span>下集开场无缝衔接</span>
                         {project.nextEpisodeHook.location && (
                           <span className="inline-flex items-center gap-1 rounded bg-white/[0.06] px-1.5 py-0.5 font-normal normal-case text-zinc-300">
@@ -476,7 +476,7 @@ export const HomeStagePage: React.FC = () => {
                   }
                   className="group relative w-full max-w-[300px] shrink-0 overflow-hidden rounded-xl border border-white/15 bg-[#111216]/90 text-left shadow-cinema-card backdrop-blur-md transition duration-200 hover:border-[#E5A93C]/50"
                 >
-                  <div className="flex items-center justify-between border-b border-white/[0.08] px-3 py-1.5 font-mono text-[10px] text-zinc-400">
+                  <div className="flex items-center justify-between border-b border-white/[0.08] px-3 py-1.5 font-mono text-xs text-zinc-300">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
                       MONITOR · LIVE
@@ -498,7 +498,7 @@ export const HomeStagePage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  <div className="truncate px-3 py-2 font-mono text-[11px] text-zinc-300">
+                  <div className="truncate px-3 py-2 font-mono text-xs text-zinc-200">
                     {project.heroVideoName ?? '底片预览.mp4'}
                   </div>
                 </button>
@@ -534,13 +534,13 @@ export const HomeStagePage: React.FC = () => {
                   悬停切换三视图母板 · 点击放大检视细节
                 </p>
               </div>
-              <span className="font-mono text-xs tabular-nums text-zinc-500">
+              <span className="font-mono text-xs tabular-nums text-zinc-400">
                 共 {project.stats.characterCount} 份角色资产
               </span>
             </div>
 
             {project.featuredCharacters.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 bg-[#111216] p-8 text-center text-xs text-zinc-500">
+              <div className="rounded-xl border border-dashed border-white/10 bg-[#111216] p-8 text-center text-xs text-zinc-400">
                 尚未在资产库中检测到主角团定妆图
               </div>
             ) : (
@@ -568,7 +568,7 @@ export const HomeStagePage: React.FC = () => {
                         className="absolute inset-0 h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]"
                       />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-[#181920] text-zinc-600">
+                      <div className="flex h-full w-full items-center justify-center bg-[#181920] text-zinc-400">
                         <ImageIcon className="h-8 w-8" />
                       </div>
                     )}
@@ -581,17 +581,17 @@ export const HomeStagePage: React.FC = () => {
                       />
                     )}
                     {char.sheetUrl && (
-                      <span className="absolute right-2.5 top-2.5 rounded border border-white/15 bg-[#09090B]/70 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-300 backdrop-blur-sm transition group-hover:border-[#E5A93C]/50 group-hover:text-[#F3C363]">
+                      <span className="absolute right-2.5 top-2.5 rounded border border-white/15 bg-[#09090B]/70 px-2 py-0.5 font-mono text-xs text-zinc-200 backdrop-blur-sm transition group-hover:border-[#E5A93C]/50 group-hover:text-[#F3C363]">
                         三视图
                       </span>
                     )}
                     <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#09090B]/95 via-[#09090B]/70 to-transparent p-3.5 pt-10">
                       <div className="text-sm font-semibold text-zinc-50">{char.name}</div>
-                      <div className="mt-0.5 line-clamp-1 text-[11px] text-zinc-400">
+                      <div className="mt-0.5 line-clamp-1 text-xs text-zinc-300">
                         {char.role}
                       </div>
                       {char.debt !== undefined && (
-                        <div className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-[#F3C363]">
+                        <div className="mt-1.5 inline-flex items-center gap-1 rounded border border-[#E5A93C]/30 bg-[#E5A93C]/10 px-2 py-0.5 font-mono text-xs tabular-nums text-[#F3C363]">
                           欠款 {char.debt.toLocaleString()} 灵石
                         </div>
                       )}
@@ -613,7 +613,7 @@ export const HomeStagePage: React.FC = () => {
                   点击任意剧集直达 7 步渐进式制作工作台
                 </p>
               </div>
-              <span className="font-mono text-xs tabular-nums text-zinc-500">
+              <span className="font-mono text-xs tabular-nums text-zinc-400">
                 已挂载 {allEpisodes.length} 集
               </span>
             </div>
@@ -642,7 +642,7 @@ export const HomeStagePage: React.FC = () => {
                         S{pad2(ep.seasonNumber)} · {ep.episodeKey}
                       </span>
                       {ep.hasVideoClip && (
-                        <span className="inline-flex items-center gap-1 rounded border border-[#22C55E]/30 bg-[#22C55E]/10 px-1.5 py-0.5 text-[10px] text-[#4ADE80]">
+                        <span className="inline-flex items-center gap-1 rounded border border-[#22C55E]/30 bg-[#22C55E]/10 px-2 py-0.5 text-xs text-[#4ADE80]">
                           <Film className="h-2.5 w-2.5" />
                           有底片
                         </span>
@@ -664,7 +664,7 @@ export const HomeStagePage: React.FC = () => {
                           );
                         })}
                       </div>
-                      <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                      <span className="font-mono text-xs tabular-nums text-zinc-300">
                         {ep.completedSteps}/{ep.totalSteps}
                       </span>
                     </div>
@@ -730,14 +730,14 @@ export const HomeStagePage: React.FC = () => {
                   >
                     <Icon className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">{label}</span>
-                    <span className="font-mono text-[10.5px] tabular-nums opacity-75">{count}</span>
+                    <span className="font-mono text-xs tabular-nums opacity-80">{count}</span>
                   </button>
                 ))}
               </div>
             </div>
 
             {currentTabItems.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/10 bg-[#111216] p-10 text-center text-xs text-zinc-500">
+              <div className="rounded-xl border border-dashed border-white/10 bg-[#111216] p-10 text-center text-xs text-zinc-400">
                 当前分类暂无资产文件
               </div>
             ) : assetTab === 'voices' ? (
@@ -756,7 +756,7 @@ export const HomeStagePage: React.FC = () => {
                           <div className="truncate text-xs font-medium text-zinc-100">
                             {item.name}
                           </div>
-                          <div className="font-mono text-[10px] tabular-nums text-zinc-500">
+                          <div className="font-mono text-xs tabular-nums text-zinc-400">
                             {formatBytes(item.size)} · {item.ext.toUpperCase()}
                           </div>
                         </div>
@@ -782,7 +782,7 @@ export const HomeStagePage: React.FC = () => {
                   >
                     <div className="aspect-video w-full overflow-hidden bg-[#0D0E12]">
                       {item.ext.toLowerCase() === '.pdf' ? (
-                        <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                        <div className="flex h-full items-center justify-center text-xs text-zinc-400">
                           PDF 证物预览
                         </div>
                       ) : (
@@ -798,7 +798,7 @@ export const HomeStagePage: React.FC = () => {
                       <div className="truncate text-xs font-medium text-zinc-200">
                         {item.name}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500">
+                      <div className="mt-0.5 truncate font-mono text-xs text-zinc-400">
                         {formatBytes(item.size)} · {item.relPath}
                       </div>
                     </div>
@@ -821,7 +821,7 @@ export const HomeStagePage: React.FC = () => {
                 { label: '锁定规则', value: project.stats.ruleCount },
               ].map((stat) => (
                 <div key={stat.label} className="rounded-lg bg-white/[0.02] px-3 py-2">
-                  <div className="text-[11px] text-zinc-500">{stat.label}</div>
+                  <div className="text-xs text-zinc-400">{stat.label}</div>
                   <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-zinc-100">
                     {stat.value}
                   </div>

@@ -72,7 +72,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] font-medium leading-snug">{item.title}</p>
                 {item.description && (
-                  <p className="mt-0.5 break-words text-[12px] leading-relaxed text-zinc-400">
+                  <p className="mt-0.5 break-words text-[12px] leading-relaxed text-zinc-300">
                     {item.description}
                   </p>
                 )}
@@ -80,7 +80,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               <button
                 type="button"
                 onClick={() => remove(item.id)}
-                className="rounded p-0.5 text-zinc-500 transition hover:bg-white/10 hover:text-zinc-200"
+                className="rounded p-0.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
                 aria-label="关闭通知"
               >
                 <X className="h-3.5 w-3.5" />

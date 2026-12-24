@@ -64,7 +64,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({ media, onClose }) 
         <div className="min-w-0">
           <h3 className="truncate text-sm font-medium text-zinc-100">{media.title}</h3>
           {(media.subtitle || media.relPath) && (
-            <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-400">
+            <p className="mt-0.5 truncate font-mono text-xs text-zinc-300">
               {media.subtitle ?? media.relPath}
             </p>
           )}
@@ -182,7 +182,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({ media, onClose }) 
           <div className="w-full max-w-lg rounded-xl border border-white/10 bg-[#181920] p-6 shadow-cinema-card">
             <p className="text-sm font-medium text-zinc-100">{media.title}</p>
             {media.relPath && (
-              <p className="mt-1 truncate font-mono text-[11px] text-zinc-400">{media.relPath}</p>
+              <p className="mt-1 truncate font-mono text-xs text-zinc-300">{media.relPath}</p>
             )}
             <audio src={media.url} controls autoPlay className="mt-5 w-full" />
           </div>

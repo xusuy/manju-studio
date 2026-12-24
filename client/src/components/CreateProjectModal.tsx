@@ -82,8 +82,8 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               <Clapperboard className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">新建漫剧项目</h2>
-              <p className="text-[11px] text-zinc-400">初始化目录骨架、状态账本与规则库</p>
+              <h2 className="text-base font-semibold text-zinc-100">新建漫剧项目</h2>
+              <p className="text-[13px] text-zinc-300">初始化目录骨架、状态账本与规则库</p>
             </div>
           </div>
           <button
@@ -158,17 +158,17 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-100">通用漫剧规则骨架</span>
+                  <span className="text-sm font-semibold text-zinc-100">通用漫剧规则骨架</span>
                   <span
                     className={cn(
                       'h-3 w-3 rounded-full border',
                       template === 'standard'
                         ? 'border-[#E5A93C] bg-[#E5A93C]'
-                        : 'border-zinc-600'
+                        : 'border-zinc-500'
                     )}
                   />
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                <p className="mt-1 text-[13px] leading-relaxed text-zinc-300">
                   含 8 份审片/卡秒/分镜铁律、状态账本与 EP01 模板。
                 </p>
               </button>
@@ -180,21 +180,21 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   'rounded-lg border p-3 text-left transition',
                   template === 'blank'
                     ? 'border-[#E5A93C]/60 bg-[#E5A93C]/10'
-                    : 'border-white/[0.08] bg-[#0D0E12] hover:border-white/20'
+                    : 'border-white/[0.1] bg-[#0D0E12] hover:border-white/25'
                 )}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-100">极简空白骨架</span>
+                  <span className="text-sm font-semibold text-zinc-100">极简空白骨架</span>
                   <span
                     className={cn(
                       'h-3 w-3 rounded-full border',
                       template === 'blank'
                         ? 'border-[#E5A93C] bg-[#E5A93C]'
-                        : 'border-zinc-600'
+                        : 'border-zinc-500'
                     )}
                   />
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                <p className="mt-1 text-[13px] leading-relaxed text-zinc-300">
                   仅创建最小目录与空账本，适合自定义规则体系。
                 </p>
               </button>
