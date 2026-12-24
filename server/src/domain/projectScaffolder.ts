@@ -54,10 +54,13 @@ export function createSeason(projectId:string, input:CreateSeasonReq):ProjectDet
   requireInput(typeof input?.title==='string' && input.title.trim() && !input.title.includes('..'));
   const {title} = input;
   checkSegment(title);
-  const {seasons,seasonBlueprints} = scanProject(projectId).detail;
+  const detail = scanProject(projectId).detail;
+  const {seasons,seasonBlueprints} = detail;
   const number = input.seasonNumber === undefined ? (seasons.at(-1)?.seasonNumber ?? 0)+1 : input.seasonNumber;
   requireInput(Number.isSafeInteger(number) && number > 0);
   if (seasons.some(s=>s.seasonNumber===number)) throw new ApiError(409,'FILE_CONFLICT','季号已存在');
+  if (!detail.canCreateNextSeason)
+    throw new ApiError(409,'STEP_GATE_BLOCKED',detail.nextSeasonBlockReason ?? '上一季尚未完结，无法开启新一季');
   const root = projectRoot(projectId);
   const seasonId = '第'+pad(number)+'季_'+title;
   const dir = resolveSafeProjectPath(root,'分季生产/'+seasonId,{forWrite:true});

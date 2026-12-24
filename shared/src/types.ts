@@ -160,6 +160,8 @@ export interface ProjectDetail extends ProjectSummary {
   ledgerSummary?: Record<string, unknown>;
   rules: RuleFileItem[];
   seasonBlueprints: SeasonBlueprint[];
+  canCreateNextSeason: boolean;
+  nextSeasonBlockReason?: string;
 }
 
 export interface ProjectAssetsPayload {

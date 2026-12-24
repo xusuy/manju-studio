@@ -70,6 +70,11 @@ it('新季按最大季号递增，初始化专属资产、单元池和首集节�
     expect([400,403]).toContain((await api.post(url).send({title:invalid})).status);
   }
   for (const seasonNumber of [0,-1,1.2,null,'2']) await api.post(url).send({title,seasonNumber}).expect(400);
+  const blockedRes = await api.post(url).send({title}).expect(409);
+  expect(blockedRes.body.error.code).toBe('STEP_GATE_BLOCKED');
+  // 模拟第 01 季全部剧集完结（账本标记第 1 季已完成 1 集、无目标集数限制）后放行开启第 02 季
+  const finishedRaw = JSON.stringify({项目名称:name,当前季数:1,已完成集数:1,下集开场无缝衔接:{场景地点:'山门',时间:'清晨',当前局势:'封条落地'}});
+  fs.writeFileSync(ledger,finishedRaw);
   const {body:{data}} = await api.post(url).send({title}).expect(200);
   expect(data.seasonBlueprints[0]).toMatchObject({seasonNumber:2,suggestedTitle:title,alreadyCreated:true});
   expect(data.seasons[0].episodes[0].title).toBe('上季首集');
@@ -86,7 +91,7 @@ it('新季按最大季号递增，初始化专属资产、单元池和首集节�
   }
   expect(draft).toContain('封条落地');
   expect(draft.match(/^### 第 \d 拍/gm)).toHaveLength(4);
-  expect(fs.readFileSync(ledger,'utf8')).toBe(raw);
+  expect(fs.readFileSync(ledger,'utf8')).toBe(finishedRaw);
   expect((await api.post(url).send({title:'另取名',seasonNumber:2}).expect(409)).body.error.code).toBe('FILE_CONFLICT');
   expect(fs.readdirSync(path.join(folder,'分季生产'))).toHaveLength(2);
 });

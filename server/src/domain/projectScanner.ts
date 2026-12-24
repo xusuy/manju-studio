@@ -184,10 +184,27 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const cast = (Array.isArray(ledger.角色状态账本) ? ledger.角色状态账本 : []) as {姓名:string;身份:string;欠款灵石?:number;当前衣着?:string}[];
   const covers = [...currentScenes,...scenes,...characters.filter(a=>a.category==='character_front')]
     .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>a.url);
+  const completedEpisodes = Number(ledger.已完成集数 ?? 0);
+  const targetEpisodes = Number(ledger.目标集数 ?? 0) || Number(progress.match(/总目标[^\d\n]*(\d+)\s*集/)?.[1] ?? 0);
+  const lastSeason = seasons.at(-1);
+  let canCreateNextSeason = true;
+  let nextSeasonBlockReason: string | undefined;
+  if (lastSeason) {
+    const doneInLast = lastSeason.episodes.filter(e=>e.stepStatuses[5]==='completed').length;
+    const seasonTarget = lastSeason.seasonNumber === currentSeason && targetEpisodes > 0 ? targetEpisodes : 0;
+    const finished = lastSeason.episodes.length > 0 && doneInLast === lastSeason.episodes.length &&
+      (seasonTarget === 0 || doneInLast >= seasonTarget);
+    if (!finished) {
+      canCreateNextSeason = false;
+      nextSeasonBlockReason = seasonTarget > 0
+        ? `第 ${pad(lastSeason.seasonNumber)} 季尚未完结（已完成 ${doneInLast} / ${seasonTarget} 集），需上一季完结后方可开启新一季`
+        : `第 ${pad(lastSeason.seasonNumber)} 季尚有未完成回写的剧集（已完成 ${doneInLast} / ${lastSeason.episodes.length} 集），需上一季完结后方可开启新一季`;
+    }
+  }
   const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason,
     coverGallery:[...new Set(covers)].slice(0,4),seasonBlueprints:seasonBlueprints(root,seasons),
-    completedEpisodes:Number(ledger.已完成集数 ?? 0),
-    targetEpisodes:Number(ledger.目标集数 ?? 0) || Number(progress.match(/总目标[^\d\n]*(\d+)\s*集/)?.[1] ?? 0),
+    canCreateNextSeason,nextSeasonBlockReason,
+    completedEpisodes,targetEpisodes,
     updatedAt:String(ledger.最近更新日期 ?? fs.statSync(root).mtime.toISOString()),ledgerSummary:ledger,rules,seasons,
     heroSceneUrl:(allScenes.find(a=>a.name.startsWith('场景01A')) ?? allScenes[0])?.url,
     heroVideoUrl:clips[0]?.url,heroVideoName:clips[0]?.name,
