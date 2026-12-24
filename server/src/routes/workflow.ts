@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODES, type EpisodeSettingsReq } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode } from '../domain/projectScanner.js';
-import { createEpisode } from '../domain/projectScaffolder.js';
+import { createEpisode, createSeason } from '../domain/projectScaffolder.js';
+import { autoPlanEpisodeBeat } from '../domain/beatPlanner.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { saveState } from '../domain/runtimeStore.js';
 import { recordStep, validateEpisode } from '../domain/pipelineState.js';
@@ -13,6 +14,10 @@ export function workflowRoutes(runner:Runner) {
   const router = Router();
   const base = '/:projectId/seasons/:seasonId/episodes' as const;
   const single = '/:projectId/seasons/:seasonId/episodes/:episodeId' as const;
+  router.post('/:projectId/seasons',(req,res,next)=>{
+    const {projectId} = req.params;
+    withProjectLock(projectId,()=>res.json({ok:true,data:createSeason(projectId,req.body)})).catch(next);
+  });
   router.post(base,(req,res,next)=>{
     const {projectId,seasonId} = req.params;
     withProjectLock(projectId,()=>res.json({ok:true,data:createEpisode(projectId,seasonId,req.body.force,req.body.reason)})).catch(next);
@@ -20,6 +25,16 @@ export function workflowRoutes(runner:Runner) {
   router.get(single,(req,res)=>{
     const {projectId,seasonId,episodeId} = req.params;
     res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
+  });
+  router.post(single+'/auto-beat',(req,res,next)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    withProjectLock(projectId,()=>{
+      const {overwrite} = req.body;
+      requireInput(!Array.isArray(req.body) && (overwrite === undefined || typeof overwrite === 'boolean'));
+      if (runner.active().some(r=>r.projectId===projectId && r.seasonId===seasonId && r.episodeId===episodeId))
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中，暂不能生成节拍表');
+      res.json({ok:true,data:autoPlanEpisodeBeat(projectId,seasonId,episodeId,{overwrite})});
+    }).catch(next);
   });
   router.patch(single+'/settings',(req,res,next)=>{
     const {projectId,seasonId,episodeId} = req.params;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import type { ProjectSummary, ScriptExtractedLine } from '@manju/shared';
+import type { ProjectDetail, ProjectSummary, ScriptExtractedLine } from '@manju/shared';
 
 const workspace = process.env.MANJU_WORKSPACE_ROOT ?? 'D:/ducument/ai/project/manju';
 const name = '长生讨债人';
@@ -19,6 +19,15 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     const season = project.seasons[0];
     episode = '/api/projects/'+encodeURIComponent(project.projectId)+'/seasons/'+encodeURIComponent(season.seasonId)+
       '/episodes/'+encodeURIComponent(season.episodes[0].episodeId);
+  });
+  it('按进度表首列识别集名并解析四季阶梯蓝图',async()=>{
+    const {body:{data:detail}}:{body:{data:ProjectDetail}} = await api.get('/api/projects/'+encodeURIComponent(project.projectId)).expect(200);
+    const [first,second] = detail.seasons[0].episodes;
+    expect(first.title).toBe('半个红薯引发的血案');
+    if (second?.episodeNumber===2) expect(second.title).toBe('拍碎茶杯再添五千万');
+    expect(detail.seasonBlueprints.length).toBeGreaterThanOrEqual(4);
+    expect(detail.seasonBlueprints).toContainEqual(expect.objectContaining({seasonNumber:2,
+      positioning:expect.stringContaining('破产重组'),suggestedTitle:'破产重组_宗门查封篇',alreadyCreated:false}));
   });
   it('扫描真实资产、进度差异与历史闸门',async()=>{
     expect(project.stats).toMatchObject({ruleCount:8,videoClipCount:2,sceneCount:2,voiceCount:1});

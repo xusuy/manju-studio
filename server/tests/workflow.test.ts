@@ -40,6 +40,125 @@ it('双模板和标准目录，拒绝不安全项目名',async()=>{
   await api.post('/api/projects').send({...project,name:'../bad'}).expect(403);
   await api.post('/api/projects').send(project).expect(409);
 });
+it('进度表只取首列精确匹配且有标题的行，缺失时依次读剧本、节拍表和集号',async()=>{
+  const name = '集名';
+  await api.post('/api/projects').send({...project,name}).expect(200);
+  const url = episode.replace(base,'/api/projects/'+encodeURIComponent(name));
+  const title = async()=>(await api.get(url).expect(200)).body.data.title;
+  fs.writeFileSync(path.join(root,name,'PROGRESS.md'),'| 动态账本 | 第01集《误命中》 |\n| 第01集 | 无标题 |\n| 第11集 | 《他集》 |');
+  expect(await title()).toBe(episodeId);
+  fs.writeFileSync(path.join(root,name,beat),'# 第 1 集：《节拍标题》');
+  expect(await title()).toBe('节拍标题');
+  fs.writeFileSync(path.join(root,name,dir,'第01集_剧本.md'),'第02集《其他》\n第01集: 《剧本标题》');
+  expect(await title()).toBe('剧本标题');
+  fs.appendFileSync(path.join(root,name,'PROGRESS.md'),'\n| **第 01 集** | 《进度标题》 |');
+  expect(await title()).toBe('进度标题');
+});
+it('新季按最大季号递增，初始化专属资产、单元池和首集节拍，保护共享文件和季号',async()=>{
+  const name = '多季';
+  await api.post('/api/projects').send({...project,name}).expect(200);
+  const url = '/api/projects/'+encodeURIComponent(name)+'/seasons';
+  const folder = path.join(root,name);
+  const ledger = path.join(folder,'状态库/06_实时状态账本.json');
+  const raw = JSON.stringify({项目名称:name,当前季数:1,下集开场无缝衔接:{场景地点:'山门',时间:'清晨',当前局势:'封条落地'}});
+  fs.writeFileSync(ledger,raw);
+  fs.writeFileSync(path.join(folder,'PROGRESS.md'),'## 分集生产进度表（第一季前 5 集）\n| **第01集** | 《上季首集》 |');
+  fs.writeFileSync(path.join(folder,'规则库/02_世界观与四季蓝图.md'),
+    '| **第02季** | **破产重组 · 宗门查封篇** | 掌门开店 | 气运抵押 | 监管局到场 |');
+  const title = '破产重组_宗门查封篇';
+  for (const invalid of ['', '  ', 'a..b','a/b','a\\b','a?b']) {
+    expect([400,403]).toContain((await api.post(url).send({title:invalid})).status);
+  }
+  for (const seasonNumber of [0,-1,1.2,null,'2']) await api.post(url).send({title,seasonNumber}).expect(400);
+  const {body:{data}} = await api.post(url).send({title}).expect(200);
+  expect(data.seasonBlueprints[0]).toMatchObject({seasonNumber:2,suggestedTitle:title,alreadyCreated:true});
+  expect(data.seasons[0].episodes[0].title).toBe('上季首集');
+  expect(data.seasons[1].episodes[0]).toMatchObject({episodeKey:'S02E01',title:'破产重组 · 宗门查封篇',rhythmMode:'four_beat'});
+  const season = path.join(folder,'分季生产','第02季_'+title);
+  for (const sub of ['场景母图','客串角色','限定道具']) expect(fs.statSync(path.join(season,'本季专属资产',sub)).isDirectory()).toBe(true);
+  const first = path.join(season,'分集产出/第01集');
+  for (const sub of ['视频底片','剪映成片']) expect(fs.statSync(path.join(first,sub)).isDirectory()).toBe(true);
+  const pool = fs.readFileSync(path.join(season,'07_本季单元点子池与暗线排期.md'),'utf8');
+  const draft = fs.readFileSync(path.join(first,'第01集_节拍表.md'),'utf8');
+  for (const text of ['破产重组 · 宗门查封篇','掌门开店','气运抵押','监管局到场']) {
+    expect(pool).toContain(text);
+    expect(draft).toContain(text);
+  }
+  expect(draft).toContain('封条落地');
+  expect(draft.match(/^### 第 \d 拍/gm)).toHaveLength(4);
+  expect(fs.readFileSync(ledger,'utf8')).toBe(raw);
+  expect((await api.post(url).send({title:'另取名',seasonNumber:2}).expect(409)).body.error.code).toBe('FILE_CONFLICT');
+  expect(fs.readdirSync(path.join(folder,'分季生产'))).toHaveLength(2);
+});
+it('按开篇蓝图、单元和实时账本生成第02集，保留规格并要求显式覆盖',async()=>{
+  const name = '接力';
+  await api.post('/api/projects').send({...project,name}).expect(200);
+  const url = episodes.replace(base,'/api/projects/'+encodeURIComponent(name));
+  const second = url+'/'+encodeURIComponent('第02集');
+  const plan = second+'/auto-beat';
+  const folder = path.join(root,name);
+  const created = await api.post(url).send({force:true,reason:'先建空集'}).expect(200);
+  expect(created.body.data.steps[0].fileExists).toBe(false);
+  await api.patch(second+'/settings').send({scriptSpec:120}).expect(200);
+  fs.writeFileSync(path.join(folder,beat),[
+    '| 第12集《错误》 | 第02集 | 团建 | 误读 | 误读 |',
+    '| **第02集**<br>《拍碎茶杯再添五千万》 | 承接上集水洼 | 拍碎茶杯 | 再添五千万 | 并排按手印 |'
+  ].join('\n'));
+  fs.writeFileSync(path.join(folder,'分季生产',seasonId,'07_本季单元点子池与暗线排期.md'),[
+    '| **第01–05集** | 事务所挂牌 | 绩效免息，古书震动 | 进行中 |',
+    '| **单元01** | 第01–02集 | 《古帝茶杯》 | 赊红薯 | 帝剑变树枝 | 剑尊连坐 | 进行中 |'
+  ].join('\n'));
+  fs.writeFileSync(path.join(folder,'状态库/06_实时状态账本.json'),JSON.stringify({
+    下集开场无缝衔接:{场景地点:'青石板',时间:'深夜',当前局势:'两支毛笔等签字'},
+    已激活待复用回旋镖:['枯叶'],角色状态账本:[{姓名:'剑尊',身份:'担保人',欠款灵石:300}]}));
+  await api.post(plan).send({overwrite:'true'}).expect(400);
+  const {body:{data}} = await api.post(plan).send({}).expect(200);
+  expect(data).toMatchObject({title:'拍碎茶杯再添五千万',suggestedRhythmMode:'continuity',
+    episode:{title:'拍碎茶杯再添五千万',rhythmMode:'continuity',scriptSpec:120}});
+  const target = path.join(folder,data.relPath);
+  const text = fs.readFileSync(target,'utf8');
+  for (const part of ['承接上集水洼','拍碎茶杯','再添五千万','并排按手印','古帝茶杯','赊红薯','帝剑变树枝','剑尊连坐',
+    '事务所挂牌','古书震动','青石板','深夜','两支毛笔等签字','枯叶','担保人','300','合规提醒']) expect(text).toContain(part);
+  const {sha256} = await import('../src/domain/files.js');
+  expect(data.sha256).toBe(sha256(text));
+  fs.writeFileSync(target,'人工修订');
+  for (const args of [{},{overwrite:false}]) expect((await api.post(plan).send(args).expect(409)).body.error.code).toBe('FILE_CONFLICT');
+  expect(fs.readFileSync(target,'utf8')).toBe('人工修订');
+  await api.post(plan).send({overwrite:true}).expect(200);
+  expect(fs.readFileSync(target,'utf8')).toBe(text);
+  const {readState} = await import('../src/domain/runtimeStore.js');
+  expect(readState(name).S01E02.history?.[0].note).toBe('先建空集');
+});
+it('第05集修罗场优先于单元续集，创建时自动预填，重生成保留四段剧情和三幕结构',async()=>{
+  const name = '群像';
+  await api.post('/api/projects').send({...project,name}).expect(200);
+  const url = episodes.replace(base,'/api/projects/'+encodeURIComponent(name));
+  const season = path.join(root,name,'分季生产',seasonId);
+  fs.mkdirSync(path.join(season,'分集产出/第04集'));
+  fs.writeFileSync(path.join(root,name,beat),'| **第05集**<br>《财务总监与绩效修罗场》 | 抱柱 | 签合同 | 扣工资 | 佛子登门 |');
+  fs.writeFileSync(path.join(season,'07_本季单元点子池与暗线排期.md'),
+    '| 单元02 | 第03–05集 | 《仙裙》 | 信用贷 | 验伪 | 圣女入职 | 已规划 |');
+  const fifth = await api.post(url).send({force:true,reason:'试排'}).expect(200);
+  expect(fifth.body.data).toMatchObject({title:'财务总监与绩效修罗场',rhythmMode:'ensemble'});
+  expect(fifth.body.data.steps[0].fileExists).toBe(true);
+  const {body:{data}} = await api.post(url+'/'+encodeURIComponent('第05集')+'/auto-beat').send({overwrite:true}).expect(200);
+  expect(data.suggestedRhythmMode).toBe('ensemble');
+  const text = fs.readFileSync(path.join(root,name,data.relPath),'utf8');
+  expect(text.match(/^### 第.幕/gm)).toHaveLength(3);
+  for (const part of ['抱柱','签合同','扣工资','佛子登门','圣女入职']) expect(text).toContain(part);
+});
+it('同集任务活跃时拒绝生成节拍，即使已确认覆盖',async()=>{
+  const name = '节拍冲突';
+  const {createApp} = await import('../src/index.js');
+  const isolated = request(createApp());
+  await isolated.post('/api/projects').send({...project,name}).expect(200);
+  const url = episode.replace(base,'/api/projects/'+encodeURIComponent(name));
+  const start = await isolated.post(runs).send({...run,projectId:name,step:1}).expect(200);
+  const result = await isolated.post(url+'/auto-beat').send({overwrite:true}).expect(409);
+  expect(result.body.error.code).toBe('RUN_ALREADY_ACTIVE');
+  await isolated.get(runs+'/'+start.body.data.runId+'/stream').expect(200);
+  expect(fs.existsSync(path.join(root,name,beat))).toBe(false);
+});
 it('拒绝错误的角色账本，存量异常数据不影响首页和磁盘底片',async()=>{
   const ledgerPath = '状态库/06_实时状态账本.json';
   const ledger = (await api.get(base+'/ledger')).body.data;

@@ -146,9 +146,20 @@ export interface RuleFileItem {
   readOnly: true;
 }
 
+export interface SeasonBlueprint {
+  seasonNumber: number;
+  suggestedTitle: string;
+  positioning: string;
+  coreConflict: string;
+  subPlot: string;
+  cliffhanger: string;
+  alreadyCreated: boolean;
+}
+
 export interface ProjectDetail extends ProjectSummary {
   ledgerSummary?: Record<string, unknown>;
   rules: RuleFileItem[];
+  seasonBlueprints: SeasonBlueprint[];
 }
 
 export interface ProjectAssetsPayload {
@@ -189,6 +200,24 @@ export interface EpisodeDetail {
 export interface EpisodeSettingsReq {
   rhythmMode?: RhythmMode;
   scriptSpec?: 90 | 120;
+}
+
+export interface CreateSeasonReq {
+  title: string;
+  seasonNumber?: number;
+}
+
+export interface AutoBeatReq {
+  overwrite?: boolean;
+}
+
+export interface AutoBeatResult {
+  relPath: string;
+  sha256: string;
+  title: string;
+  suggestedRhythmMode: RhythmMode;
+  sourceSummary: string;
+  episode: EpisodeDetail;
 }
 
 export interface CreateProjectReq {

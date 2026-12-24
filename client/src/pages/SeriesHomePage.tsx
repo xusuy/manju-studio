@@ -27,6 +27,7 @@ import { ApiError, api } from '../api/client';
 import { AgentConfigModal } from '../components/AgentConfigModal';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
 import { CreateProjectModal } from '../components/CreateProjectModal';
+import { CreateSeasonModal } from '../components/CreateSeasonModal';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
 import { TactileCard } from '../components/TactileCard';
@@ -66,6 +67,8 @@ export const SeriesHomePage: React.FC = () => {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createSeasonOpen, setCreateSeasonOpen] = useState(false);
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [agentConfigOpen, setAgentConfigOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<{
@@ -112,13 +115,15 @@ export const SeriesHomePage: React.FC = () => {
     Promise.all([
       api.listProjects().catch(() => [] as ProjectSummary[]),
       api.getProject(projectId),
-      api.getProjectAssets(projectId),
     ])
-      .then(([list, detail, assetPayload]) => {
+      .then(([list, detail]) => {
         if (cancelled) return;
         setProjects(list);
         setProject(detail);
-        setAssets(assetPayload);
+        const defaultSeason =
+          detail.seasons.find((s) => s.seasonNumber === detail.currentSeason) ??
+          detail.seasons[detail.seasons.length - 1];
+        setSelectedSeasonId(defaultSeason?.seasonId ?? '');
         setActiveClipIdx(0);
 
         // Fetch generated video clips from episodes that have clips for the hero switcher
@@ -192,6 +197,22 @@ export const SeriesHomePage: React.FC = () => {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    api
+      .getProjectAssets(projectId, selectedSeasonId || undefined)
+      .then((assetPayload) => {
+        if (!cancelled) setAssets(assetPayload);
+      })
+      .catch(() => {
+        if (!cancelled) setAssets(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, selectedSeasonId]);
+
   const currentSeason = useMemo(() => {
     if (!project || project.seasons.length === 0) return null;
     return (
@@ -200,22 +221,33 @@ export const SeriesHomePage: React.FC = () => {
     );
   }, [project]);
 
-  const currentEpisode = useMemo(() => {
-    if (!currentSeason || currentSeason.episodes.length === 0) return null;
-    return currentSeason.episodes[currentSeason.episodes.length - 1];
-  }, [currentSeason]);
-
-  const allEpisodes = useMemo(() => {
-    if (!project) return [];
-    return project.seasons.flatMap((season) =>
-      season.episodes.map((ep) => ({
-        seasonId: season.seasonId,
-        seasonNumber: season.seasonNumber,
-        seasonTitle: season.title,
-        ...ep,
-      }))
+  const selectedSeason = useMemo(() => {
+    if (!project || project.seasons.length === 0) return null;
+    return (
+      project.seasons.find((s) => s.seasonId === selectedSeasonId) ??
+      currentSeason
     );
-  }, [project]);
+  }, [project, selectedSeasonId, currentSeason]);
+
+  const currentEpisode = useMemo(() => {
+    if (!selectedSeason || selectedSeason.episodes.length === 0) return null;
+    return selectedSeason.episodes[selectedSeason.episodes.length - 1];
+  }, [selectedSeason]);
+
+  const selectedSeasonEpisodes = useMemo(() => {
+    if (!selectedSeason) return [];
+    return selectedSeason.episodes.map((ep) => ({
+      seasonId: selectedSeason.seasonId,
+      seasonNumber: selectedSeason.seasonNumber,
+      seasonTitle: selectedSeason.title,
+      ...ep,
+    }));
+  }, [selectedSeason]);
+
+  const nextUncreatedBlueprint = useMemo(
+    () => project?.seasonBlueprints?.find((bp) => !bp.alreadyCreated) ?? null,
+    [project]
+  );
 
   const progressPct = useMemo(() => {
     if (!project || project.targetEpisodes <= 0) return 0;
@@ -257,19 +289,20 @@ export const SeriesHomePage: React.FC = () => {
   }, [assets, assetTab, mergedSceneItems]);
 
   const handleEnterStudio = () => {
-    if (!project || !currentSeason || !currentEpisode) {
-      pushToast({ tone: 'warn', title: '当前剧目暂无可打开的剧集' });
+    if (!project || !selectedSeason || !currentEpisode) {
+      pushToast({ tone: 'warn', title: '当前季暂无可打开的剧集' });
       return;
     }
-    navigate(episodeRoute(project.projectId, currentSeason.seasonId, currentEpisode.episodeId));
+    navigate(episodeRoute(project.projectId, selectedSeason.seasonId, currentEpisode.episodeId));
   };
 
   const handleCreateNextEpisode = async (force?: boolean, reason?: string) => {
-    if (!project || !currentSeason) return;
+    const targetSeason = selectedSeason ?? currentSeason;
+    if (!project || !targetSeason) return;
     try {
       const ep = await api.createNextEpisode(
         project.projectId,
-        currentSeason.seasonId,
+        targetSeason.seasonId,
         force ? { force: true, reason } : undefined
       );
       pushToast({
@@ -281,7 +314,7 @@ export const SeriesHomePage: React.FC = () => {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'STEP_GATE_BLOCKED') {
         setForceBlock({
-          seasonId: currentSeason.seasonId,
+          seasonId: targetSeason.seasonId,
           reason: err.message,
         });
         return;
@@ -732,22 +765,73 @@ export const SeriesHomePage: React.FC = () => {
 
             {/* Episode Progress Rail */}
             <section className="mx-auto mt-16 max-w-[1440px] px-5 sm:px-8">
-              <div className="mb-6 flex items-end justify-between">
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <div className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-400">
                     EPISODES PIPELINE
                   </div>
                   <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
-                    分集进度轨道
+                    分集生产进度
                   </h2>
                 </div>
                 <span className="font-mono text-[13px] tabular-nums text-zinc-300">
-                  已挂载 {allEpisodes.length} 集
+                  {selectedSeason
+                    ? `第 ${pad2(selectedSeason.seasonNumber)} 季 · ${selectedSeasonEpisodes.length} 集`
+                    : `已挂载 ${selectedSeasonEpisodes.length} 集`}
                 </span>
               </div>
 
+              {/* Season Switcher Bar */}
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#0D0E13]/80 p-2 backdrop-blur-md">
+                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                  {project.seasons.map((season) => {
+                    const active = season.seasonId === selectedSeason?.seasonId;
+                    return (
+                      <button
+                        key={season.seasonId}
+                        type="button"
+                        onClick={() => setSelectedSeasonId(season.seasonId)}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition',
+                          active
+                            ? 'bg-[#E2B354]/18 text-[#F2D898] shadow-[inset_0_0_0_1px_rgba(226,179,84,0.4)]'
+                            : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+                        )}
+                      >
+                        <span>
+                          第 {pad2(season.seasonNumber)} 季 · {season.title}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 font-mono text-xs tabular-nums',
+                            active
+                              ? 'bg-[#E2B354]/20 text-[#F6DFA2]'
+                              : 'bg-white/[0.07] text-zinc-300'
+                          )}
+                        >
+                          {season.episodes.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setCreateSeasonOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E2B354]/50 bg-[#E2B354]/12 px-4 py-2 text-[13px] font-semibold text-[#F2D898] transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
+                >
+                  <Plus className="h-4 w-4 text-[#E2B354]" />
+                  <span>
+                    {nextUncreatedBlueprint
+                      ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
+                      : '开启新一季'}
+                  </span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {allEpisodes.map((ep) => {
+                {selectedSeasonEpisodes.map((ep) => {
                   const rhythmLabel =
                     RHYTHM_MODE_CONFIG[ep.rhythmMode]?.shortLabel ?? '4拍破功';
                   return (
@@ -979,6 +1063,23 @@ export const SeriesHomePage: React.FC = () => {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={(created) => navigate(projectRoute(created.projectId))}
+      />
+      <CreateSeasonModal
+        open={createSeasonOpen}
+        project={project}
+        onClose={() => setCreateSeasonOpen(false)}
+        onCreated={(updated, newSeasonId) => {
+          setProject(updated);
+          if (newSeasonId) setSelectedSeasonId(newSeasonId);
+          const created = updated.seasons.find((s) => s.seasonId === newSeasonId);
+          pushToast({
+            tone: 'success',
+            title: created
+              ? `已开启第 ${pad2(created.seasonNumber)} 季 · ${created.title}`
+              : '已开启新一季',
+            description: '已自动创建专属目录，并无缝继承全季共享资产与规则库。',
+          });
+        }}
       />
       <AgentConfigModal
         open={agentConfigOpen}

@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CreateProjectReq } from '@manju/shared';
+import type { CreateProjectReq, CreateSeasonReq, ProjectDetail } from '@manju/shared';
 import { WORKSPACE_ROOT, STUDIO_ROOT } from '../config.js';
 import { ApiError, found, requireInput } from '../errors.js';
 import { checkSegment, projectRoot, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { discoverProjects, getEpisode, ledgerPath, pad, scanProject, seasonDirs, sharedDirs } from './projectScanner.js';
 import { saveState } from './runtimeStore.js';
+import { autoPlanEpisodeBeat, poolFile, readEpisodeOutline } from './beatPlanner.js';
 
 function makeEpisode(root:string, seasonId:string, number:number) {
   const episodeId = '第'+pad(number)+'集';
@@ -43,10 +44,35 @@ export function createProject(input:CreateProjectReq) {
   write(ledgerPath,JSON.stringify({项目名称:name,视觉路线:visualStyle,当前季数:1,已完成集数:0,目标集数:targetEpisodes,
     角色状态账本:[],已建视觉资产编号索引:{}},null,2));
   for (const rel of ['状态库/05_主角团人设与视觉锚点.md','状态库/11_场景母图提示词库.md',
-    season+'/07_本季单元点子池与暗线排期.md','确权证物库/归档指南.md']) write(rel,'# '+path.basename(rel,'.md'));
+    season+'/'+poolFile,'确权证物库/归档指南.md']) write(rel,'# '+path.basename(rel,'.md'));
   makeEpisode(root,seasonId,1);
   discoverProjects();
   return scanProject(name).detail;
+}
+
+export function createSeason(projectId:string, input:CreateSeasonReq):ProjectDetail {
+  requireInput(typeof input?.title==='string' && input.title.trim() && !input.title.includes('..'));
+  const {title} = input;
+  checkSegment(title);
+  const {seasons,seasonBlueprints} = scanProject(projectId).detail;
+  const number = input.seasonNumber === undefined ? (seasons.at(-1)?.seasonNumber ?? 0)+1 : input.seasonNumber;
+  requireInput(Number.isSafeInteger(number) && number > 0);
+  if (seasons.some(s=>s.seasonNumber===number)) throw new ApiError(409,'FILE_CONFLICT','季号已存在');
+  const root = projectRoot(projectId);
+  const seasonId = '第'+pad(number)+'季_'+title;
+  const dir = resolveSafeProjectPath(root,'分季生产/'+seasonId,{forWrite:true});
+  for (const sub of seasonDirs) fs.mkdirSync(path.join(dir,'本季专属资产',sub),{recursive:true});
+  const blueprint = seasonBlueprints.find(b=>b.seasonNumber===number);
+  const lines = ['# '+seasonId+' 本季单元点子池与暗线排期',''];
+  if (blueprint) lines.push('- 玩法定位：'+blueprint.positioning,'- 核心舞台与冲突：'+blueprint.coreConflict,
+    '- 30% 暗线进展：'+blueprint.subPlot,'- 季末断崖大钩子：'+blueprint.cliffhanger,'');
+  lines.push('## 阶段弧线与主线暗线','','| 集数区间 | 阶段主题 | 必掉主线暗线 | 状态 |','| --- | --- | --- | --- |','',
+    '## 单元点子池','','| 编号 | 建议集数 | 单元名称 | 欠款由来 | 社死高潮 | 连带人物或产出 | 状态 |',
+    '| --- | --- | --- | --- | --- | --- | --- |','');
+  fs.writeFileSync(path.join(dir,poolFile),lines.join('\n'),{flag:'wx'});
+  const episodeId = makeEpisode(root,seasonId,1);
+  autoPlanEpisodeBeat(projectId,seasonId,episodeId);
+  return scanProject(projectId).detail;
 }
 
 export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:string) {
@@ -57,8 +83,12 @@ export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:s
   if (blocked && !(force === true && typeof reason === 'string' && reason.trim()))
     throw new ApiError(409,'STEP_GATE_BLOCKED','上一集尚未确认回写，人工覆盖需要理由');
   const number = (last?.episodeNumber ?? 0)+1;
-  const episode = makeEpisode(projectRoot(id),season.seasonId,number);
+  const root = projectRoot(id);
+  const {beats,unit,arc} = readEpisodeOutline(root,'分季生产/'+season.seasonId,number);
+  const episode = makeEpisode(root,season.seasonId,number);
   const detail = getEpisode(id,seasonId,episode).detail;
   if (blocked) saveState(id,detail.episodeKey,{history:[{action:'force-create',at:new Date().toISOString(),note:reason}]});
+  if (beats || unit || arc || project.detail.seasonBlueprints.some(b=>b.seasonNumber===season.seasonNumber))
+    return autoPlanEpisodeBeat(id,seasonId,episode,{overwrite:false}).episode;
   return detail;
 }

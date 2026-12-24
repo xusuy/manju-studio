@@ -22,6 +22,7 @@ import type {
   StepSummary,
 } from '@manju/shared';
 import { ApiError, api } from '../api/client';
+import { CreateSeasonModal } from '../components/CreateSeasonModal';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
 import { MarkdownViewer } from '../components/MarkdownViewer';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
@@ -110,6 +111,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
   // Modals
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [createSeasonOpen, setCreateSeasonOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<string | null>(null);
 
@@ -505,11 +507,11 @@ export const EpisodeStudioPage: React.FC = () => {
     navigate(projectRoute(projectId));
   };
 
-  const handleSwitchEpisode = (targetEpId: string) => {
+  const handleSwitchEpisode = (targetSeasonId: string, targetEpId: string) => {
     setEpMenuOpen(false);
-    if (targetEpId === episodeId) return;
+    if (targetSeasonId === seasonId && targetEpId === episodeId) return;
     if (!confirmLeaveIfDirty('切换剧集')) return;
-    navigate(episodeRoute(projectId, seasonId, targetEpId));
+    navigate(episodeRoute(projectId, targetSeasonId, targetEpId));
   };
 
   const handleCreateNextEpisode = async (force?: boolean, reason?: string) => {
@@ -653,10 +655,20 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   };
 
-  const currentSeasonEpisodes = useMemo(() => {
-    const s = project?.seasons.find((x) => x.seasonId === seasonId);
-    return s?.episodes ?? [];
-  }, [project, seasonId]);
+  const currentEpisodeLabel = useMemo(() => {
+    if (!episode) return episodeId;
+    if (episode.title && episode.title !== episode.episodeId) {
+      return `${episode.episodeKey} · ${episode.title}`;
+    }
+    return episode.episodeKey;
+  }, [episode, episodeId]);
+
+  const nextUncreatedBlueprint = useMemo(
+    () => project?.seasonBlueprints?.find((bp) => !bp.alreadyCreated) ?? null,
+    [project]
+  );
+
+  const hasMultipleSeasons = (project?.seasons.length ?? 0) > 1;
 
   const renderStepPanel = (step: StepSummary) => {
     const relPath = step.primaryFileRelPath ?? '';
@@ -726,10 +738,11 @@ export const EpisodeStudioPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
-              className="inline-flex max-w-[180px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09]"
+              title={currentEpisodeLabel}
+              className="inline-flex max-w-[260px] xl:max-w-[300px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09]"
             >
               <span className="truncate font-mono text-[13px] tabular-nums">
-                {episode ? `${episode.episodeKey}` : episodeId}
+                {currentEpisodeLabel}
               </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
             </button>
@@ -744,28 +757,46 @@ export const EpisodeStudioPage: React.FC = () => {
             {epMenuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-64 rounded-xl border border-white/[0.12] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
-                  {currentSeasonEpisodes.map((ep) => (
-                    <button
-                      key={ep.episodeId}
-                      type="button"
-                      onClick={() => handleSwitchEpisode(ep.episodeId)}
-                      className={cn(
-                        'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-[13px] transition',
-                        ep.episodeId === episodeId
-                          ? 'bg-[#E2B354]/14 text-[#EDD08A]'
-                          : 'text-zinc-200 hover:bg-white/[0.06]'
-                      )}
-                    >
-                      <span className="truncate">
-                        {ep.episodeKey} · {ep.title}
-                      </span>
-                      <span className="ml-2 font-mono text-xs tabular-nums text-zinc-400">
-                        {ep.completedSteps}/7
-                      </span>
-                    </button>
-                  ))}
-                  <div className="mt-1 border-t border-white/[0.08] pt-1">
+                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-80 overflow-hidden rounded-xl border border-white/[0.12] bg-[#13151C]/96 shadow-cinema-card backdrop-blur-xl">
+                  <div className="max-h-[65vh] overflow-y-auto p-1.5 scrollbar-thin">
+                    {(project?.seasons ?? []).map((season) => (
+                      <div key={season.seasonId} className={cn(hasMultipleSeasons && 'mb-1.5 last:mb-0')}>
+                        {hasMultipleSeasons && (
+                          <div className="px-3 pb-1 pt-1.5 font-mono text-xs tracking-[0.06em] text-zinc-400">
+                            第 {pad2(season.seasonNumber)} 季 · {season.title}
+                          </div>
+                        )}
+                        {season.episodes.map((ep) => {
+                          const rowLabel =
+                            ep.title && ep.title !== ep.episodeId
+                              ? `${ep.episodeKey} · ${ep.title}`
+                              : ep.episodeKey;
+                          const isCurrent =
+                            season.seasonId === seasonId && ep.episodeId === episodeId;
+                          return (
+                            <button
+                              key={`${season.seasonId}-${ep.episodeId}`}
+                              type="button"
+                              onClick={() => handleSwitchEpisode(season.seasonId, ep.episodeId)}
+                              title={rowLabel}
+                              className={cn(
+                                'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition',
+                                isCurrent
+                                  ? 'bg-[#E2B354]/14 text-[#EDD08A]'
+                                  : 'text-zinc-200 hover:bg-white/[0.06]'
+                              )}
+                            >
+                              <span className="truncate">{rowLabel}</span>
+                              <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
+                                {ep.completedSteps}/7
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-0.5 border-t border-white/[0.08] p-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -776,6 +807,19 @@ export const EpisodeStudioPage: React.FC = () => {
                     >
                       <Plus className="h-4 w-4" />
                       开启下一集
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEpMenuOpen(false);
+                        setCreateSeasonOpen(true);
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/10"
+                    >
+                      <Plus className="h-4 w-4" />
+                      {nextUncreatedBlueprint
+                        ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
+                        : '开启新一季'}
                     </button>
                   </div>
                 </div>
@@ -1160,6 +1204,24 @@ export const EpisodeStudioPage: React.FC = () => {
       )}
 
       {/* Modals & Lightbox */}
+      <CreateSeasonModal
+        open={createSeasonOpen}
+        project={project}
+        onClose={() => setCreateSeasonOpen(false)}
+        onCreated={(updated, newSeasonId, newFirstEpisodeId) => {
+          setProject(updated);
+          const created = updated.seasons.find((s) => s.seasonId === newSeasonId);
+          pushToast({
+            tone: 'success',
+            title: created
+              ? `已开启第 ${pad2(created.seasonNumber)} 季 · ${created.title}`
+              : '已开启新一季',
+          });
+          if (newSeasonId && newFirstEpisodeId && confirmLeaveIfDirty('进入新季第 01 集')) {
+            navigate(episodeRoute(projectId, newSeasonId, newFirstEpisodeId));
+          }
+        }}
+      />
       <RuleLibraryModal
         open={rulesOpen}
         projectId={projectId}

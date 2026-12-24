@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALLOWED_MEDIA_EXTS, MAX_QA_RETRIES, PIPELINE_STAGES, type AgentRunRecord, type EpisodeDetail,
-  type MediaAssetCategory, type MediaAssetItem, type ProjectAssetsPayload, type ProjectDetail, type SeasonSummary } from '@manju/shared';
+  type MediaAssetCategory, type MediaAssetItem, type ProjectAssetsPayload, type ProjectDetail, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
 import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
@@ -13,6 +13,37 @@ export const ledgerPath = '状态库/06_实时状态账本.json';
 export const sharedDirs = ['01_角色定妆与三视图','02_核心道具与全息UI母图','03_常驻场景母图','04_角色音色母带'];
 export const seasonDirs = ['场景母图','客串角色','限定道具'];
 export const pad = (n:number) => String(n).padStart(2,'0');
+
+function resolveEpisodeTitle(progress:string, episodeId:string, episodeNumber:number, files:Episode['files']) {
+  const number = '第\\s*0?'+episodeNumber+'\\s*集';
+  const row = new RegExp('^[ \\t]*\\|\\s*\\*{0,2}'+number+'\\*{0,2}\\s*\\|[^\\r\\n]*?《([^》\\r\\n]+)》','m');
+  const heading = new RegExp(number+'[：:\\s]*《([^》]+)》');
+  return progress.match(row)?.[1] ?? files[1].content.match(heading)?.[1] ?? files[0].content.match(heading)?.[1] ?? episodeId;
+}
+
+export function tableRows(markdown:string) {
+  return markdown.split(/\r?\n/).map(line=>line.trim()).filter(line=>line.startsWith('|'))
+    .map(line=>line.slice(1).replace(/\|$/,'').split('|').map(cell=>cell.replaceAll('**','').trim()));
+}
+
+function parseSeasonNumber(label:string) {
+  const value = label.match(/第\s*([一二三四]|\d+)\s*季/)?.[1];
+  if (value) return Number(value) || '一二三四'.indexOf(value)+1;
+}
+
+function seasonBlueprints(root:string, seasons:SeasonSummary[]):SeasonBlueprint[] {
+  const rows = tableRows(readFile(root,'规则库/02_世界观与四季蓝图.md').content);
+  const result:SeasonBlueprint[] = [];
+  for (const row of rows) {
+    const [label,positioning,coreConflict,subPlot,cliffhanger] = row;
+    const seasonNumber = parseSeasonNumber(label);
+    if (row.length !== 5 || !seasonNumber || !Number.isSafeInteger(seasonNumber)) continue;
+    const suggestedTitle = positioning.replace(/[^\p{Script=Han}a-zA-Z0-9]+/gu,'_').replace(/^_|_$/g,'');
+    result.push({seasonNumber,suggestedTitle,positioning,coreConflict,subPlot,cliffhanger,
+      alreadyCreated:seasons.some(s=>s.seasonNumber===seasonNumber)});
+  }
+  return result;
+}
 
 export function discoverProjects() {
   const entries:[string,string][] = [];
@@ -109,6 +140,11 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
     const m = /^第(\d+)季(?:_(.+))?$/.exec(dir.name);
     if (!dir.isDirectory() || !m) continue;
     const seasonNumber = +m[1], seasonId = dir.name, seasonDir = '分季生产/'+seasonId;
+    // 同一份进度日志中，各季的分集表都从第 01 集开始。
+    const seasonProgress = progress.split(/(?=^#{1,6}\s)/m).filter(section=>{
+      const number = parseSeasonNumber(section.match(/^#{1,6}\s+(.+)/)?.[1] ?? '');
+      return number === undefined || number === seasonNumber;
+    }).join('');
     const local = seasonDirs.flatMap((d,i)=>media(projectId,seasonDir+'/本季专属资产/'+d,(['scene_season','guest','season_prop'] as const)[i]));
     seasonAssets.push(...local);
     if (seasonNumber === currentSeason) currentScenes.push(...local.filter(a=>a.category==='scene_season'));
@@ -126,7 +162,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       const videoClips = videos(projectId,episodeDir+'/视频底片');
       clips.push(...videoClips);
       const run = active.find(r=>r.projectId===projectId && r.episodeKey===episodeKey);
-      const title = progress.split(/\r?\n/).find(l=>l.startsWith('|') && l.includes(episodeId))?.match(/《([^》]+)》/)?.[1] ?? episodeId;
+      const title = resolveEpisodeTitle(seasonProgress,episodeId,episodeNumber,files);
       const detail:EpisodeDetail = {projectId,projectName,seasonId,seasonNumber,seasonTitle:season.title,episodeId,episodeNumber,
         episodeKey,title,rhythmMode,scriptSpec,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
         circuitBreakerTripped:circuitBlocked(state),videoClips,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
@@ -149,7 +185,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const covers = [...currentScenes,...scenes,...characters.filter(a=>a.category==='character_front')]
     .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>a.url);
   const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason,
-    coverGallery:[...new Set(covers)].slice(0,4),
+    coverGallery:[...new Set(covers)].slice(0,4),seasonBlueprints:seasonBlueprints(root,seasons),
     completedEpisodes:Number(ledger.已完成集数 ?? 0),targetEpisodes:Number(ledger.目标集数 ?? 0),
     updatedAt:String(ledger.最近更新日期 ?? fs.statSync(root).mtime.toISOString()),ledgerSummary:ledger,rules,seasons,
     heroSceneUrl:(allScenes.find(a=>a.name.startsWith('场景01A')) ?? allScenes[0])?.url,

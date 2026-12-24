@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Sparkles, Undo2 } from 'lucide-react';
+import { CheckCircle2, Loader2, RefreshCw, Sparkles, Undo2 } from 'lucide-react';
+import { RHYTHM_MODE_CONFIG } from '@manju/shared';
 import { api } from '../../api/client';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
 import { MarkdownViewer } from '../MarkdownViewer';
@@ -24,9 +25,11 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
   const [mode, setMode] = useState<'visual' | 'source'>('visual');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [planning, setPlanning] = useState(false);
 
   const relPath = stepSummary.primaryFileRelPath ?? fileState?.relPath ?? '';
   const content = fileState?.content ?? '';
+  const hasContent = Boolean(content.trim());
   const dirty = fileState ? fileState.content !== fileState.savedContent : false;
   const hasConflict = Boolean(fileState?.conflictMessage);
   const notReady = !fileState || fileState.loading;
@@ -78,6 +81,47 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
     }
   };
 
+  const handleAutoPlan = async (overwrite: boolean) => {
+    if (planning) return;
+    if (overwrite) {
+      const ok = window.confirm(
+        '当前节拍表已有内容，重新按大纲规划将覆盖现有节拍草案。确定继续吗？'
+      );
+      if (!ok) return;
+    }
+
+    setPlanning(true);
+    try {
+      const res = await api.autoPlanBeat(
+        projectId,
+        seasonId,
+        episode.episodeId,
+        overwrite ? { overwrite: true } : undefined
+      );
+      const modeLabel =
+        RHYTHM_MODE_CONFIG[res.suggestedRhythmMode]?.label ??
+        res.suggestedRhythmMode;
+      pushToast({
+        tone: 'success',
+        title: `已按大纲生成《${res.title}》节拍草案（自动推荐：${modeLabel}）`,
+        description: res.sourceSummary || undefined,
+      });
+      const targetRelPath = res.relPath || relPath;
+      if (targetRelPath) {
+        await onReloadFile(targetRelPath);
+      }
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: overwrite ? '重新规划失败' : '自动规划节拍失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <RhythmModeBar
@@ -87,6 +131,61 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
         onChangeMode={(rhythmMode) => void onUpdateSettings?.({ rhythmMode })}
         onChangeSpec={(scriptSpec) => void onUpdateSettings?.({ scriptSpec })}
       />
+
+      {/* Auto-Plan Beat Bar */}
+      {!fileState?.loading && !hasContent ? (
+        <div className="rounded-2xl border border-[#E2B354]/35 bg-gradient-to-br from-[#E2B354]/[0.1] via-[#0D0E13] to-[#0D0E13] p-6 sm:p-7">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-[0.16em] text-[#E2B354]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>AUTO BEAT PLANNER</span>
+              </div>
+              <h2 className="font-display text-xl font-semibold tracking-[0.03em] text-white">
+                按剧集大纲自动规划本集节拍
+              </h2>
+              <p className="max-w-xl text-sm leading-7 text-zinc-200">
+                无需自己绞尽脑汁想笑点——平台将自动读取本剧总蓝图、单元点子池与实时状态账本，为您自动确定本集单元、节奏模式与完整节拍草案。
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={planning}
+              onClick={() => void handleAutoPlan(false)}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#E2B354] px-6 py-3 text-sm font-semibold text-[#060608] shadow-amber-glow transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {planning ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {planning ? '正在按大纲规划…' : '✦ 按剧集大纲自动规划本集节拍'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-[#0D0E13]/85 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2 text-[13px] text-zinc-200">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#E2B354]" />
+            <span className="truncate">
+              已就绪：可基于本剧总蓝图、单元点子池与实时状态账本重新生成节拍草案
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={planning || fileState?.loading}
+            onClick={() => void handleAutoPlan(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/10 px-4 py-1.5 text-[13px] font-medium text-[#F2D898] transition hover:border-[#E2B354]/65 hover:bg-[#E2B354]/18 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {planning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            {planning ? '重新规划中…' : '✦ 按大纲重新规划'}
+          </button>
+        </div>
+      )}
 
       <FileEditorHeader
         relPath={relPath}
@@ -151,7 +250,7 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
             <div className="flex items-center gap-2 text-[13px] text-[#E2B354]">
               <Sparkles className="h-4 w-4 shrink-0" />
               <span>
-                {blockedReason ?? '人工拍板闸门：确认本集核心笑点与节奏结构无误后，解锁 Step 2 剧本创作'}
+                {blockedReason ?? '核对自动规划的本集笑点与节奏无误后，一键拍板解锁 Step 2 剧本创作'}
               </span>
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row">

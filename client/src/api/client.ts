@@ -5,7 +5,10 @@ import type {
   AgentRunRecord,
   AgentStreamEvent,
   ApiResponse,
+  AutoBeatReq,
+  AutoBeatResult,
   CreateProjectReq,
+  CreateSeasonReq,
   EpisodeDetail,
   EpisodeSettingsReq,
   ErrorCode,
@@ -107,6 +110,12 @@ export const api = {
   getProjectRules: (projectId: string) =>
     apiFetch<RuleFileItem[]>(`/projects/${enc(projectId)}/rules`),
 
+  createSeason: (projectId: string, body: CreateSeasonReq) =>
+    apiFetch<ProjectDetail>(`/projects/${enc(projectId)}/seasons`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   // Episodes
   getEpisode: (projectId: string, seasonId: string, episodeId: string) =>
     apiFetch<EpisodeDetail>(
@@ -137,6 +146,20 @@ export const api = {
       {
         method: 'PATCH',
         body: JSON.stringify(body),
+      }
+    ),
+
+  autoPlanBeat: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body?: AutoBeatReq
+  ) =>
+    apiFetch<AutoBeatResult>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/auto-beat`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
       }
     ),
 
