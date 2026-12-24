@@ -186,7 +186,8 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
     .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>a.url);
   const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason,
     coverGallery:[...new Set(covers)].slice(0,4),seasonBlueprints:seasonBlueprints(root,seasons),
-    completedEpisodes:Number(ledger.已完成集数 ?? 0),targetEpisodes:Number(ledger.目标集数 ?? 0),
+    completedEpisodes:Number(ledger.已完成集数 ?? 0),
+    targetEpisodes:Number(ledger.目标集数 ?? 0) || Number(progress.match(/总目标[^\d\n]*(\d+)\s*集/)?.[1] ?? 0),
     updatedAt:String(ledger.最近更新日期 ?? fs.statSync(root).mtime.toISOString()),ledgerSummary:ledger,rules,seasons,
     heroSceneUrl:(allScenes.find(a=>a.name.startsWith('场景01A')) ?? allScenes[0])?.url,
     heroVideoUrl:clips[0]?.url,heroVideoName:clips[0]?.name,

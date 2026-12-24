@@ -31,6 +31,7 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
   });
   it('扫描真实资产、进度差异与历史闸门',async()=>{
     expect(project.stats).toMatchObject({ruleCount:8,videoClipCount:2,sceneCount:2,voiceCount:1});
+    expect(project.targetEpisodes).toBe(60);
     expect(decodeURIComponent(project.heroSceneUrl!)).toContain('场景01A');
     expect(project.coverGallery.map(decodeURIComponent).join('')).toContain('场景01A');
     expect(new Set(project.coverGallery).size).toBe(project.coverGallery.length);

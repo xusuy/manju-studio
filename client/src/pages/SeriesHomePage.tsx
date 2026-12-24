@@ -464,11 +464,25 @@ export const SeriesHomePage: React.FC = () => {
     return `底片 ${pad2(idx + 1)}`;
   };
 
+  const heroVideoResolution = useMemo(() => {
+    const rawMetaRes =
+      typeof activeHeroClip?.meta?.resolution === 'string'
+        ? activeHeroClip.meta.resolution
+        : '';
+    const resMatch =
+      rawMetaRes.match(/(\d{3,4})p/i) ?? heroVideoName.match(/(\d{3,4})p/i);
+    return resMatch ? `${resMatch[1]}P` : null;
+  }, [activeHeroClip, heroVideoName]);
+
   const videoClipLabel = useMemo(() => {
     const shotMatch = heroVideoName.match(/镜\s*\d+|shot\s*\d+/i);
-    if (shotMatch) return `${shotMatch[0]} · 1080P`;
-    return '底片预览 · 1080P';
-  }, [heroVideoName]);
+    if (heroVideoResolution) {
+      return shotMatch
+        ? `${shotMatch[0]} · ${heroVideoResolution}`
+        : `底片预览 · ${heroVideoResolution}`;
+    }
+    return shotMatch ? `${shotMatch[0]} · 底片` : '底片预览';
+  }, [heroVideoName, heroVideoResolution]);
 
   return (
     <div className="relative min-h-screen bg-[#060608] text-zinc-100">
@@ -753,7 +767,9 @@ export const SeriesHomePage: React.FC = () => {
                               kind: 'video',
                               url: heroVideoUrl,
                               title: heroVideoName,
-                              subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
+                              subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
+                                heroVideoResolution ? `${heroVideoResolution} 成片底片` : '成片底片'
+                              }`,
                             })
                           }
                           onKeyDown={(e) => {
@@ -763,7 +779,9 @@ export const SeriesHomePage: React.FC = () => {
                                 kind: 'video',
                                 url: heroVideoUrl,
                                 title: heroVideoName,
-                                subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
+                                subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
+                                heroVideoResolution ? `${heroVideoResolution} 成片底片` : '成片底片'
+                              }`,
                               });
                             }
                           }}
@@ -773,11 +791,12 @@ export const SeriesHomePage: React.FC = () => {
                             <video
                               key={heroVideoUrl}
                               src={heroVideoUrl}
+                              poster={defaultHeroUrl ?? undefined}
                               muted
                               loop
                               autoPlay={!reducedMotion}
                               playsInline
-                              preload="metadata"
+                              preload="auto"
                               className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
                             />
                             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
