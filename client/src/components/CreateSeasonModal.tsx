@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Layers, Sparkles, X } from 'lucide-react';
 import type { ProjectDetail, SeasonBlueprint } from '@manju/shared';
 import { api } from '../api/client';
@@ -7,6 +7,7 @@ import { cn, pad2 } from '../utils/format';
 interface CreateSeasonModalProps {
   open: boolean;
   project: ProjectDetail | null;
+  initialBlueprintNumber?: number | null;
   onClose: () => void;
   onCreated: (
     project: ProjectDetail,
@@ -18,6 +19,7 @@ interface CreateSeasonModalProps {
 export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
   open,
   project,
+  initialBlueprintNumber,
   onClose,
   onCreated,
 }) => {
@@ -37,19 +39,45 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
   const [title, setTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open || !project) return;
     setError(null);
-    const firstBp = uncreatedBlueprints[0];
-    if (firstBp) {
-      setSelectedBlueprintNum(firstBp.seasonNumber);
-      setSeasonNumber(firstBp.seasonNumber);
-      setTitle(firstBp.suggestedTitle);
-    } else {
+    if (initialBlueprintNumber === null) {
       setSelectedBlueprintNum(null);
       setSeasonNumber(fallbackNextSeasonNumber);
-      setTitle(`第 ${pad2(fallbackNextSeasonNumber)} 季`);
+      setTitle('');
+      window.setTimeout(() => {
+        titleInputRef.current?.focus();
+      }, 0);
+    } else if (typeof initialBlueprintNumber === 'number') {
+      const matched = uncreatedBlueprints.find(
+        (bp) => bp.seasonNumber === initialBlueprintNumber
+      );
+      if (matched) {
+        setSelectedBlueprintNum(matched.seasonNumber);
+        setSeasonNumber(matched.seasonNumber);
+        setTitle(matched.suggestedTitle);
+      } else {
+        setSelectedBlueprintNum(null);
+        setSeasonNumber(initialBlueprintNumber);
+        setTitle('');
+        window.setTimeout(() => {
+          titleInputRef.current?.focus();
+        }, 0);
+      }
+    } else {
+      const firstBp = uncreatedBlueprints[0];
+      if (firstBp) {
+        setSelectedBlueprintNum(firstBp.seasonNumber);
+        setSeasonNumber(firstBp.seasonNumber);
+        setTitle(firstBp.suggestedTitle);
+      } else {
+        setSelectedBlueprintNum(null);
+        setSeasonNumber(fallbackNextSeasonNumber);
+        setTitle(`第 ${pad2(fallbackNextSeasonNumber)} 季`);
+      }
     }
 
     const onKey = (e: KeyboardEvent) => {
@@ -60,7 +88,14 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, project, uncreatedBlueprints, fallbackNextSeasonNumber, onClose]);
+  }, [
+    open,
+    project,
+    initialBlueprintNumber,
+    uncreatedBlueprints,
+    fallbackNextSeasonNumber,
+    onClose,
+  ]);
 
   if (!open || !project) return null;
 
@@ -256,6 +291,7 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
                   季名（支持手动自定义） *
                 </label>
                 <input
+                  ref={titleInputRef}
                   type="text"
                   value={title}
                   onChange={(e) => {
@@ -267,7 +303,7 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
                   }}
                   placeholder="例如：破产重组 · 宗门查封篇"
                   className="w-full rounded-lg border border-white/[0.14] bg-[#0D0E13] px-3.5 py-2.5 text-sm text-zinc-100 outline-none transition focus:border-[#E2B354]/65"
-                  autoFocus={uncreatedBlueprints.length === 0}
+                  autoFocus={uncreatedBlueprints.length === 0 || initialBlueprintNumber === null}
                 />
               </div>
             </div>

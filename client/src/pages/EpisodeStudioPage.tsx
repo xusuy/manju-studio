@@ -43,7 +43,7 @@ import {
   isTypingTarget,
   pad2,
 } from '../utils/format';
-import { episodeRoute, projectRoute } from '../utils/routes';
+import { episodeRoute, projectRoute, setRememberedSeasonId } from '../utils/routes';
 
 const STEP_SHORT_LABELS: Record<StepNumber, string> = {
   1: '节拍',
@@ -195,6 +195,12 @@ export const EpisodeStudioPage: React.FC = () => {
     },
     [projectId, seasonId, episodeId]
   );
+
+  useEffect(() => {
+    if (projectId && seasonId) {
+      setRememberedSeasonId(projectId, seasonId);
+    }
+  }, [projectId, seasonId]);
 
   useEffect(() => {
     setFiles({});
@@ -504,7 +510,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
   const handleNavigateBack = () => {
     if (!confirmLeaveIfDirty('返回剧目主殿')) return;
-    navigate(projectRoute(projectId));
+    navigate(projectRoute(projectId, seasonId));
   };
 
   const handleSwitchEpisode = (targetSeasonId: string, targetEpId: string) => {
@@ -1065,13 +1071,23 @@ export const EpisodeStudioPage: React.FC = () => {
               <div className="rounded-2xl border border-white/[0.1] bg-[#0D0E13] p-8 text-center">
                 <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
                 <p className="mt-3 text-base text-zinc-100">{error ?? '未找到剧集数据'}</p>
-                <button
-                  type="button"
-                  onClick={() => void loadEpisode(false)}
-                  className="mt-5 rounded-full bg-[#E2B354] px-5 py-2.5 text-sm font-semibold text-[#060608]"
-                >
-                  重试
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate(projectRoute(projectId, seasonId))}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.16] bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-white/[0.1]"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    返回剧目主殿
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadEpisode(false)}
+                    className="rounded-full bg-[#E2B354] px-5 py-2.5 text-sm font-semibold text-[#060608] transition hover:brightness-110"
+                  >
+                    重试
+                  </button>
+                </div>
               </div>
             ) : (
               <div key={focusedStep} className="animate-step-in space-y-6">

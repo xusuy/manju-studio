@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -34,9 +34,15 @@ import { TactileCard } from '../components/TactileCard';
 import { useToast } from '../components/Toast';
 import { cn, formatBytes, getStepStatusMeta, pad2 } from '../utils/format';
 import { usePrefersReducedMotion } from '../utils/motion';
-import { episodeRoute, platformRoute, projectRoute } from '../utils/routes';
+import {
+  episodeRoute,
+  getRememberedSeasonId,
+  platformRoute,
+  projectRoute,
+  setRememberedSeasonId,
+} from '../utils/routes';
 
-type AssetTab = 'scenes' | 'propsAndUi' | 'voices' | 'evidences';
+type AssetTab = 'season' | 'scenes' | 'propsAndUi' | 'voices' | 'evidences';
 
 function isImageAsset(item: MediaAssetItem): boolean {
   const ext = item.ext.toLowerCase();
@@ -52,6 +58,9 @@ function isSeasonSceneAsset(item: MediaAssetItem): boolean {
 
 export const SeriesHomePage: React.FC = () => {
   const { projectId = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
   const navigate = useNavigate();
   const { pushToast } = useToast();
   const reducedMotion = usePrefersReducedMotion();
@@ -60,14 +69,19 @@ export const SeriesHomePage: React.FC = () => {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [assets, setAssets] = useState<ProjectAssetsPayload | null>(null);
   const [heroClips, setHeroClips] = useState<MediaAssetItem[]>([]);
+  const [clipsLoading, setClipsLoading] = useState(false);
   const [activeClipIdx, setActiveClipIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [assetTab, setAssetTab] = useState<AssetTab>('scenes');
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const autoTabSeasonRef = useRef<string>('');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createSeasonOpen, setCreateSeasonOpen] = useState(false);
+  const [createSeasonInitialBp, setCreateSeasonInitialBp] = useState<number | null | undefined>(
+    undefined
+  );
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [agentConfigOpen, setAgentConfigOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
@@ -105,11 +119,32 @@ export const SeriesHomePage: React.FC = () => {
     return () => clearRestoreTimer();
   }, []);
 
+  const selectSeason = useCallback(
+    (nextSeasonId: string) => {
+      if (!nextSeasonId) return;
+      setSelectedSeasonId(nextSeasonId);
+      setActiveClipIdx(0);
+      setHoveredBackdropUrl(null);
+      clearRestoreTimer();
+      setSearchParams({ season: nextSeasonId }, { replace: true });
+      setRememberedSeasonId(projectId, nextSeasonId);
+    },
+    [projectId, setSearchParams]
+  );
+
+  const openCreateSeasonModal = useCallback((initialBp: number | null | undefined) => {
+    setCreateSeasonInitialBp(initialBp);
+    setCreateSeasonOpen(true);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setNotFoundError(null);
     setHoveredBackdropUrl(null);
+    setHeroClips([]);
+    setActiveClipIdx(0);
+    autoTabSeasonRef.current = '';
     clearRestoreTimer();
 
     Promise.all([
@@ -120,66 +155,24 @@ export const SeriesHomePage: React.FC = () => {
         if (cancelled) return;
         setProjects(list);
         setProject(detail);
-        const defaultSeason =
-          detail.seasons.find((s) => s.seasonNumber === detail.currentSeason) ??
-          detail.seasons[detail.seasons.length - 1];
-        setSelectedSeasonId(defaultSeason?.seasonId ?? '');
-        setActiveClipIdx(0);
 
-        // Fetch generated video clips from episodes that have clips for the hero switcher
-        const clipEps = detail.seasons.flatMap((s) =>
-          s.episodes
-            .filter((e) => e.hasVideoClip)
-            .map((e) => ({ seasonId: s.seasonId, episodeId: e.episodeId }))
-        );
-        if (clipEps.length > 0) {
-          Promise.all(
-            clipEps.slice(-3).map((e) =>
-              api.getEpisode(detail.projectId, e.seasonId, e.episodeId).catch(() => null)
-            )
-          ).then((epDetails) => {
-            if (cancelled) return;
-            const collected: MediaAssetItem[] = [];
-            const seen = new Set<string>();
-            for (const ed of epDetails) {
-              for (const clip of ed?.videoClips ?? []) {
-                if (seen.has(clip.url)) continue;
-                seen.add(clip.url);
-                collected.push(clip);
-              }
-            }
-            if (collected.length > 0) {
-              setHeroClips(collected);
-            } else if (detail.heroVideoUrl) {
-              setHeroClips([
-                {
-                  id: 'hero-default',
-                  name: detail.heroVideoName ?? '底片预览.mp4',
-                  relPath: detail.heroVideoName ?? '',
-                  url: detail.heroVideoUrl,
-                  ext: '.mp4',
-                  size: 0,
-                  category: 'video_clip',
-                },
-              ]);
-            } else {
-              setHeroClips([]);
-            }
-          });
-        } else if (detail.heroVideoUrl) {
-          setHeroClips([
-            {
-              id: 'hero-default',
-              name: detail.heroVideoName ?? '底片预览.mp4',
-              relPath: detail.heroVideoName ?? '',
-              url: detail.heroVideoUrl,
-              ext: '.mp4',
-              size: 0,
-              category: 'video_clip',
-            },
-          ]);
-        } else {
-          setHeroClips([]);
+        // 4-level deterministic default season resolution:
+        // 1. URL ?season= param -> 2. localStorage remembered -> 3. ledger currentSeason -> 4. last season
+        const urlSeasonParam = searchParamsRef.current.get('season');
+        const rememberedSeasonId = getRememberedSeasonId(projectId);
+        const defaultSeason =
+          (urlSeasonParam && detail.seasons.find((s) => s.seasonId === urlSeasonParam)) ||
+          (rememberedSeasonId &&
+            detail.seasons.find((s) => s.seasonId === rememberedSeasonId)) ||
+          detail.seasons.find((s) => s.seasonNumber === detail.currentSeason) ||
+          detail.seasons[detail.seasons.length - 1];
+        const resolvedId = defaultSeason?.seasonId ?? '';
+        setSelectedSeasonId(resolvedId);
+        if (resolvedId) {
+          setRememberedSeasonId(projectId, resolvedId);
+          if (urlSeasonParam !== resolvedId) {
+            setSearchParams({ season: resolvedId }, { replace: true });
+          }
         }
       })
       .catch((err) => {
@@ -195,7 +188,22 @@ export const SeriesHomePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, setSearchParams]);
+
+  // Keep selectedSeasonId in sync on browser back/forward ?season= change
+  useEffect(() => {
+    if (!project) return;
+    const urlSeasonParam = searchParams.get('season');
+    if (
+      urlSeasonParam &&
+      urlSeasonParam !== selectedSeasonId &&
+      project.seasons.some((s) => s.seasonId === urlSeasonParam)
+    ) {
+      setSelectedSeasonId(urlSeasonParam);
+      setActiveClipIdx(0);
+      setRememberedSeasonId(projectId, urlSeasonParam);
+    }
+  }, [searchParams, project, projectId, selectedSeasonId]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -203,7 +211,13 @@ export const SeriesHomePage: React.FC = () => {
     api
       .getProjectAssets(projectId, selectedSeasonId || undefined)
       .then((assetPayload) => {
-        if (!cancelled) setAssets(assetPayload);
+        if (cancelled) return;
+        setAssets(assetPayload);
+        const tabKey = `${projectId}:${selectedSeasonId}`;
+        if (autoTabSeasonRef.current !== tabKey) {
+          autoTabSeasonRef.current = tabKey;
+          setAssetTab(assetPayload.seasonAssets.length > 0 ? 'season' : 'scenes');
+        }
       })
       .catch(() => {
         if (!cancelled) setAssets(null);
@@ -244,39 +258,113 @@ export const SeriesHomePage: React.FC = () => {
     }));
   }, [selectedSeason]);
 
-  const nextUncreatedBlueprint = useMemo(
-    () => project?.seasonBlueprints?.find((bp) => !bp.alreadyCreated) ?? null,
+  // Fetch generated video clips strictly for the currently selected season
+  useEffect(() => {
+    if (!project || !selectedSeason) {
+      setHeroClips([]);
+      setActiveClipIdx(0);
+      setClipsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHeroClips([]);
+    setActiveClipIdx(0);
+
+    const clipEps = selectedSeason.episodes.filter((e) => e.hasVideoClip);
+    if (clipEps.length === 0) {
+      setClipsLoading(false);
+      return;
+    }
+
+    setClipsLoading(true);
+    Promise.all(
+      clipEps.slice(-3).map((e) =>
+        api
+          .getEpisode(project.projectId, selectedSeason.seasonId, e.episodeId)
+          .catch(() => null)
+      )
+    )
+      .then((epDetails) => {
+        if (cancelled) return;
+        const collected: MediaAssetItem[] = [];
+        const seen = new Set<string>();
+        for (const ed of epDetails) {
+          for (const clip of ed?.videoClips ?? []) {
+            if (seen.has(clip.url)) continue;
+            seen.add(clip.url);
+            collected.push(clip);
+          }
+        }
+        setHeroClips(collected);
+      })
+      .finally(() => {
+        if (!cancelled) setClipsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project, selectedSeason]);
+
+  const uncreatedBlueprints = useMemo(
+    () => project?.seasonBlueprints?.filter((bp) => !bp.alreadyCreated) ?? [],
     [project]
   );
 
-  const progressPct = useMemo(() => {
-    if (!project || project.targetEpisodes <= 0) return 0;
-    return Math.min(
-      100,
-      Math.round((project.completedEpisodes / project.targetEpisodes) * 100)
+  const selectedSeasonBlueprint = useMemo(() => {
+    if (!project || !selectedSeason) return null;
+    return (
+      project.seasonBlueprints?.find(
+        (bp) => bp.seasonNumber === selectedSeason.seasonNumber
+      ) ?? null
     );
-  }, [project]);
+  }, [project, selectedSeason]);
 
-  const defaultHeroUrl = project?.heroSceneUrl ?? project?.coverGallery?.[0] ?? null;
-  const activeBackdropUrl = hoveredBackdropUrl ?? defaultHeroUrl;
+  const isSelectedLedgerSeason = Boolean(
+    project && selectedSeason && selectedSeason.seasonNumber === project.currentSeason
+  );
 
-  const mergedSceneItems = useMemo<MediaAssetItem[]>(() => {
-    if (!assets) return [];
-    const seen = new Set<string>();
-    const out: MediaAssetItem[] = [];
-    for (const item of [...assets.scenes, ...assets.seasonAssets.filter(isSeasonSceneAsset)]) {
-      if (seen.has(item.relPath)) continue;
-      seen.add(item.relPath);
-      out.push(item);
+  const selectedSeasonCompletedCount = useMemo(() => {
+    if (!selectedSeason) return 0;
+    return selectedSeason.episodes.filter(
+      (ep) => ep.totalSteps > 0 && ep.completedSteps >= ep.totalSteps
+    ).length;
+  }, [selectedSeason]);
+
+  const progressPct = useMemo(() => {
+    if (!project || !selectedSeason) return 0;
+    if (isSelectedLedgerSeason) {
+      if (project.targetEpisodes <= 0) return 0;
+      return Math.min(
+        100,
+        Math.round((project.completedEpisodes / project.targetEpisodes) * 100)
+      );
     }
-    return out;
+    const total = selectedSeason.episodes.length;
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round((selectedSeasonCompletedCount / total) * 100));
+  }, [project, selectedSeason, isSelectedLedgerSeason, selectedSeasonCompletedCount]);
+
+  const seasonFirstSceneUrl = useMemo(() => {
+    if (!assets) return null;
+    const hit = assets.seasonAssets.find(
+      (item) => isSeasonSceneAsset(item) && isImageAsset(item)
+    );
+    return hit?.url ?? null;
   }, [assets]);
+
+  const defaultHeroUrl =
+    seasonFirstSceneUrl ?? project?.heroSceneUrl ?? project?.coverGallery?.[0] ?? null;
+  const activeBackdropUrl = hoveredBackdropUrl ?? defaultHeroUrl;
 
   const currentTabItems: MediaAssetItem[] = useMemo(() => {
     if (!assets) return [];
     switch (assetTab) {
+      case 'season':
+        return assets.seasonAssets;
       case 'scenes':
-        return mergedSceneItems;
+        return assets.scenes;
       case 'propsAndUi':
         return assets.propsAndUi;
       case 'voices':
@@ -286,7 +374,7 @@ export const SeriesHomePage: React.FC = () => {
       default:
         return [];
     }
-  }, [assets, assetTab, mergedSceneItems]);
+  }, [assets, assetTab]);
 
   const handleEnterStudio = () => {
     if (!project || !selectedSeason || !currentEpisode) {
@@ -352,9 +440,23 @@ export const SeriesHomePage: React.FC = () => {
     return parts.join(' · ');
   }, [project]);
 
+  const heroSubtitleText = useMemo(() => {
+    if (isSelectedLedgerSeason && hookSentence) {
+      return hookSentence;
+    }
+    if (selectedSeasonBlueprint) {
+      const parts = [
+        selectedSeasonBlueprint.positioning,
+        selectedSeasonBlueprint.coreConflict,
+      ].filter(Boolean);
+      if (parts.length > 0) return parts.join(' · ');
+    }
+    return hookSentence;
+  }, [isSelectedLedgerSeason, hookSentence, selectedSeasonBlueprint]);
+
   const activeHeroClip = heroClips[activeClipIdx] ?? heroClips[0] ?? null;
-  const heroVideoUrl = activeHeroClip?.url ?? project?.heroVideoUrl ?? null;
-  const heroVideoName = activeHeroClip?.name ?? project?.heroVideoName ?? '片场底片预览';
+  const heroVideoUrl = activeHeroClip?.url ?? null;
+  const heroVideoName = activeHeroClip?.name ?? '片场底片预览';
 
   const getClipShortLabel = (name: string, idx: number): string => {
     const shotMatch = name.match(/镜\s*\d+|shot\s*\d+/i);
@@ -500,12 +602,72 @@ export const SeriesHomePage: React.FC = () => {
         ) : (
           <main className="pb-24">
             {/* Cinematic Poster Hero (66vh golden ratio so cast section peeks in) */}
-            <section className="mx-auto flex min-h-[460px] h-[66vh] max-h-[620px] w-full max-w-[1440px] flex-col justify-end px-5 pb-10 pt-16 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
-              {/* Bottom-left Pure Editorial Typography */}
+            <section className="mx-auto flex min-h-[500px] h-[68vh] max-h-[650px] w-full max-w-[1440px] flex-col justify-end px-5 pb-10 pt-20 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
+              {/* Bottom-left Season Nav + Pure Editorial Typography */}
               <div className="max-w-2xl animate-cinema-in rounded-2xl bg-gradient-to-t from-[#060608]/55 via-[#060608]/25 to-transparent p-1 sm:bg-none">
+                {/* Top Hero Season Switcher Bar */}
+                <div
+                  aria-label="分季导航条"
+                  className="mb-4 flex flex-wrap items-center gap-2"
+                >
+                  {project.seasons.map((season) => {
+                    const active = season.seasonId === selectedSeason?.seasonId;
+                    return (
+                      <button
+                        key={season.seasonId}
+                        type="button"
+                        onClick={() => selectSeason(season.seasonId)}
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
+                          active
+                            ? 'border-[#E2B354]/75 bg-[#E2B354]/20 text-[#F6DFA2] shadow-[0_0_20px_-6px_rgba(226,179,84,0.45)]'
+                            : 'border-white/[0.16] bg-[#0D0E13]/82 text-zinc-200 hover:border-white/[0.32] hover:bg-white/[0.1] hover:text-white'
+                        )}
+                      >
+                        <span>
+                          第 {pad2(season.seasonNumber)} 季 · {season.title}
+                        </span>
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 font-mono text-xs tabular-nums',
+                            active
+                              ? 'bg-[#E2B354]/25 text-[#FFF0C2]'
+                              : 'bg-white/[0.1] text-zinc-300'
+                          )}
+                        >
+                          {season.episodes.length} 集
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {uncreatedBlueprints.map((bp) => (
+                    <button
+                      key={`bp-${bp.seasonNumber}`}
+                      type="button"
+                      onClick={() => openCreateSeasonModal(bp.seasonNumber)}
+                      title={`点击一键开启第 ${pad2(bp.seasonNumber)} 季：${bp.positioning || bp.suggestedTitle}`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/[0.28] bg-[#0D0E13]/52 px-3.5 py-1.5 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition duration-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]"
+                    >
+                      <span>
+                        第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
+                      </span>
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => openCreateSeasonModal(null)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#E2B354]/10 px-3.5 py-1.5 text-[13px] font-semibold text-[#F2D898] backdrop-blur-md transition duration-200 hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
+                    <span>自定义新季</span>
+                  </button>
+                </div>
+
                 <div className="font-mono text-[13px] uppercase tracking-[0.18em] text-[#E2B354]">
-                  第 {pad2(project.currentSeason)} 季
-                  {currentSeason ? ` · ${currentSeason.title}` : ''}
+                  第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
+                  {selectedSeason ? ` · ${selectedSeason.title}` : ''}
                   {' · '}
                   <span className="text-zinc-200">{project.visualStyle}</span>
                 </div>
@@ -514,9 +676,9 @@ export const SeriesHomePage: React.FC = () => {
                   {project.name}
                 </h1>
 
-                {hookSentence && (
+                {heroSubtitleText && (
                   <p className="mt-3.5 max-w-xl text-[15px] leading-7 text-zinc-200 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
-                    {hookSentence}
+                    {heroSubtitleText}
                   </p>
                 )}
 
@@ -524,7 +686,9 @@ export const SeriesHomePage: React.FC = () => {
                 <div className="mt-5 max-w-md">
                   <div className="flex items-center justify-between font-mono text-[13px] tabular-nums text-zinc-200">
                     <span>
-                      已完成 {project.completedEpisodes} / {project.targetEpisodes} 集
+                      {isSelectedLedgerSeason
+                        ? `已完成 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
+                        : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已完结 ${selectedSeasonCompletedCount} 集`}
                     </span>
                     <span className="text-[#E2B354]">{progressPct}%</span>
                   </div>
@@ -532,7 +696,16 @@ export const SeriesHomePage: React.FC = () => {
                     <div
                       className="h-full rounded-full bg-[#E2B354] transition-all duration-500"
                       style={{
-                        width: `${Math.max(progressPct, project.completedEpisodes > 0 ? 3 : 0)}%`,
+                        width: `${Math.max(
+                          progressPct,
+                          isSelectedLedgerSeason
+                            ? project.completedEpisodes > 0
+                              ? 3
+                              : 0
+                            : selectedSeasonCompletedCount > 0
+                            ? 3
+                            : 0
+                        )}%`,
                       }}
                     />
                   </div>
@@ -543,9 +716,12 @@ export const SeriesHomePage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleEnterStudio}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#E2B354] px-6 py-3 text-sm font-semibold text-[#060608] shadow-amber-glow transition duration-200 hover:brightness-110"
+                    disabled={!selectedSeason || !currentEpisode}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#E2B354] px-6 py-3 text-sm font-semibold text-[#060608] shadow-amber-glow transition duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    进入当前工作台
+                    {selectedSeason && currentEpisode
+                      ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · ${currentEpisode.episodeKey} 工作台`
+                      : `进入第 ${pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季工作台`}
                     <ArrowRight className="h-4 w-4" />
                   </button>
                   <button
@@ -554,87 +730,137 @@ export const SeriesHomePage: React.FC = () => {
                     className="inline-flex items-center gap-2 rounded-full border border-white/[0.2] bg-[#060608]/55 px-6 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-md transition duration-200 hover:border-white/35 hover:bg-white/[0.12]"
                   >
                     <Plus className="h-4 w-4 text-[#E2B354]" />
-                    开启下一集
+                    开启第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季下一集
                   </button>
                 </div>
               </div>
 
-              {/* Bottom-right Tactile Frameless Rounded Video Preview Card with Clip Switcher */}
-              {heroVideoUrl && (
+              {/* Bottom-right Tactile Frameless Rounded Video Preview Card or Standby Guide */}
+              {selectedSeason && (
                 <div className="mt-8 w-full max-w-[320px] shrink-0 xl:max-w-[360px] lg:mt-0">
-                  <TactileCard
-                    variant="gold"
-                    maxTiltDeg={4.5}
-                    liftPx={5}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      setLightbox({
-                        kind: 'video',
-                        url: heroVideoUrl,
-                        title: heroVideoName,
-                        subtitle: `${project.name} · 1080P 成片底片`,
-                      })
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setLightbox({
-                          kind: 'video',
-                          url: heroVideoUrl,
-                          title: heroVideoName,
-                          subtitle: `${project.name} · 1080P 成片底片`,
-                        });
-                      }
-                    }}
-                    className="group cursor-pointer rounded-2xl bg-black/70"
-                  >
-                    <div className="relative aspect-video w-full overflow-hidden bg-black">
-                      <video
-                        key={heroVideoUrl}
-                        src={heroVideoUrl}
-                        muted
-                        loop
-                        autoPlay={!reducedMotion}
-                        playsInline
-                        preload="metadata"
-                        className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
-                      />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
-                          <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  {heroVideoUrl ? (
+                    <>
+                      <TactileCard
+                        variant="gold"
+                        maxTiltDeg={4.5}
+                        liftPx={5}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          setLightbox({
+                            kind: 'video',
+                            url: heroVideoUrl,
+                            title: heroVideoName,
+                            subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setLightbox({
+                              kind: 'video',
+                              url: heroVideoUrl,
+                              title: heroVideoName,
+                              subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
+                            });
+                          }
+                        }}
+                        className="group cursor-pointer rounded-2xl bg-black/70"
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-black">
+                          <video
+                            key={heroVideoUrl}
+                            src={heroVideoUrl}
+                            muted
+                            loop
+                            autoPlay={!reducedMotion}
+                            playsInline
+                            preload="metadata"
+                            className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
+                              <Play className="ml-0.5 h-4 w-4 fill-current" />
+                            </div>
+                          </div>
+                          <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-medium text-zinc-100 drop-shadow">
+                              {videoClipLabel}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium text-zinc-100 drop-shadow">
-                          {videoClipLabel}
+                      </TactileCard>
+
+                      {heroClips.length > 1 && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
+                          {heroClips.map((clip, idx) => {
+                            const active = idx === activeClipIdx;
+                            return (
+                              <button
+                                key={clip.id || clip.url}
+                                type="button"
+                                onClick={() => setActiveClipIdx(idx)}
+                                className={cn(
+                                  'rounded-full border px-3 py-1 text-xs font-medium transition',
+                                  active
+                                    ? 'border-[#E2B354]/60 bg-[#E2B354]/20 text-[#F6DFA2]'
+                                    : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
+                                )}
+                              >
+                                {getClipShortLabel(clip.name, idx)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <TactileCard
+                      variant="default"
+                      maxTiltDeg={3}
+                      liftPx={4}
+                      className="rounded-2xl bg-[#0D0E13]/88 backdrop-blur-xl"
+                      innerClassName="p-5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-xs tracking-[0.12em] text-[#E2B354]">
+                          <Film className="h-3.5 w-3.5" />
+                          第 {pad2(selectedSeason.seasonNumber)} 季监视器
+                        </span>
+                        <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-zinc-200">
+                          {clipsLoading ? '读取中…' : '待开拍'}
                         </span>
                       </div>
-                    </div>
-                  </TactileCard>
-
-                  {heroClips.length > 1 && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
-                      {heroClips.map((clip, idx) => {
-                        const active = idx === activeClipIdx;
-                        return (
-                          <button
-                            key={clip.id || clip.url}
-                            type="button"
-                            onClick={() => setActiveClipIdx(idx)}
-                            className={cn(
-                              'rounded-full border px-3 py-1 text-xs font-medium transition',
-                              active
-                                ? 'border-[#E2B354]/60 bg-[#E2B354]/20 text-[#F6DFA2]'
-                                : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
-                            )}
-                          >
-                            {getClipShortLabel(clip.name, idx)}
-                          </button>
-                        );
-                      })}
-                    </div>
+                      <h3 className="mt-3 font-display text-lg font-semibold tracking-[0.03em] text-white">
+                        第 {pad2(selectedSeason.seasonNumber)} 季样片待开拍
+                      </h3>
+                      <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-zinc-300">
+                        {selectedSeasonBlueprint?.positioning ||
+                          `${selectedSeason.title} 尚未生成本季视频底片，进入首集完成分镜与视频生成后将在此自动轮播。`}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstEp = selectedSeason.episodes[0];
+                          if (firstEp) {
+                            navigate(
+                              episodeRoute(
+                                project.projectId,
+                                selectedSeason.seasonId,
+                                firstEp.episodeId
+                              )
+                            );
+                          } else {
+                            void handleCreateNextEpisode();
+                          }
+                        }}
+                        className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/14 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/80 hover:bg-[#E2B354]/22"
+                      >
+                        <span>前往首集开拍</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </TactileCard>
                   )}
                 </div>
               )}
@@ -654,14 +880,19 @@ export const SeriesHomePage: React.FC = () => {
 
             {/* Protagonist Portrait Wall */}
             <section className="mx-auto mt-10 max-w-[1440px] px-5 sm:px-8">
-              <div className="mb-6 flex items-end justify-between">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <div className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-400">
                     CAST & VISUAL ANCHORS
                   </div>
-                  <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
-                    主角团定妆肖像墙
-                  </h2>
+                  <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                    <h2 className="font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
+                      主角团定妆肖像墙
+                    </h2>
+                    <span className="inline-flex items-center rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 py-0.5 text-xs font-medium text-[#BAE6FD]">
+                      全季共享 · {Math.max(project.seasons.length, project.seasonBlueprints?.length ?? 0, 4)} 季常驻复用
+                    </span>
+                  </div>
                 </div>
                 <span className="font-mono text-[13px] tabular-nums text-zinc-300">
                   {project.stats.characterCount} 份角色资产
@@ -765,69 +996,22 @@ export const SeriesHomePage: React.FC = () => {
 
             {/* Episode Progress Rail */}
             <section className="mx-auto mt-16 max-w-[1440px] px-5 sm:px-8">
-              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
                 <div>
                   <div className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-400">
                     EPISODES PIPELINE
                   </div>
                   <h2 className="mt-1 font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
-                    分集生产进度
+                    {selectedSeason
+                      ? `第 ${pad2(selectedSeason.seasonNumber)} 季 · 分集生产进度`
+                      : '分集生产进度'}
                   </h2>
                 </div>
                 <span className="font-mono text-[13px] tabular-nums text-zinc-300">
                   {selectedSeason
-                    ? `第 ${pad2(selectedSeason.seasonNumber)} 季 · ${selectedSeasonEpisodes.length} 集`
+                    ? `${selectedSeason.title} · 已建 ${selectedSeasonEpisodes.length} 集 · 已完结 ${selectedSeasonCompletedCount} 集`
                     : `已挂载 ${selectedSeasonEpisodes.length} 集`}
                 </span>
-              </div>
-
-              {/* Season Switcher Bar */}
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.1] bg-[#0D0E13]/80 p-2 backdrop-blur-md">
-                <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-                  {project.seasons.map((season) => {
-                    const active = season.seasonId === selectedSeason?.seasonId;
-                    return (
-                      <button
-                        key={season.seasonId}
-                        type="button"
-                        onClick={() => setSelectedSeasonId(season.seasonId)}
-                        className={cn(
-                          'inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium transition',
-                          active
-                            ? 'bg-[#E2B354]/18 text-[#F2D898] shadow-[inset_0_0_0_1px_rgba(226,179,84,0.4)]'
-                            : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
-                        )}
-                      >
-                        <span>
-                          第 {pad2(season.seasonNumber)} 季 · {season.title}
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5 font-mono text-xs tabular-nums',
-                            active
-                              ? 'bg-[#E2B354]/20 text-[#F6DFA2]'
-                              : 'bg-white/[0.07] text-zinc-300'
-                          )}
-                        >
-                          {season.episodes.length}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setCreateSeasonOpen(true)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E2B354]/50 bg-[#E2B354]/12 px-4 py-2 text-[13px] font-semibold text-[#F2D898] transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
-                >
-                  <Plus className="h-4 w-4 text-[#E2B354]" />
-                  <span>
-                    {nextUncreatedBlueprint
-                      ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
-                      : '开启新一季'}
-                  </span>
-                </button>
               </div>
 
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -931,25 +1115,46 @@ export const SeriesHomePage: React.FC = () => {
                   </h2>
                 </div>
 
-                <div className="inline-flex items-center gap-1 border-b border-white/[0.1]">
+                <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto border-b border-white/[0.1]">
                   {(
                     [
-                      { id: 'scenes', label: '场景母图', count: mergedSceneItems.length, Icon: Layers },
+                      {
+                        id: 'season',
+                        label: '本季专属',
+                        scope: '本季',
+                        count: assets?.seasonAssets.length ?? 0,
+                        Icon: Layers,
+                      },
+                      {
+                        id: 'scenes',
+                        label: '共享场景',
+                        scope: '全季共享',
+                        count: assets?.scenes.length ?? 0,
+                        Icon: Layers,
+                      },
                       {
                         id: 'propsAndUi',
-                        label: '道具与全息 UI',
+                        label: '道具与UI',
+                        scope: '全季共享',
                         count: assets?.propsAndUi.length ?? 0,
                         Icon: ImageIcon,
                       },
-                      { id: 'voices', label: '音色试听', count: assets?.voices.length ?? 0, Icon: Mic },
+                      {
+                        id: 'voices',
+                        label: '角色音色',
+                        scope: '全季共享',
+                        count: assets?.voices.length ?? 0,
+                        Icon: Mic,
+                      },
                       {
                         id: 'evidences',
                         label: '确权证物',
+                        scope: '全季共享',
                         count: assets?.evidences.length ?? 0,
                         Icon: ShieldCheck,
                       },
                     ] as const
-                  ).map(({ id, label, count, Icon }) => {
+                  ).map(({ id, label, scope, count, Icon }) => {
                     const active = assetTab === id;
                     return (
                       <button
@@ -957,12 +1162,22 @@ export const SeriesHomePage: React.FC = () => {
                         type="button"
                         onClick={() => setAssetTab(id)}
                         className={cn(
-                          'relative inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium transition',
+                          'relative inline-flex shrink-0 items-center gap-1.5 px-3.5 py-2.5 text-sm font-medium transition',
                           active ? 'text-[#E2B354]' : 'text-zinc-300 hover:text-white'
                         )}
                       >
                         <Icon className="h-4 w-4" />
-                        <span className="hidden sm:inline">{label}</span>
+                        <span>{label}</span>
+                        <span
+                          className={cn(
+                            'hidden rounded-full px-2 py-0.5 text-xs font-medium md:inline-flex',
+                            scope === '本季'
+                              ? 'bg-[#E2B354]/14 text-[#F2D898]'
+                              : 'bg-white/[0.07] text-zinc-300'
+                          )}
+                        >
+                          {scope}
+                        </span>
                         <span className="font-mono text-[13px] tabular-nums opacity-80">
                           {count}
                         </span>
@@ -976,8 +1191,19 @@ export const SeriesHomePage: React.FC = () => {
               </div>
 
               {currentTabItems.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/[0.12] py-14 text-center text-sm text-zinc-400">
-                  当前分类暂无资产文件
+                <div className="rounded-2xl border border-dashed border-white/[0.14] bg-[#0D0E13]/50 px-6 py-14 text-center text-sm text-zinc-300">
+                  {assetTab === 'season' && selectedSeason ? (
+                    <div className="space-y-2">
+                      <p className="font-medium text-zinc-200">
+                        第 {pad2(selectedSeason.seasonNumber)} 季暂无专属场景母图、客串角色或限定道具
+                      </p>
+                      <p className="font-mono text-[13px] text-zinc-400">
+                        归档目录路径：分季生产/{selectedSeason.seasonId}/本季专属资产/
+                      </p>
+                    </div>
+                  ) : (
+                    '当前分类暂无资产文件'
+                  )}
                 </div>
               ) : assetTab === 'voices' ? (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -1067,10 +1293,11 @@ export const SeriesHomePage: React.FC = () => {
       <CreateSeasonModal
         open={createSeasonOpen}
         project={project}
+        initialBlueprintNumber={createSeasonInitialBp}
         onClose={() => setCreateSeasonOpen(false)}
         onCreated={(updated, newSeasonId) => {
           setProject(updated);
-          if (newSeasonId) setSelectedSeasonId(newSeasonId);
+          if (newSeasonId) selectSeason(newSeasonId);
           const created = updated.seasons.find((s) => s.seasonId === newSeasonId);
           pushToast({
             tone: 'success',
