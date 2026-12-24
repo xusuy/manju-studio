@@ -1,4 +1,4 @@
-import type { RhythmMode, StageCode, StepNumber, TrustedRunnerType } from './types.js';
+import type { RhythmMode, ScriptSpec, StageCode, StepNumber, TrustedRunnerType } from './types.js';
 
 export const API_BASE = '/api';
 export const DEFAULT_SERVER_PORT = 3817;
@@ -11,7 +11,23 @@ export const STUDIO_VERSION = '1.0.0';
  */
 export const MAX_QA_RETRIES = 3;
 
+export const SCRIPT_SPEC_OPTIONS: readonly ScriptSpec[] = [70, 90, 120] as const;
+
+export const SCRIPT_SPEC_LABELS: Record<ScriptSpec, string> = {
+  70: '65-70s',
+  90: '90s',
+  120: '120s',
+};
+
 export const SCRIPT_SPECS = {
+  70: {
+    minSec: 65,
+    maxSec: 70,
+    recMinChars: 155,
+    recMaxChars: 215,
+    hardMaxChars: 230,
+    beatLimits: null,
+  },
   90: {
     minSec: 87,
     maxSec: 93,
@@ -43,7 +59,7 @@ export interface RhythmModeConfig {
   summary: string;
   enforceBeatLimitsOn90: boolean;
   maxConsecutiveDialogueWarn: number | null;
-  specs: Record<90 | 120, { recMinChars: number; recMaxChars: number; hardMaxChars: number }>;
+  specs: Record<ScriptSpec, { recMinChars: number; recMaxChars: number; hardMaxChars: number }>;
   ruleNotice?: string;
 }
 
@@ -56,6 +72,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     enforceBeatLimitsOn90: true,
     maxConsecutiveDialogueWarn: null,
     specs: {
+      70: { recMinChars: 155, recMaxChars: 215, hardMaxChars: 230 },
       90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
       120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
     },
@@ -68,6 +85,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     enforceBeatLimitsOn90: false,
     maxConsecutiveDialogueWarn: 4,
     specs: {
+      70: { recMinChars: 155, recMaxChars: 230, hardMaxChars: 250 },
       90: { recMinChars: 210, recMaxChars: 300, hardMaxChars: 320 },
       120: { recMinChars: 310, recMaxChars: 390, hardMaxChars: 410 },
     },
@@ -81,6 +99,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     enforceBeatLimitsOn90: false,
     maxConsecutiveDialogueWarn: null,
     specs: {
+      70: { recMinChars: 155, recMaxChars: 215, hardMaxChars: 230 },
       90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
       120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
     },

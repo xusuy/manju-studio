@@ -1,6 +1,7 @@
 export type StepNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type StageCode = '1' | '2' | '3' | '4' | '4B' | '5' | '6';
 export type RhythmMode = 'four_beat' | 'ensemble' | 'continuity';
+export type ScriptSpec = 70 | 90 | 120;
 export type StepStatus =
   | 'locked'
   | 'ready'
@@ -216,7 +217,7 @@ export interface EpisodeDetail {
   episodeKey: string;
   title: string;
   rhythmMode: RhythmMode;
-  scriptSpec: 90 | 120;
+  scriptSpec: ScriptSpec;
   steps: StepSummary[];
   qaRejectCount: number;
   maxQaRetries: number;
@@ -233,7 +234,7 @@ export interface EpisodeDetail {
 
 export interface EpisodeSettingsReq {
   rhythmMode?: RhythmMode;
-  scriptSpec?: 90 | 120;
+  scriptSpec?: ScriptSpec;
 }
 
 export interface CreateSeasonReq {
@@ -317,7 +318,7 @@ export interface ScriptActionDensity {
 
 export interface ScriptValidationReport {
   passed: boolean;
-  spec: 90 | 120;
+  spec: ScriptSpec;
   rhythmMode: RhythmMode;
   totalChars: number;
   charLimit: { min: number; max: number; hardMax: number };

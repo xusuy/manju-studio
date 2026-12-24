@@ -54,7 +54,7 @@ export function autoPlanEpisodeBeat(projectId:string, seasonId:string, episodeId
     blueprint && '四季蓝图',ep.files[5].exists && '实时状态账本'].filter(Boolean).join('、');
   const lines = [
     `# ${episodeId}《${title}》节拍表（草案）`,'',
-    `${seasonTitle} · ${scriptSpec} 秒 · ${RHYTHM_MODE_CONFIG[mode].label}`,
+    `${seasonTitle} · ${scriptSpec === 70 ? '65–70 秒' : `${scriptSpec} 秒`} · ${RHYTHM_MODE_CONFIG[mode].label}`,
     '大纲来源：'+sourceSummary,'','## 开场衔接',
     [hook?.location,hook?.time,hook?.situation].filter(Boolean).join(' · ') || beats?.[0] || unit?.debt || blueprint?.coreConflict || title,
   ];

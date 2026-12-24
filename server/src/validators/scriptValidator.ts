@@ -1,4 +1,4 @@
-import { RHYTHM_MODE_CONFIG, SCRIPT_SPECS, type RhythmMode, type ScriptValidationReport, type ValidationIssue } from '@manju/shared';
+import { RHYTHM_MODE_CONFIG, SCRIPT_SPECS, type RhythmMode, type ScriptSpec, type ScriptValidationReport, type ValidationIssue } from '@manju/shared';
 
 const bans: [string, RegExp][] = [
   ['五大套路', /霸总|霸道总裁|重生|逆袭|甜宠|穿越/],
@@ -9,7 +9,7 @@ const bans: [string, RegExp][] = [
 const range = /(\d+):(\d+(?:\.\d+)?)\s*[-—–~至]\s*(\d+):(\d+(?:\.\d+)?)/;
 export const countChars = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
 
-export function validateScript(content: string, spec: 90 | 120 = 90, rhythmMode: RhythmMode = 'four_beat'): ScriptValidationReport {
+export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMode: RhythmMode = 'four_beat'): ScriptValidationReport {
   const mode = RHYTHM_MODE_CONFIG[rhythmMode];
   const rules = mode.specs[spec];
   const {minSec,maxSec} = SCRIPT_SPECS[spec];

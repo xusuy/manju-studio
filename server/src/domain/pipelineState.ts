@@ -1,5 +1,5 @@
 import { MAX_QA_RETRIES, PIPELINE_STAGES, type EpisodeDetail, type FileReadPayload,
-  type MediaAssetItem, type RhythmMode, type StepNumber, type StepSummary } from '@manju/shared';
+  type MediaAssetItem, type RhythmMode, type ScriptSpec, type StepNumber, type StepSummary } from '@manju/shared';
 import { readFile } from './files.js';
 import { saveState, type EpisodeState } from './runtimeStore.js';
 import { validateScript } from '../validators/scriptValidator.js';
@@ -35,7 +35,7 @@ export function episodeScriptConfig(state:EpisodeState) {
   return {spec,rhythmMode,configFingerprint:`${spec}:${rhythmMode}`};
 }
 
-export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:90|120, rhythmMode?:RhythmMode) {
+export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:ScriptSpec, rhythmMode?:RhythmMode) {
   const cfg = episodeScriptConfig(ep.state);
   const script = validateScript(kind === 'script' && content !== undefined ? content : ep.files[1].content,
     spec ?? cfg.spec,rhythmMode ?? cfg.rhythmMode);

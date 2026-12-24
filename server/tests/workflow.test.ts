@@ -630,14 +630,21 @@ it('120 秒修罗场的策划和剧本演练只推送本集任务目标',async()
     const start = await api.post(runs).send({...run,projectId:id,step}).expect(200);
     const stream = events((await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200)).text);
     const prompt = stream.find(e=>e.type==='prompt')!.data.content;
-    expect(prompt).toContain('120±3 秒加长集与修罗场连贯流');
-    expect(prompt).toContain('2–3 自然幕');
+    if (step === 1) {
+      expect(prompt).toContain('120±3 秒加长集');
+      expect(prompt).toContain('自主决定本集最合适的叙事结构与节拍分布');
+    } else {
+      expect(prompt).toContain('120±3 秒加长集与修罗场连贯流');
+      expect(prompt).toContain('2–3 自然幕');
+    }
     expect(prompt).toContain('快口硬上限 410 字');
     expect(prompt).toContain('防站桩');
     expect(prompt).toContain(step === 1 ? '人工拍板' : '编写完整对白');
     expect(prompt).not.toMatch(/90±3 秒|4\s*拍/);
     expect(JSON.stringify(stream.find(e=>e.type==='mount')!.data)).not.toMatch(/90±3 秒|4\s*拍/);
   }
+  const shortRes = await api.patch(url+'/settings').send({scriptSpec:70}).expect(200);
+  expect(shortRes.body.data.scriptSpec).toBe(70);
 });
 
 it('图库优先本季和共享场景，再用正面定妆图补足四张，排除其他媒体',async()=>{

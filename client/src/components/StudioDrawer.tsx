@@ -27,6 +27,7 @@ import type {
   MountPlan,
   ProjectAssetsPayload,
   RhythmMode,
+  ScriptSpec,
   StepNumber,
 } from '@manju/shared';
 import { api, subscribeAgentRunStream } from '../api/client';
@@ -63,7 +64,7 @@ interface StudioDrawerProps {
   episodeKey?: string;
   focusedStep: StepNumber;
   rhythmMode?: RhythmMode;
-  scriptSpec?: 90 | 120;
+  scriptSpec?: ScriptSpec;
   onOpenLightbox: (media: LightboxMedia) => void;
   onAgentRunningChange?: (running: boolean) => void;
   onRunProgressChange?: (info: RunProgressInfo | null) => void;

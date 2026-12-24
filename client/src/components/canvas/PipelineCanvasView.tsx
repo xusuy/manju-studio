@@ -16,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { RHYTHM_MODE_CONFIG } from '@manju/shared';
+import { SCRIPT_SPEC_LABELS } from '@manju/shared';
 import type {
   EpisodeDetail,
   HappyWanTaskItem,
@@ -301,8 +301,6 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     return 'is-dimmed';
   };
 
-  const rhythmLabel = RHYTHM_MODE_CONFIG[episode.rhythmMode]?.label ?? episode.rhythmMode;
-
   const markBrokenPoster = (url: string) => {
     setBrokenPosters((prev) => {
       if (prev.has(url)) return prev;
@@ -489,11 +487,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               >
                 <div className="port-out" style={{ background: '#e2b354' }} />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded border border-[#e2b354]/30 bg-[#e2b354]/12 px-2 py-0.5 text-xs font-medium text-[#e2b354]">
-                    {rhythmLabel}
+                  <span className="rounded border border-[#e2b354]/30 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-medium text-[#e2b354]">
+                    AI 自动节拍
                   </span>
                   <span className="font-mono text-xs tabular-nums text-zinc-300">
-                    {episode.scriptSpec}s
+                    {SCRIPT_SPEC_LABELS[episode.scriptSpec]}
                   </span>
                 </div>
 
@@ -501,17 +499,17 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   {episode.title || episode.episodeKey}
                 </h3>
                 <p className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-zinc-300">
-                  {beatSummaryText || '尚未生成节拍草案，点击右侧检视器可按剧集大纲自动规划或调用 AI 生成。'}
+                  {beatSummaryText || '尚未生成节拍草案，点击右侧「AI 生成节拍表」即可按大纲自动策划。'}
                 </p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/[0.08] pt-3">
                   {beatApproved ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-[#34D399]/35 bg-[#34D399]/12 px-2 py-0.5 text-xs font-medium text-[#6EE7B7]">
+                    <span className="inline-flex items-center gap-1 rounded border border-[#34D399]/35 bg-[#34D399]/15 px-2 py-0.5 text-xs font-medium text-[#6EE7B7]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       已拍板
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded border border-[#e2b354]/35 bg-[#e2b354]/12 px-2 py-0.5 text-xs font-medium text-[#edd08a]">
+                    <span className="inline-flex items-center gap-1 rounded border border-[#e2b354]/35 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-medium text-[#edd08a]">
                       <AlertTriangle className="h-3.5 w-3.5" />
                       待人工拍板
                     </span>

@@ -5,7 +5,7 @@ import { estimateHappywanTask, recoverHappywanJob } from '../agents/happywanRunn
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
 import { sha256 } from '../domain/files.js';
 import { Router } from 'express';
-import { PIPELINE_STAGES, RHYTHM_MODES, type EpisodeSettingsReq } from '@manju/shared';
+import { PIPELINE_STAGES, RHYTHM_MODES, SCRIPT_SPEC_OPTIONS, type EpisodeSettingsReq } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode } from '../domain/projectScanner.js';
 import { createEpisode, createSeason } from '../domain/projectScaffolder.js';
@@ -107,7 +107,7 @@ export function workflowRoutes(runner:Runner) {
       requireInput(keys.length && keys.every(key=>key==='rhythmMode' || key==='scriptSpec'));
       const {rhythmMode,scriptSpec}:EpisodeSettingsReq = body;
       requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
-      requireInput(scriptSpec === undefined || scriptSpec===90 || scriptSpec===120);
+      requireInput(scriptSpec === undefined || SCRIPT_SPEC_OPTIONS.includes(scriptSpec));
       if (rhythmMode !== undefined) state.rhythmMode = rhythmMode;
       if (scriptSpec !== undefined) state.scriptSpec = scriptSpec;
       (state.history ??= []).push({at:new Date().toISOString(),action:'settings',note:JSON.stringify(body)});
@@ -152,7 +152,7 @@ export function workflowRoutes(runner:Runner) {
     const {projectId,seasonId,episodeId,kind} = req.params;
     const {content,spec,rhythmMode} = req.body;
     requireInput(kind === 'script' || kind === 'storyboard' || kind === 'happywan');
-    requireInput((content === undefined || typeof content === 'string') && (spec === undefined || spec===90 || spec===120));
+    requireInput((content === undefined || typeof content === 'string') && (spec === undefined || SCRIPT_SPEC_OPTIONS.includes(spec)));
     requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
     res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec,rhythmMode)});
   });

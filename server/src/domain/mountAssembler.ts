@@ -12,13 +12,17 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     {pathTemplate:'状态库/05_主角团人设与视觉锚点.md',label:'主角团人设与视觉锚点',readOnly:true},
     {pathTemplate:'状态库/11_场景母图提示词库.md',label:'场景母图提示词库',readOnly:true},
     {pathTemplate:'规则库/09_分镜与3D视觉规范.md',label:'分镜与3D视觉规范',readOnly:true}
+  ] : step === 1 && ep.detail.episodeNumber > 1 ? [
+    ...mountTemplates,
+    {pathTemplate:'{{seasonDir}}/分集产出/第01集/第01集_节拍表.md',label:'第01集开篇总蓝图',readOnly:true,optional:true}
   ] : mountTemplates;
-  const files = templates.map(m => {
+  const files = templates.flatMap(m => {
     const file = readFile(ep.root,expand(m.pathTemplate,ep));
+    if ('optional' in m && m.optional && !file.exists) return [];
     const sizeBytes = Buffer.byteLength(file.content);
     const label = step === 2 && rhythmMode !== 'four_beat' && file.relPath === ep.files[0].relPath ? '本集节拍表' : m.label;
-    return {relPath:file.relPath,label,readOnly:m.readOnly || file.readOnly,exists:file.exists,
-      sizeBytes,estimatedTokens:Math.ceil(sizeBytes/3)};
+    return [{relPath:file.relPath,label,readOnly:m.readOnly || file.readOnly,exists:file.exists,
+      sizeBytes,estimatedTokens:Math.ceil(sizeBytes/3)}];
   });
   const context = {step,stageCode,requiresIsolatedSession,files,
     totalBytes:files.reduce((n,f)=>n+f.sizeBytes,0),totalEstimatedTokens:files.reduce((n,f)=>n+f.estimatedTokens,0)};
@@ -32,18 +36,20 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
   }
   if (step <= 3) {
     const mode = RHYTHM_MODE_CONFIG[rhythmMode];
-    if (step <= 2) {
+    const specDesc = spec === 70 ? '65–70 秒紧凑集' : spec === 120 ? '120±3 秒加长集' : '90±3 秒标准集';
+    const specShort = spec === 70 ? '65-70s' : `${spec}s`;
+    if (step === 1) {
+      extraNotes.push(`请读取已挂载的世界观蓝图、本季单元点子池、实时状态账本与开篇总蓝图，按 ${specDesc} 规格自主决定本集最合适的叙事结构与节拍分布（无需人工指定固定节奏模板），规划本集核心笑点、冲突推进与断集钩子，经主创人工拍板后解锁剧本创作。`);
+    } else if (step === 2) {
       const structure = rhythmMode === 'ensemble' ? '2–3 自然幕连贯推演' :
         rhythmMode === 'continuity' ? '按事件节点无缝接戏' : '4 拍反转结构';
-      const target = `按 ${spec}±3 秒${spec === 120 ? '加长集' : '标准集'}与${mode.label}（${structure}）`;
-      extraNotes.push(target + (step === 1 ? '确定本集核心笑点与节拍，经主创人工拍板后解锁剧本创作。' :
-        '编写完整对白、音效、花字与 3D 微表情动作剧本。'));
+      extraNotes.push(`按 ${specDesc}与${mode.label}（${structure}）编写完整对白、音效、花字与 3D 微表情动作剧本。`);
     }
     const quota = spec === 90 && mode.enforceBeatLimitsOn90
       ? '四拍配额 '+SCRIPT_SPECS[90].beatLimits.join('/')+' 字' : '免单拍字数判错';
     const action = mode.maxConsecutiveDialogueWarn === null ? '' :
       '，注意每 2–'+mode.maxConsecutiveDialogueWarn+' 句穿插 △ 3D 动作/微表情防站桩';
-    extraNotes.push(`当前剧作规格：${spec}s · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
+    extraNotes.push(`当前剧作规格：${specShort} · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
   }
   if (step === 5) extraNotes.push('磁盘资产与音色清单',...ep.assets.map(a=>a.relPath));
   return {...context,title:step === 1 && rhythmMode !== 'four_beat' ? '选单元与本集节拍' : title,

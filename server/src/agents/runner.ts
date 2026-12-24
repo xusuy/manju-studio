@@ -132,7 +132,8 @@ export class Runner {
     const abort = new AbortController();
     const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>
       stream.emit({type:'progress',data:{phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()}});
-    const target = job ? '视频任务 '+happywanTaskNo : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : `${spec} 秒 · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
+    const specText = spec === 70 ? '65–70 秒' : `${spec} 秒`;
+    const target = job ? '视频任务 '+happywanTaskNo : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : step === 1 ? `${specText} · 节拍策划` : `${specText} · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
     const headline = `正在由 ${engineLabel} 执行${video ? '生成视频' : image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
     let percent = 32;
     let pendingLine = '';

@@ -24,7 +24,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { RHYTHM_MODE_CONFIG } from '@manju/shared';
+import { SCRIPT_SPEC_LABELS, SCRIPT_SPEC_OPTIONS } from '@manju/shared';
 import type {
   AgentProgressPayload,
   AgentProgressPhase,
@@ -50,7 +50,6 @@ import {
   formatTimeAgo,
 } from '../../utils/format';
 import type { LightboxMedia } from '../MediaLightbox';
-import { RhythmModeBar } from '../RhythmModeBar';
 import type { FileBufferState } from '../steps/types';
 import { useToast } from '../Toast';
 import {
@@ -225,7 +224,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   // Shared local state
   const [beatNote, setBeatNote] = useState('');
   const [beatSubmitting, setBeatSubmitting] = useState(false);
-  const [autoPlanning, setAutoPlanning] = useState(false);
   const [selectedAssetRel, setSelectedAssetRel] = useState<string | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
   const [validatingHw, setValidatingHw] = useState(false);
@@ -342,41 +340,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   }, [episode.videoClips, tasks]);
 
   // Handlers
-  const handleAutoPlanBeat = async () => {
-    const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
-    const hasContent = Boolean(beatBuf?.content.trim());
-    if (hasContent) {
-      const ok = window.confirm('当前节拍表已有内容，重新按大纲规划将覆盖现有草案。确定继续吗？');
-      if (!ok) return;
-    }
-    setAutoPlanning(true);
-    try {
-      const res = await api.autoPlanBeat(
-        projectId,
-        seasonId,
-        episode.episodeId,
-        hasContent ? { overwrite: true } : undefined
-      );
-      const modeLabel = RHYTHM_MODE_CONFIG[res.suggestedRhythmMode]?.label ?? res.suggestedRhythmMode;
-      pushToast({
-        tone: 'success',
-        title: `已规划《${res.title}》节拍草案（${modeLabel}）`,
-      });
-      if (res.relPath || beatRelPath) {
-        await onReloadFile(res.relPath || beatRelPath);
-      }
-      await onRefreshEpisode();
-    } catch (err) {
-      pushToast({
-        tone: 'error',
-        title: '自动规划失败',
-        description: err instanceof Error ? err.message : '未知错误',
-      });
-    } finally {
-      setAutoPlanning(false);
-    }
-  };
-
   const handleApproveBeat = async (approved: boolean) => {
     const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
     if (approved && beatBuf && beatBuf.content !== beatBuf.savedContent) {
@@ -523,10 +486,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       const approved =
         step1?.gateStatus === 'approved' || step1?.gateStatus === 'legacy_inferred';
       const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
+      const hasBeatContent = Boolean(step1?.fileExists || beatBuf?.content.trim());
       return (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="rounded border border-[#e2b354]/35 bg-[#e2b354]/12 px-2 py-0.5 text-xs font-semibold text-[#edd08a]">
+            <span className="rounded border border-[#e2b354]/35 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-semibold text-[#edd08a]">
               01 · 节拍策划
             </span>
             <span className="text-xs text-zinc-400">
@@ -534,37 +498,61 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </span>
           </div>
 
-          <RhythmModeBar
-            rhythmMode={episode.rhythmMode}
-            scriptSpec={episode.scriptSpec}
-            saving={settingsSaving}
-            onChangeMode={(rhythmMode) => void onUpdateSettings({ rhythmMode })}
-            onChangeSpec={(scriptSpec) => void onUpdateSettings({ scriptSpec })}
-          />
+          {/* Target Duration Selector (65-70s / 90s / 120s) */}
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-100">单集目标时长</span>
+              {settingsSaving ? (
+                <span className="font-mono text-xs text-[#e2b354]">同步中…</span>
+              ) : (
+                <span className="font-mono text-xs text-zinc-400">
+                  {SCRIPT_SPEC_LABELS[episode.scriptSpec]}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SCRIPT_SPEC_OPTIONS.map((spec) => {
+                const active = episode.scriptSpec === spec;
+                return (
+                  <button
+                    key={spec}
+                    type="button"
+                    disabled={settingsSaving}
+                    onClick={() => void onUpdateSettings({ scriptSpec: spec })}
+                    className={cn(
+                      'rounded-lg border py-2 font-mono text-xs font-medium tabular-nums transition disabled:opacity-60',
+                      active
+                        ? 'border-[#e2b354] bg-[#e2b354]/15 text-[#edd08a]'
+                        : 'border-white/[0.1] bg-[#0b0c10] text-zinc-300 hover:border-white/[0.22] hover:text-white'
+                    )}
+                  >
+                    {SCRIPT_SPEC_LABELS[spec]}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              AI 将自动读取剧集大纲与状态账本，自主决定本集叙事结构与节拍分布。
+            </p>
+          </div>
 
           <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
-              disabled={autoPlanning}
-              onClick={() => void handleAutoPlanBeat()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
             >
-              {autoPlanning ? (
+              {aiStreaming && aiActiveRun?.step === 1 ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Sparkles className="h-3.5 w-3.5" />
               )}
-              {autoPlanning ? '正在按大纲规划…' : 'AI 按大纲自动规划节拍'}
-            </button>
-
-            <button
-              type="button"
-              disabled={aiStreaming}
-              onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              调用 AI 生成节拍表
+              {aiStreaming && aiActiveRun?.step === 1
+                ? 'AI 正在生成节拍表…'
+                : hasBeatContent
+                ? 'AI 重新生成节拍表'
+                : 'AI 生成节拍表'}
             </button>
 
             {beatRelPath && (

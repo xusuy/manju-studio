@@ -6,7 +6,7 @@ import {
   ChevronRight,
   RefreshCw,
 } from 'lucide-react';
-import type { RhythmMode, ScriptValidationReport } from '@manju/shared';
+import type { RhythmMode, ScriptSpec, ScriptValidationReport } from '@manju/shared';
 import { api } from '../../api/client';
 import { cn } from '../../utils/format';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
@@ -135,7 +135,7 @@ export const Step2ScriptPanel: React.FC<StepPanelProps> = ({
     report !== null && validatedContent !== null && content !== validatedContent;
 
   const runValidate = async (
-    override?: { rhythmMode?: RhythmMode; spec?: 90 | 120 },
+    override?: { rhythmMode?: RhythmMode; spec?: ScriptSpec },
     showToast = false
   ) => {
     const submittedContent = fileState !== undefined ? fileState.content : undefined;
@@ -199,7 +199,7 @@ export const Step2ScriptPanel: React.FC<StepPanelProps> = ({
     void runValidate({ rhythmMode: nextMode }, false);
   };
 
-  const handleChangeSpec = async (nextSpec: 90 | 120) => {
+  const handleChangeSpec = async (nextSpec: ScriptSpec) => {
     if (onUpdateSettings) {
       const ok = await onUpdateSettings({ scriptSpec: nextSpec });
       if (!ok) return;

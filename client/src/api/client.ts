@@ -25,6 +25,7 @@ import type {
   ProjectSummary,
   RhythmMode,
   RuleFileItem,
+  ScriptSpec,
   ScriptValidationReport,
   StartAgentRunReq,
   StepNumber,
@@ -224,7 +225,7 @@ export const api = {
     projectId: string,
     seasonId: string,
     episodeId: string,
-    body: { content?: string; spec?: 90 | 120; rhythmMode?: RhythmMode }
+    body: { content?: string; spec?: ScriptSpec; rhythmMode?: RhythmMode }
   ) =>
     apiFetch<ScriptValidationReport>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/validate/script`,

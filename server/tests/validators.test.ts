@@ -21,6 +21,14 @@ it('首拍定位、小数时间轴、同行与后续多行，不计舞台说明'
   expect(validateScript(text.replace('动作','逆袭')).passed).toBe(false);
 });
 
+it('65-70 秒紧凑集校验时长窗口与字数硬上限且免单拍限制',()=>{
+  const body = (end:string,chars:number)=>`## 二、正文\n### 【第 1 拍】00:00—${end}\n**甲**（说）：“${'字'.repeat(chars)}”`;
+  expect(validateScript(body('01:08',190),70)).toMatchObject({passed:true,spec:70,totalDurationSec:68,durationRange:{min:65,max:70},issues:[]});
+  expect(validateScript(body('01:04',190),70).issues).toContainEqual(expect.objectContaining({severity:'error',rule:'DURATION'}));
+  expect(validateScript(body('01:12',190),70).issues).toContainEqual(expect.objectContaining({severity:'error',rule:'DURATION'}));
+  expect(validateScript(body('01:08',231),70).passed).toBe(false);
+});
+
 it('120 秒不使用四拍上限，仍应用全文硬限制',()=>{
   const body = (chars:number)=>'## 二、正文\n### 【第 1 拍】00:00—02:00\n**甲**（说）：“'+'字'.repeat(chars)+'”';
   expect(validateScript(body(320),120).passed).toBe(true);

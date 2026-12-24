@@ -1,14 +1,19 @@
 import React from 'react';
-import { RHYTHM_MODES, RHYTHM_MODE_CONFIG } from '@manju/shared';
-import type { RhythmMode } from '@manju/shared';
+import {
+  RHYTHM_MODES,
+  RHYTHM_MODE_CONFIG,
+  SCRIPT_SPEC_LABELS,
+  SCRIPT_SPEC_OPTIONS,
+} from '@manju/shared';
+import type { RhythmMode, ScriptSpec } from '@manju/shared';
 import { cn } from '../utils/format';
 
 interface RhythmModeBarProps {
   rhythmMode: RhythmMode;
-  scriptSpec: 90 | 120;
+  scriptSpec: ScriptSpec;
   saving?: boolean;
   onChangeMode: (nextMode: RhythmMode) => void;
-  onChangeSpec: (nextSpec: 90 | 120) => void;
+  onChangeSpec: (nextSpec: ScriptSpec) => void;
 }
 
 export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
@@ -47,9 +52,9 @@ export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
           })}
         </div>
 
-        {/* 90s / 120s Spec Switch */}
+        {/* 65-70s / 90s / 120s Spec Switch */}
         <div className="inline-flex items-center gap-1 rounded-full border border-white/[0.07] bg-[#0D0E13] p-1">
-          {([90, 120] as const).map((s) => {
+          {SCRIPT_SPEC_OPTIONS.map((s) => {
             const active = scriptSpec === s;
             return (
               <button
@@ -58,13 +63,13 @@ export const RhythmModeBar: React.FC<RhythmModeBarProps> = ({
                 disabled={saving}
                 onClick={() => onChangeSpec(s)}
                 className={cn(
-                  'rounded-full px-3.5 py-1 font-mono text-[13px] tabular-nums transition duration-200 disabled:opacity-60',
+                  'rounded-full px-3 py-1 font-mono text-[13px] tabular-nums transition duration-200 disabled:opacity-60',
                   active
                     ? 'bg-white/[0.14] text-zinc-100'
                     : 'text-zinc-400 hover:text-zinc-100'
                 )}
               >
-                {s}s
+                {SCRIPT_SPEC_LABELS[s]}
               </button>
             );
           })}

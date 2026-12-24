@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentProfile, AgentRunRecord, RhythmMode, StepNumber } from '@manju/shared';
+import type { AgentProfile, AgentRunRecord, RhythmMode, ScriptSpec, StepNumber } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
 import { buildAutoProfiles } from '../agents/cliAdapter.js';
 import { checkSegment, projectRoot } from '../security/pathGuard.js';
 
 export interface EpisodeState {
   rhythmMode?: RhythmMode;
-  scriptSpec?: 90 | 120;
+  scriptSpec?: ScriptSpec;
   step1Approved?: boolean;
   step6Committed?: boolean;
   step7Archived?: boolean;
@@ -35,7 +35,7 @@ function stateFile(id: string) {
 
 export function readState(id: string): Record<string, EpisodeState> {
   const file = stateFile(id);
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
 }
 export function saveState(id: string, key: string, state: EpisodeState) {
   atomicWrite(stateFile(id), { ...readState(id), [key]: state });
