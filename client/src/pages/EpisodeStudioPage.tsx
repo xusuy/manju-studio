@@ -396,10 +396,12 @@ export const EpisodeStudioPage: React.FC = () => {
         setEpisode(ep);
         if (assets) setProjectAssets(assets);
 
-        // Preload primary text files for steps 1, 2, 3, 4, 5
+        // Preload or refresh clean primary text files for steps 1, 2, 3, 4, 5
         for (const s of ep.steps) {
-          if (s.primaryFileRelPath && !filesRef.current[s.primaryFileRelPath]) {
-            void loadFileIntoBuffer(s.primaryFileRelPath, false);
+          if (!s.primaryFileRelPath) continue;
+          const existing = filesRef.current[s.primaryFileRelPath];
+          if (!existing || existing.content === existing.savedContent) {
+            void loadFileIntoBuffer(s.primaryFileRelPath, Boolean(existing));
           }
         }
         void refreshReports(ep);

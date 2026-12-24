@@ -240,6 +240,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [openGateId, setOpenGateId] = useState<number | null>(null);
   const [videoMetaOpen, setVideoMetaOpen] = useState(false);
+  const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -1607,7 +1608,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
                 tab === id
-                  ? 'bg-[#e2b354]/16 text-[#edd08a]'
+                  ? 'bg-[#e2b354]/15 text-[#edd08a]'
                   : 'text-zinc-300 hover:text-white'
               )}
             >
@@ -1663,6 +1664,71 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           </div>
         </div>
       )}
+
+      {/* Pinned Result / Error Banner when latest AI run finished while viewing Node/Assets tab */}
+      {!aiStreaming &&
+        aiActiveRun &&
+        tab !== 'ai' &&
+        dismissedRunId !== aiActiveRun.runId &&
+        (aiActiveRun.status === 'failed' ||
+          aiActiveRun.status === 'completed' ||
+          aiActiveRun.status === 'cancelled') && (
+          <div
+            className={cn(
+              'shrink-0 space-y-1.5 border-b px-4 py-2.5 text-xs',
+              aiActiveRun.status === 'failed'
+                ? 'border-[#EF4444]/35 bg-[#EF4444]/15 text-[#FCA5A5]'
+                : aiActiveRun.status === 'completed'
+                ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
+                : 'border-white/15 bg-white/[0.04] text-zinc-300'
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+                {aiActiveRun.status === 'failed' ? (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                ) : aiActiveRun.status === 'completed' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="truncate">
+                  Step {aiActiveRun.step} ·{' '}
+                  {aiActiveRun.status === 'failed'
+                    ? 'AI 执行失败'
+                    : aiActiveRun.status === 'completed'
+                    ? 'AI 生成已完成'
+                    : 'AI 已手动停止'}
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRawLogsOpen(aiActiveRun.status === 'failed');
+                    onTabChange('ai');
+                  }}
+                  className="rounded border border-current/30 px-2 py-0.5 text-xs hover:bg-white/10"
+                >
+                  查看详情
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedRunId(aiActiveRun.runId)}
+                  className="rounded p-0.5 opacity-80 hover:bg-white/10 hover:opacity-100"
+                  title="关闭提示"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            {(aiActiveRun.errorMessage || aiProgress?.detail) && (
+              <p className="line-clamp-3 break-words text-xs leading-relaxed opacity-90">
+                {aiActiveRun.errorMessage || aiProgress?.detail}
+              </p>
+            )}
+          </div>
+        )}
 
       {/* Drawer Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 scrollbar-thin">

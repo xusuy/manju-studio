@@ -108,13 +108,16 @@ export class Runner {
       plan.files.push({relPath:asset.rel,label:'重绘原图',readOnly:true,exists:!!stat,sizeBytes:stat?.size ?? 0,estimatedTokens:0});
       plan.totalBytes+=stat?.size ?? 0;
     }
-    const files = plan.files.map(file=>file.relPath+(file.readOnly?'（只读）':''));
+    const projectAbs = ep.root.replace(/\\/g, '/');
+    const absPath = (rel:string) => path.join(ep.root,rel).replace(/\\/g, '/');
+    const files = plan.files.map(file=>`${file.relPath}（绝对路径：${absPath(file.relPath)}）${file.readOnly?'（只读）':''}`);
     const {spec,rhythmMode} = episodeScriptConfig(ep.state);
     const step2FormatNote = step === 2 && !image ? (
       rhythmMode === 'four_beat'
         ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
         : '剧本格式要求：正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:20`、`0:20-0:45`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
+    const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
     const prompt = (job ? ['HappyWan 任务 '+happywanTaskNo,job.result.resolution,mode==='dry-run'?'仅本地预检':'已确认估价'] :
       asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
         '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
@@ -123,8 +126,10 @@ export class Runner {
       '归档铁律：沿用分镜资产编号，按“编号_中文名称_视图.png”命名，分类归档，禁止覆盖已有素材。',
       ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),...seasonDirs.map(dir=>ep.seasonDir+'/本季专属资产/'+dir+'/'),
       userInstruction] : [stage.role,...(step <= 2 ? [] : [stage.description]),
-      '你正在当前项目工作目录内执行任务：请先阅读以下挂载文件，再将完整 Markdown 成果直接写入目标输出文件（不要只在对话里输出文本而不写盘）；严禁改写规则库与 AGENTS.md。',
-      ...files,...plan.extraNotes,step2FormatNote,'输出：'+plan.outputRelPath,userInstruction]).filter(Boolean).join('\n');
+      `工作目录：${projectAbs}`,
+      '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
+      '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等，无交互模式下终端命令会被直接拦截导致任务失败）；严禁改写规则库与 AGENTS.md。',
+      ...files,...plan.extraNotes,step2FormatNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
     const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : undefined,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
