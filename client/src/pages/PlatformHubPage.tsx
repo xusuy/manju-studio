@@ -341,7 +341,7 @@ export const PlatformHubPage: React.FC = () => {
 
       {/* Main 3D Orbital Floating Stage */}
       <main
-        className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-16 pt-16"
+        className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-16 pt-20"
         onMouseMove={handleStageMouseMove}
         onMouseLeave={handleStageMouseLeave}
       >

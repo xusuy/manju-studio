@@ -601,269 +601,272 @@ export const SeriesHomePage: React.FC = () => {
           </div>
         ) : (
           <main className="pb-24">
-            {/* Cinematic Poster Hero (66vh golden ratio so cast section peeks in) */}
-            <section className="mx-auto flex min-h-[500px] h-[68vh] max-h-[650px] w-full max-w-[1440px] flex-col justify-end px-5 pb-10 pt-20 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
-              {/* Bottom-left Season Nav + Pure Editorial Typography */}
-              <div className="max-w-2xl animate-cinema-in rounded-2xl bg-gradient-to-t from-[#060608]/55 via-[#060608]/25 to-transparent p-1 sm:bg-none">
-                {/* Top Hero Season Switcher Bar */}
-                <div
-                  aria-label="分季导航条"
-                  className="mb-4 flex flex-wrap items-center gap-2"
-                >
-                  {project.seasons.map((season) => {
-                    const active = season.seasonId === selectedSeason?.seasonId;
-                    return (
-                      <button
-                        key={season.seasonId}
-                        type="button"
-                        onClick={() => selectSeason(season.seasonId)}
-                        className={cn(
-                          'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
-                          active
-                            ? 'border-[#E2B354]/75 bg-[#E2B354]/20 text-[#F6DFA2] shadow-[0_0_20px_-6px_rgba(226,179,84,0.45)]'
-                            : 'border-white/[0.16] bg-[#0D0E13]/82 text-zinc-200 hover:border-white/[0.32] hover:bg-white/[0.1] hover:text-white'
-                        )}
-                      >
-                        <span>
-                          第 {pad2(season.seasonNumber)} 季 · {season.title}
-                        </span>
-                        <span
-                          className={cn(
-                            'rounded-full px-2 py-0.5 font-mono text-xs tabular-nums',
-                            active
-                              ? 'bg-[#E2B354]/25 text-[#FFF0C2]'
-                              : 'bg-white/[0.1] text-zinc-300'
-                          )}
-                        >
-                          {season.episodes.length} 集
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {uncreatedBlueprints.map((bp) => (
+            {/* Cinematic Poster Hero: natural fluid height with safe top clearance below fixed h-14 header */}
+            <section className="mx-auto flex min-h-[460px] w-full max-w-[1440px] flex-col justify-between gap-8 px-5 pb-10 pt-24 sm:px-8">
+              {/* Top Row: Season Switcher Bar */}
+              <div
+                aria-label="分季导航条"
+                className="flex w-full flex-wrap items-center gap-2"
+              >
+                {project.seasons.map((season) => {
+                  const active = season.seasonId === selectedSeason?.seasonId;
+                  return (
                     <button
-                      key={`bp-${bp.seasonNumber}`}
+                      key={season.seasonId}
                       type="button"
-                      onClick={() => openCreateSeasonModal(bp.seasonNumber)}
-                      title={`点击一键开启第 ${pad2(bp.seasonNumber)} 季：${bp.positioning || bp.suggestedTitle}`}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/[0.28] bg-[#0D0E13]/52 px-3.5 py-1.5 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition duration-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]"
+                      onClick={() => selectSeason(season.seasonId)}
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
+                        active
+                          ? 'border-[#E2B354]/75 bg-[#E2B354]/20 text-[#F6DFA2] shadow-[0_0_20px_-6px_rgba(226,179,84,0.45)]'
+                          : 'border-white/[0.16] bg-[#0D0E13]/82 text-zinc-200 hover:border-white/[0.32] hover:bg-white/[0.1] hover:text-white'
+                      )}
                     >
                       <span>
-                        第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
+                        第 {pad2(season.seasonNumber)} 季 · {season.title}
+                      </span>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 font-mono text-xs tabular-nums',
+                          active
+                            ? 'bg-[#E2B354]/25 text-[#FFF0C2]'
+                            : 'bg-white/[0.1] text-zinc-300'
+                        )}
+                      >
+                        {season.episodes.length} 集
                       </span>
                     </button>
-                  ))}
+                  );
+                })}
 
+                {uncreatedBlueprints.map((bp) => (
                   <button
+                    key={`bp-${bp.seasonNumber}`}
                     type="button"
-                    onClick={() => openCreateSeasonModal(null)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#E2B354]/10 px-3.5 py-1.5 text-[13px] font-semibold text-[#F2D898] backdrop-blur-md transition duration-200 hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
+                    onClick={() => openCreateSeasonModal(bp.seasonNumber)}
+                    title={`点击一键开启第 ${pad2(bp.seasonNumber)} 季：${bp.positioning || bp.suggestedTitle}`}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/[0.28] bg-[#0D0E13]/52 px-3.5 py-1.5 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition duration-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]"
                   >
-                    <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
-                    <span>自定义新季</span>
-                  </button>
-                </div>
-
-                <div className="font-mono text-[13px] uppercase tracking-[0.18em] text-[#E2B354]">
-                  第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
-                  {selectedSeason ? ` · ${selectedSeason.title}` : ''}
-                  {' · '}
-                  <span className="text-zinc-200">{project.visualStyle}</span>
-                </div>
-
-                <h1 className="mt-3 font-display text-4xl font-semibold leading-[1.1] tracking-[0.04em] text-white sm:text-5xl xl:text-6xl">
-                  {project.name}
-                </h1>
-
-                {heroSubtitleText && (
-                  <p className="mt-3.5 max-w-xl text-[15px] leading-7 text-zinc-200 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
-                    {heroSubtitleText}
-                  </p>
-                )}
-
-                {/* Progress line + stats */}
-                <div className="mt-5 max-w-md">
-                  <div className="flex items-center justify-between font-mono text-[13px] tabular-nums text-zinc-200">
                     <span>
-                      {isSelectedLedgerSeason
-                        ? `已完成 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
-                        : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已完结 ${selectedSeasonCompletedCount} 集`}
+                      第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
                     </span>
-                    <span className="text-[#E2B354]">{progressPct}%</span>
-                  </div>
-                  <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.14]">
-                    <div
-                      className="h-full rounded-full bg-[#E2B354] transition-all duration-500"
-                      style={{
-                        width: `${Math.max(
-                          progressPct,
-                          isSelectedLedgerSeason
-                            ? project.completedEpisodes > 0
-                              ? 3
-                              : 0
-                            : selectedSeasonCompletedCount > 0
-                            ? 3
-                            : 0
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
+                  </button>
+                ))}
 
-                {/* Dual CTAs */}
-                <div className="mt-6 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleEnterStudio}
-                    disabled={!selectedSeason || !currentEpisode}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#E2B354] px-6 py-3 text-sm font-semibold text-[#060608] shadow-amber-glow transition duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {selectedSeason && currentEpisode
-                      ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · ${currentEpisode.episodeKey} 工作台`
-                      : `进入第 ${pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季工作台`}
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateNextEpisode()}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/[0.2] bg-[#060608]/55 px-6 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-md transition duration-200 hover:border-white/35 hover:bg-white/[0.12]"
-                  >
-                    <Plus className="h-4 w-4 text-[#E2B354]" />
-                    开启第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季下一集
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => openCreateSeasonModal(null)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#E2B354]/10 px-3.5 py-1.5 text-[13px] font-semibold text-[#F2D898] backdrop-blur-md transition duration-200 hover:border-[#E2B354]/75 hover:bg-[#E2B354]/20"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
+                  <span>自定义新季</span>
+                </button>
               </div>
 
-              {/* Bottom-right Tactile Frameless Rounded Video Preview Card or Standby Guide */}
-              {selectedSeason && (
-                <div className="mt-8 w-full max-w-[320px] shrink-0 xl:max-w-[360px] lg:mt-0">
-                  {heroVideoUrl ? (
-                    <>
-                      <TactileCard
-                        variant="gold"
-                        maxTiltDeg={4.5}
-                        liftPx={5}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() =>
-                          setLightbox({
-                            kind: 'video',
-                            url: heroVideoUrl,
-                            title: heroVideoName,
-                            subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
-                          })
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
+              {/* Bottom Row: Editorial Typography & CTAs + Video Monitor / Standby Card */}
+              <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
+                {/* Bottom-left Pure Editorial Typography */}
+                <div className="max-w-2xl animate-cinema-in rounded-2xl bg-gradient-to-t from-[#060608]/55 via-[#060608]/25 to-transparent p-1 sm:bg-none">
+                  <div className="font-mono text-[13px] uppercase tracking-[0.18em] text-[#E2B354]">
+                    第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
+                    {selectedSeason ? ` · ${selectedSeason.title}` : ''}
+                    {' · '}
+                    <span className="text-zinc-200">{project.visualStyle}</span>
+                  </div>
+
+                  <h1 className="mt-3 font-display text-4xl font-semibold leading-[1.1] tracking-[0.04em] text-white sm:text-5xl xl:text-6xl">
+                    {project.name}
+                  </h1>
+
+                  {heroSubtitleText && (
+                    <p className="mt-3.5 max-w-xl text-[15px] leading-7 text-zinc-200 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                      {heroSubtitleText}
+                    </p>
+                  )}
+
+                  {/* Progress line + stats */}
+                  <div className="mt-5 max-w-md">
+                    <div className="flex items-center justify-between font-mono text-[13px] tabular-nums text-zinc-200">
+                      <span>
+                        {isSelectedLedgerSeason
+                          ? `已完成 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
+                          : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已完结 ${selectedSeasonCompletedCount} 集`}
+                      </span>
+                      <span className="text-[#E2B354]">{progressPct}%</span>
+                    </div>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.14]">
+                      <div
+                        className="h-full rounded-full bg-[#E2B354] transition-all duration-500"
+                        style={{
+                          width: `${Math.max(
+                            progressPct,
+                            isSelectedLedgerSeason
+                              ? project.completedEpisodes > 0
+                                ? 3
+                                : 0
+                              : selectedSeasonCompletedCount > 0
+                              ? 3
+                              : 0
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Dual CTAs */}
+                  <div className="mt-6 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleEnterStudio}
+                      disabled={!selectedSeason || !currentEpisode}
+                      className="inline-flex items-center gap-2 rounded-full bg-[#E2B354] px-6 py-3 text-sm font-semibold text-[#060608] shadow-amber-glow transition duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {selectedSeason && currentEpisode
+                        ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · ${currentEpisode.episodeKey} 工作台`
+                        : `进入第 ${pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季工作台`}
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateNextEpisode()}
+                      className="inline-flex items-center gap-2 rounded-full border border-white/[0.2] bg-[#060608]/55 px-6 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-md transition duration-200 hover:border-white/35 hover:bg-white/[0.12]"
+                    >
+                      <Plus className="h-4 w-4 text-[#E2B354]" />
+                      开启第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季下一集
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bottom-right Tactile Frameless Rounded Video Preview Card or Standby Guide */}
+                {selectedSeason && (
+                  <div className="w-full max-w-[320px] shrink-0 xl:max-w-[360px]">
+                    {heroVideoUrl ? (
+                      <>
+                        <TactileCard
+                          variant="gold"
+                          maxTiltDeg={4.5}
+                          liftPx={5}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() =>
                             setLightbox({
                               kind: 'video',
                               url: heroVideoUrl,
                               title: heroVideoName,
                               subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
-                            });
+                            })
                           }
-                        }}
-                        className="group cursor-pointer rounded-2xl bg-black/70"
-                      >
-                        <div className="relative aspect-video w-full overflow-hidden bg-black">
-                          <video
-                            key={heroVideoUrl}
-                            src={heroVideoUrl}
-                            muted
-                            loop
-                            autoPlay={!reducedMotion}
-                            playsInline
-                            preload="metadata"
-                            className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
-                          />
-                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
-                          <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
-                              <Play className="ml-0.5 h-4 w-4 fill-current" />
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setLightbox({
+                                kind: 'video',
+                                url: heroVideoUrl,
+                                title: heroVideoName,
+                                subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · 1080P 成片底片`,
+                              });
+                            }
+                          }}
+                          className="group cursor-pointer rounded-2xl bg-black/70"
+                        >
+                          <div className="relative aspect-video w-full overflow-hidden bg-black">
+                            <video
+                              key={heroVideoUrl}
+                              src={heroVideoUrl}
+                              muted
+                              loop
+                              autoPlay={!reducedMotion}
+                              playsInline
+                              preload="metadata"
+                              className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
+                            />
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
+                                <Play className="ml-0.5 h-4 w-4 fill-current" />
+                              </div>
+                            </div>
+                            <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-medium text-zinc-100 drop-shadow">
+                                {videoClipLabel}
+                              </span>
                             </div>
                           </div>
-                          <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
-                            <span className="truncate text-sm font-medium text-zinc-100 drop-shadow">
-                              {videoClipLabel}
-                            </span>
-                          </div>
-                        </div>
-                      </TactileCard>
+                        </TactileCard>
 
-                      {heroClips.length > 1 && (
-                        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
-                          {heroClips.map((clip, idx) => {
-                            const active = idx === activeClipIdx;
-                            return (
-                              <button
-                                key={clip.id || clip.url}
-                                type="button"
-                                onClick={() => setActiveClipIdx(idx)}
-                                className={cn(
-                                  'rounded-full border px-3 py-1 text-xs font-medium transition',
-                                  active
-                                    ? 'border-[#E2B354]/60 bg-[#E2B354]/20 text-[#F6DFA2]'
-                                    : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
-                                )}
-                              >
-                                {getClipShortLabel(clip.name, idx)}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <TactileCard
-                      variant="default"
-                      maxTiltDeg={3}
-                      liftPx={4}
-                      className="rounded-2xl bg-[#0D0E13]/88 backdrop-blur-xl"
-                      innerClassName="p-5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-xs tracking-[0.12em] text-[#E2B354]">
-                          <Film className="h-3.5 w-3.5" />
-                          第 {pad2(selectedSeason.seasonNumber)} 季监视器
-                        </span>
-                        <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-zinc-200">
-                          {clipsLoading ? '读取中…' : '待开拍'}
-                        </span>
-                      </div>
-                      <h3 className="mt-3 font-display text-lg font-semibold tracking-[0.03em] text-white">
-                        第 {pad2(selectedSeason.seasonNumber)} 季样片待开拍
-                      </h3>
-                      <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-zinc-300">
-                        {selectedSeasonBlueprint?.positioning ||
-                          `${selectedSeason.title} 尚未生成本季视频底片，进入首集完成分镜与视频生成后将在此自动轮播。`}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const firstEp = selectedSeason.episodes[0];
-                          if (firstEp) {
-                            navigate(
-                              episodeRoute(
-                                project.projectId,
-                                selectedSeason.seasonId,
-                                firstEp.episodeId
-                              )
-                            );
-                          } else {
-                            void handleCreateNextEpisode();
-                          }
-                        }}
-                        className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/14 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/80 hover:bg-[#E2B354]/22"
+                        {heroClips.length > 1 && (
+                          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
+                            {heroClips.map((clip, idx) => {
+                              const active = idx === activeClipIdx;
+                              return (
+                                <button
+                                  key={clip.id || clip.url}
+                                  type="button"
+                                  onClick={() => setActiveClipIdx(idx)}
+                                  className={cn(
+                                    'rounded-full border px-3 py-1 text-xs font-medium transition',
+                                    active
+                                      ? 'border-[#E2B354]/60 bg-[#E2B354]/20 text-[#F6DFA2]'
+                                      : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
+                                  )}
+                                >
+                                  {getClipShortLabel(clip.name, idx)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <TactileCard
+                        variant="default"
+                        maxTiltDeg={3}
+                        liftPx={4}
+                        className="rounded-2xl bg-[#0D0E13]/88 backdrop-blur-xl"
+                        innerClassName="p-5"
                       >
-                        <span>前往首集开拍</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </TactileCard>
-                  )}
-                </div>
-              )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-xs tracking-[0.12em] text-[#E2B354]">
+                            <Film className="h-3.5 w-3.5" />
+                            第 {pad2(selectedSeason.seasonNumber)} 季监视器
+                          </span>
+                          <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-zinc-200">
+                            {clipsLoading ? '读取中…' : '待开拍'}
+                          </span>
+                        </div>
+                        <h3 className="mt-3 font-display text-lg font-semibold tracking-[0.03em] text-white">
+                          第 {pad2(selectedSeason.seasonNumber)} 季样片待开拍
+                        </h3>
+                        <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-zinc-300">
+                          {selectedSeasonBlueprint?.positioning ||
+                            `${selectedSeason.title} 尚未生成本季视频底片，进入首集完成分镜与视频生成后将在此自动轮播。`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstEp = selectedSeason.episodes[0];
+                            if (firstEp) {
+                              navigate(
+                                episodeRoute(
+                                  project.projectId,
+                                  selectedSeason.seasonId,
+                                  firstEp.episodeId
+                                )
+                              );
+                            } else {
+                              void handleCreateNextEpisode();
+                            }
+                          }}
+                          className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/14 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/80 hover:bg-[#E2B354]/22"
+                        >
+                          <span>前往首集开拍</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </TactileCard>
+                    )}
+                  </div>
+                )}
+              </div>
             </section>
 
             {/* Discrepancy subtle hairline notice */}
