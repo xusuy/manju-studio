@@ -3,137 +3,138 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
+  FileCheck2,
+  GitBranch,
   Lock,
-  PanelLeft,
+  PanelRight,
   Plus,
   Sparkles,
-  X,
 } from 'lucide-react';
-import { PIPELINE_STAGES } from '@manju/shared';
 import type {
+  AgentProgressPayload,
+  AgentRunRecord,
+  AgentStreamEvent,
+  AgentTaskKind,
   EpisodeDetail,
   EpisodeSettingsReq,
+  HappyWanValidationReport,
+  ProjectAssetsPayload,
   ProjectDetail,
+  ScriptValidationReport,
   StepNumber,
-  StepSummary,
+  StoryboardValidationReport,
 } from '@manju/shared';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, subscribeAgentRunStream } from '../api/client';
+import { AgentConfigModal } from '../components/AgentConfigModal';
 import { CreateSeasonModal } from '../components/CreateSeasonModal';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
-import { MarkdownViewer } from '../components/MarkdownViewer';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
 import { RuleLibraryModal } from '../components/RuleLibraryModal';
-import { StudioDrawer, type DrawerTab, type RunProgressInfo } from '../components/StudioDrawer';
-import { Step1BeatPanel } from '../components/steps/Step1BeatPanel';
-import { Step2ScriptPanel } from '../components/steps/Step2ScriptPanel';
-import { Step3QaPanel } from '../components/steps/Step3QaPanel';
-import { Step4StoryboardPanel } from '../components/steps/Step4StoryboardPanel';
-import { Step5HappyWanPanel } from '../components/steps/Step5HappyWanPanel';
-import { Step6LedgerPanel } from '../components/steps/Step6LedgerPanel';
-import { Step7ArchivePanel } from '../components/steps/Step7ArchivePanel';
 import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
-  cn,
-  formatElapsedClock,
-  getStepStatusMeta,
-  isTypingTarget,
-  pad2,
-} from '../utils/format';
+  BEAT_NODE_ID,
+  type InspectorTab,
+  type MainViewMode,
+} from '../components/canvas/canvasTypes';
+import {
+  HappyWanGenModal,
+  type HappyWanConfirmPayload,
+} from '../components/canvas/HappyWanGenModal';
+import { NodeInspectorDrawer } from '../components/canvas/NodeInspectorDrawer';
+import { PipelineCanvasView } from '../components/canvas/PipelineCanvasView';
+import { ScriptQaFusionView } from '../components/canvas/ScriptQaFusionView';
+import { SourceEditorModal } from '../components/canvas/SourceEditorModal';
+import { cn, formatDurationMs, formatElapsedClock, pad2 } from '../utils/format';
 import { episodeRoute, projectRoute, setRememberedSeasonId } from '../utils/routes';
-
-const STEP_SHORT_LABELS: Record<StepNumber, string> = {
-  1: '节拍',
-  2: '剧本',
-  3: '质检',
-  4: '分镜',
-  5: '视频',
-  6: '账本',
-  7: '确权',
-};
 
 export const EpisodeStudioPage: React.FC = () => {
   const { projectId = '', seasonId = '', episodeId = '' } = useParams();
   const navigate = useNavigate();
   const { pushToast } = useToast();
 
+  // Core data state
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [episode, setEpisode] = useState<EpisodeDetail | null>(null);
+  const [projectAssets, setProjectAssets] = useState<ProjectAssetsPayload | null>(null);
+  const [scriptReport, setScriptReport] = useState<ScriptValidationReport | null>(null);
+  const [storyboardReport, setStoryboardReport] = useState<StoryboardValidationReport | null>(null);
+  const [happywanReport, setHappywanReport] = useState<HappyWanValidationReport | null>(null);
+  const [validatingScript, setValidatingScript] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
 
-  const [focusedStep, setFocusedStep] = useState<StepNumber>(1);
+  // View & selection state
+  const [viewMode, setViewMode] = useState<MainViewMode>('canvas');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(BEAT_NODE_ID);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('node');
   const [epMenuOpen, setEpMenuOpen] = useState(false);
+  const [mappingPreview, setMappingPreview] = useState<{ taskNo: string; shotNos: string[] } | null>(null);
+  const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
 
-  // Unified page-level file buffers (includes Step 6 tri-files!)
+  // Unified file buffers
   const [files, setFiles] = useState<Record<string, FileBufferState>>({});
   const filesRef = useRef<Record<string, FileBufferState>>({});
   filesRef.current = files;
 
-  const [validationVersion, setValidationVersion] = useState(0);
-  const [settingsSaving, setSettingsSaving] = useState(false);
-  const [dockAdvancing, setDockAdvancing] = useState(false);
+  // Modals
+  const [agentConfigOpen, setAgentConfigOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [createSeasonOpen, setCreateSeasonOpen] = useState(false);
+  const [forceBlock, setForceBlock] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
+  const [fileModal, setFileModal] = useState<{
+    open: boolean;
+    title: string;
+    relPath: string;
+    initialMode: 'visual' | 'source';
+  }>({ open: false, title: '', relPath: '', initialMode: 'source' });
+  const [hwModal, setHwModal] = useState<{
+    open: boolean;
+    taskNo: string;
+    resolution?: string;
+  }>({ open: false, taskNo: '' });
+
+  // Unified AI run state
+  const [aiRuns, setAiRuns] = useState<AgentRunRecord[]>([]);
+  const [aiActiveRun, setAiActiveRun] = useState<AgentRunRecord | null>(null);
+  const [aiEvents, setAiEvents] = useState<AgentStreamEvent[]>([]);
+  const [aiProgress, setAiProgress] = useState<AgentProgressPayload | null>(null);
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const [clockTick, setClockTick] = useState(() => Date.now());
+  const unsubRef = useRef<(() => void) | null>(null);
+  const aiProgressRef = useRef<AgentProgressPayload | null>(null);
+  aiProgressRef.current = aiProgress;
+  const aiActiveRunRef = useRef<AgentRunRecord | null>(null);
+  aiActiveRunRef.current = aiActiveRun;
+
   const loadReqIdRef = useRef(0);
   const routeKey = `${projectId}/${seasonId}/${episodeId}`;
   const routeKeyRef = useRef(routeKey);
   routeKeyRef.current = routeKey;
 
-  // Side panels (default collapsed)
-  const [refPanelOpen, setRefPanelOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('agent');
-  const [agentRunning, setAgentRunning] = useState(false);
-  const [runProgress, setRunProgress] = useState<RunProgressInfo | null>(null);
-  const [cancelSignal, setCancelSignal] = useState(0);
-  const [clockTick, setClockTick] = useState(() => Date.now());
-
+  // Clock ticker for running AI
   useEffect(() => {
-    if (!agentRunning && !runProgress?.running) return;
+    if (!aiStreaming) return;
     setClockTick(Date.now());
     const id = window.setInterval(() => setClockTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [agentRunning, runProgress?.running]);
+  }, [aiStreaming]);
 
   const runningElapsedLabel = useMemo(() => {
-    if (!runProgress?.startedAt) return '';
-    const started = Date.parse(runProgress.startedAt);
+    if (!aiActiveRun?.startedAt) return '';
+    const started = Date.parse(aiActiveRun.startedAt);
     if (Number.isNaN(started)) return '';
     return formatElapsedClock(Math.max(0, clockTick - started));
-  }, [runProgress?.startedAt, clockTick]);
+  }, [aiActiveRun?.startedAt, clockTick]);
 
-  // Track narrow viewport (< 1440px) for mutual exclusion of left/right side panels
-  const [isWideViewport, setIsWideViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1440 : true
-  );
-
-  useEffect(() => {
-    const onResize = () => {
-      const wide = window.innerWidth >= 1440;
-      setIsWideViewport(wide);
-      if (!wide) {
-        setRefPanelOpen((refOpen) => {
-          if (refOpen) {
-            setDrawerOpen(false);
-          }
-          return refOpen;
-        });
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  // Modals
-  const [rulesOpen, setRulesOpen] = useState(false);
-  const [createSeasonOpen, setCreateSeasonOpen] = useState(false);
-  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
-  const [forceBlock, setForceBlock] = useState<string | null>(null);
-
-  // Compute dirty files across the entire studio (including Step 6 tri-files)
+  // Unsaved draft protection
   const dirtyPaths = useMemo(
     () =>
       Object.values(files)
@@ -143,7 +144,6 @@ export const EpisodeStudioPage: React.FC = () => {
   );
   const hasAnyDirty = dirtyPaths.length > 0;
 
-  // Browser unload + back button (popstate) warning when unsaved drafts exist
   useEffect(() => {
     if (!hasAnyDirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -177,54 +177,7 @@ export const EpisodeStudioPage: React.FC = () => {
     [hasAnyDirty, dirtyPaths.length]
   );
 
-  const loadEpisode = useCallback(
-    async (keepFocus = false) => {
-      if (!projectId || !seasonId || !episodeId) return;
-      const reqId = ++loadReqIdRef.current;
-      if (!keepFocus) setLoading(true);
-      setError(null);
-      try {
-        const [proj, ep] = await Promise.all([
-          api.getProject(projectId),
-          api.getEpisode(projectId, seasonId, episodeId),
-        ]);
-        if (reqId !== loadReqIdRef.current) return;
-        setProject(proj);
-        setEpisode(ep);
-        if (!keepFocus) {
-          const active =
-            ep.steps.find(
-              (s) =>
-                s.status === 'waiting_gate' ||
-                s.status === 'blocked_circuit' ||
-                s.status === 'in_progress' ||
-                s.status === 'ready'
-            ) ?? ep.steps[0];
-          if (active) setFocusedStep(active.step);
-        }
-      } catch (err) {
-        if (reqId !== loadReqIdRef.current) return;
-        setError(err instanceof Error ? err.message : '加载剧集工作台失败');
-      } finally {
-        if (reqId === loadReqIdRef.current) {
-          setLoading(false);
-        }
-      }
-    },
-    [projectId, seasonId, episodeId]
-  );
-
-  useEffect(() => {
-    if (projectId && seasonId) {
-      setRememberedSeasonId(projectId, seasonId);
-    }
-  }, [projectId, seasonId]);
-
-  useEffect(() => {
-    setFiles({});
-    void loadEpisode(false);
-  }, [loadEpisode]);
-
+  // File buffer operations
   const loadFileIntoBuffer = useCallback(
     async (relPath: string, force = false) => {
       if (!relPath || !projectId) return;
@@ -233,10 +186,10 @@ export const EpisodeStudioPage: React.FC = () => {
         return;
       }
       if (force && existing && existing.content !== existing.savedContent) {
-        const confirmed = window.confirm(
-          '当前文件有未保存修改，刷新将用磁盘最新版本覆盖本地草稿，确认放弃未保存改动？'
+        const ok = window.confirm(
+          '当前文件有未保存修改，刷新将用磁盘最新版本覆盖本地草稿，确认继续？'
         );
-        if (!confirmed) return;
+        if (!ok) return;
       }
       setFiles((prev) => ({
         ...prev,
@@ -290,48 +243,6 @@ export const EpisodeStudioPage: React.FC = () => {
     },
     [projectId]
   );
-
-  const ensureFileLoaded = useCallback(
-    (relPath: string) => {
-      if (!relPath) return;
-      if (!filesRef.current[relPath]) {
-        void loadFileIntoBuffer(relPath, false);
-      }
-    },
-    [loadFileIntoBuffer]
-  );
-
-  const activeStepSummary = useMemo<StepSummary | undefined>(
-    () => episode?.steps.find((s) => s.step === focusedStep),
-    [episode, focusedStep]
-  );
-
-  const prevStepSummary = useMemo<StepSummary | undefined>(() => {
-    if (!episode || focusedStep <= 1) return undefined;
-    return episode.steps.find((s) => s.step === focusedStep - 1);
-  }, [episode, focusedStep]);
-
-  const nextStepSummary = useMemo<StepSummary | undefined>(() => {
-    if (!episode || focusedStep >= 7) return undefined;
-    return episode.steps.find((s) => s.step === focusedStep + 1);
-  }, [episode, focusedStep]);
-
-  // Auto-load primary file of focused step
-  useEffect(() => {
-    const relPath = activeStepSummary?.primaryFileRelPath;
-    if (relPath && !filesRef.current[relPath]) {
-      void loadFileIntoBuffer(relPath, false);
-    }
-  }, [activeStepSummary?.primaryFileRelPath, validationVersion, loadFileIntoBuffer]);
-
-  // Auto-load previous step primary file when left reference panel is open
-  useEffect(() => {
-    if (!refPanelOpen) return;
-    const prevRel = prevStepSummary?.primaryFileRelPath;
-    if (prevRel && !filesRef.current[prevRel]) {
-      void loadFileIntoBuffer(prevRel, false);
-    }
-  }, [refPanelOpen, prevStepSummary?.primaryFileRelPath, loadFileIntoBuffer]);
 
   const handleEditContent = useCallback((relPath: string, nextContent: string) => {
     setFiles((prev) => {
@@ -387,7 +298,7 @@ export const EpisodeStudioPage: React.FC = () => {
           },
         }));
         pushToast({ tone: 'success', title: '文件已保存' });
-        await loadEpisode(true);
+        void refreshAllData(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'FILE_CONFLICT') {
           setFiles((prev) => ({
@@ -417,27 +328,366 @@ export const EpisodeStudioPage: React.FC = () => {
         });
       }
     },
-    [projectId, pushToast, loadEpisode]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projectId, pushToast]
   );
 
-  const handleUpdateSettings = useCallback(
-    async (patch: EpisodeSettingsReq): Promise<boolean> => {
-      if (!projectId || !seasonId || !episodeId) return false;
-      const reqRouteKey = routeKeyRef.current;
-      setSettingsSaving(true);
+  // Data fetching
+  const refreshAssets = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const a = await api.getProjectAssets(projectId, seasonId);
+      setProjectAssets(a);
+    } catch {
+      // silent background fetch
+    }
+  }, [projectId, seasonId]);
+
+  const refreshReports = useCallback(
+    async (ep?: EpisodeDetail) => {
+      if (!projectId || !seasonId || !episodeId) return;
+      const targetEp = ep ?? episode;
+      const hasScript = targetEp?.steps.find((s) => s.step === 2)?.fileExists;
+      const hasSb = targetEp?.steps.find((s) => s.step === 4)?.fileExists;
+      const hasHw = targetEp?.steps.find((s) => s.step === 5)?.fileExists;
+
+      await Promise.all([
+        hasScript
+          ? api
+              .validateScript(projectId, seasonId, episodeId, {
+                spec: targetEp?.scriptSpec,
+                rhythmMode: targetEp?.rhythmMode,
+              })
+              .then(setScriptReport)
+              .catch(() => setScriptReport(null))
+          : Promise.resolve(setScriptReport(null)),
+        hasSb
+          ? api
+              .validateStoryboard(projectId, seasonId, episodeId, {})
+              .then(setStoryboardReport)
+              .catch(() => setStoryboardReport(null))
+          : Promise.resolve(setStoryboardReport(null)),
+        hasHw
+          ? api
+              .validateHappyWan(projectId, seasonId, episodeId, {})
+              .then(setHappywanReport)
+              .catch(() => setHappywanReport(null))
+          : Promise.resolve(setHappywanReport(null)),
+      ]);
+    },
+    [projectId, seasonId, episodeId, episode]
+  );
+
+  const refreshAllData = useCallback(
+    async (keepLoading = false) => {
+      if (!projectId || !seasonId || !episodeId) return;
+      const reqId = ++loadReqIdRef.current;
+      if (!keepLoading) setLoading(true);
+      setError(null);
       try {
-        const updated = await api.updateEpisodeSettings(
+        const [proj, ep, assets] = await Promise.all([
+          api.getProject(projectId),
+          api.getEpisode(projectId, seasonId, episodeId),
+          api.getProjectAssets(projectId, seasonId).catch(() => null),
+        ]);
+        if (reqId !== loadReqIdRef.current) return;
+        setProject(proj);
+        setEpisode(ep);
+        if (assets) setProjectAssets(assets);
+
+        // Preload primary text files for steps 1, 2, 3, 4, 5
+        for (const s of ep.steps) {
+          if (s.primaryFileRelPath && !filesRef.current[s.primaryFileRelPath]) {
+            void loadFileIntoBuffer(s.primaryFileRelPath, false);
+          }
+        }
+        void refreshReports(ep);
+      } catch (err) {
+        if (reqId !== loadReqIdRef.current) return;
+        setError(err instanceof Error ? err.message : '加载剧集工作台失败');
+      } finally {
+        if (reqId === loadReqIdRef.current) setLoading(false);
+      }
+    },
+    [projectId, seasonId, episodeId, loadFileIntoBuffer, refreshReports]
+  );
+
+  const refreshEpisodeOnly = useCallback(async () => {
+    if (!projectId || !seasonId || !episodeId) return;
+    try {
+      const ep = await api.getEpisode(projectId, seasonId, episodeId);
+      setEpisode(ep);
+      void refreshReports(ep);
+    } catch {
+      // ignore
+    }
+  }, [projectId, seasonId, episodeId, refreshReports]);
+
+  useEffect(() => {
+    if (projectId && seasonId) {
+      setRememberedSeasonId(projectId, seasonId);
+    }
+  }, [projectId, seasonId]);
+
+  useEffect(() => {
+    unsubRef.current?.();
+    unsubRef.current = null;
+    setAiStreaming(false);
+    setAiActiveRun(null);
+    setAiEvents([]);
+    setAiProgress(null);
+    setMappingPreview(null);
+    setFiles({});
+    setSelectedNodeId(BEAT_NODE_ID);
+    void refreshAllData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, seasonId, episodeId]);
+
+  useEffect(() => {
+    return () => {
+      unsubRef.current?.();
+      unsubRef.current = null;
+    };
+  }, []);
+
+  const loadRuns = useCallback(async () => {
+    try {
+      const list = await api.listAgentRuns({ projectId, episodeKey: episode?.episodeKey });
+      setAiRuns(list);
+    } catch {
+      // ignore
+    }
+  }, [projectId, episode?.episodeKey]);
+
+  const handleValidateScriptDraft = async (showToast = false) => {
+    if (!episode) return;
+    const scriptRel = episode.steps.find((s) => s.step === 2)?.primaryFileRelPath ?? '';
+    const content = scriptRel ? filesRef.current[scriptRel]?.content : undefined;
+    if (content !== undefined && !content.trim()) {
+      setScriptReport(null);
+      if (showToast) {
+        pushToast({ tone: 'info', title: '尚未生成剧本内容，请先生成或编写后再校验' });
+      }
+      return;
+    }
+    setValidatingScript(true);
+    try {
+      const report = await api.validateScript(projectId, seasonId, episode.episodeId, {
+        content,
+        spec: episode.scriptSpec,
+        rhythmMode: episode.rhythmMode,
+      });
+      setScriptReport(report);
+      if (showToast) {
+        pushToast({
+          tone: report.passed ? 'success' : 'warn',
+          title: report.passed
+            ? `剧本校验通过（${report.totalChars} 字）`
+            : `发现 ${report.issues.length} 项待关注问题`,
+        });
+      }
+    } catch (err) {
+      if (showToast) {
+        pushToast({
+          tone: 'error',
+          title: '校验失败',
+          description: err instanceof Error ? err.message : '未知错误',
+        });
+      }
+    } finally {
+      setValidatingScript(false);
+    }
+  };
+
+  // Unified AI runner
+  const attachRunStream = useCallback(
+    (runId: string, initialRun: AgentRunRecord) => {
+      unsubRef.current?.();
+      setAiStreaming(true);
+      setAiEvents([]);
+      setAiProgress(null);
+      setAiActiveRun(initialRun);
+
+      let lastErr = '';
+
+      unsubRef.current = subscribeAgentRunStream(runId, {
+        onEvent: (ev) => {
+          setAiEvents((prev) => [...prev.slice(-1500), ev]);
+          if (ev.type === 'error') {
+            lastErr = ev.data.message.replace(/^Error:\s*/i, '');
+          }
+          if (ev.type === 'meta') {
+            setAiActiveRun((prev) =>
+              prev && prev.runId === runId
+                ? {
+                    ...prev,
+                    engineLabel: ev.data.engineLabel || prev.engineLabel,
+                    taskKind: ev.data.taskKind || prev.taskKind,
+                    startedAt: ev.data.startedAt || prev.startedAt,
+                  }
+                : prev
+            );
+          }
+          if (ev.type === 'progress') {
+            setAiProgress(ev.data);
+          }
+          if (ev.type === 'done') {
+            setAiStreaming(false);
+            const finalStatus = ev.data.status;
+            const curEngine =
+              aiProgressRef.current?.engineLabel ||
+              aiActiveRunRef.current?.engineLabel ||
+              'AI 引擎';
+
+            setAiProgress({
+              phase: 'finalizing',
+              percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
+              headline:
+                finalStatus === 'completed'
+                  ? `${curEngine} 已完成`
+                  : finalStatus === 'cancelled'
+                  ? '已手动停止'
+                  : '执行未成功',
+              detail:
+                finalStatus === 'completed'
+                  ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
+                  : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+              engineLabel: curEngine,
+              ts: new Date().toISOString(),
+            });
+
+            setAiActiveRun((prev) =>
+              prev && prev.runId === runId
+                ? {
+                    ...prev,
+                    status: finalStatus,
+                    durationMs: ev.data.durationMs,
+                    exitCode: ev.data.exitCode,
+                    errorMessage: lastErr || prev.errorMessage,
+                  }
+                : prev
+            );
+
+            if (finalStatus === 'completed') {
+              pushToast({
+                tone: 'success',
+                title: 'AI 生成完成',
+                description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+              });
+            } else if (finalStatus === 'failed') {
+              pushToast({
+                tone: 'error',
+                title: 'AI 执行未成功',
+                description: lastErr || '请展开 AI 进度面板查看详情',
+              });
+            }
+
+            // Preserve dirty drafts, clear clean cached files so they reload fresh from disk
+            setFiles((prev) => {
+              const next: Record<string, FileBufferState> = {};
+              for (const [k, v] of Object.entries(prev)) {
+                if (v.content !== v.savedContent) {
+                  next[k] = v;
+                }
+              }
+              return next;
+            });
+            setMediaRefreshKey((k) => k + 1);
+            void refreshAllData(true);
+            void loadRuns();
+          }
+        },
+        onError: () => {
+          setAiStreaming(false);
+        },
+      });
+    },
+    [pushToast, refreshAllData, loadRuns]
+  );
+
+  const handleStartAiRun = useCallback(
+    async (params: {
+      step: StepNumber;
+      taskKind?: AgentTaskKind;
+      dryRun?: boolean;
+      userInstruction?: string;
+      targetAssetRelPath?: string;
+      happywanTaskNo?: string;
+      happywanResolution?: '480p' | '720p' | '1080p';
+      happywanSeed?: number;
+      confirmToken?: string;
+    }) => {
+      if (!projectId || !seasonId || !episodeId) return;
+      try {
+        const record = await api.startAgentRun({
           projectId,
           seasonId,
           episodeId,
-          patch
-        );
-        if (reqRouteKey !== routeKeyRef.current) return false;
+          step: params.step,
+          mode: params.dryRun ? 'dry-run' : 'cli',
+          taskKind: params.taskKind ?? 'general',
+          userInstruction: params.userInstruction,
+          targetAssetRelPath: params.targetAssetRelPath,
+          happywanTaskNo: params.happywanTaskNo,
+          happywanResolution: params.happywanResolution,
+          happywanSeed: params.happywanSeed,
+          confirmToken: params.confirmToken,
+        });
+        setAiRuns((prev) => [record, ...prev.filter((r) => r.runId !== record.runId)]);
+        setInspectorOpen(true);
+        attachRunStream(record.runId, record);
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: '启动 AI 失败',
+          description: err instanceof Error ? err.message : '未知错误',
+        });
+      }
+    },
+    [projectId, seasonId, episodeId, attachRunStream, pushToast]
+  );
+
+  const handleCancelAiRun = useCallback(async () => {
+    const run = aiActiveRunRef.current;
+    if (!run) return;
+    try {
+      await api.cancelAgentRun(run.runId);
+      pushToast({ tone: 'info', title: '已发送停止指令' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '停止失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    }
+  }, [pushToast]);
+
+  const handleConfirmHappyWan = (payload: HappyWanConfirmPayload) => {
+    void handleStartAiRun({
+      step: 5,
+      taskKind: 'video_gen',
+      dryRun: payload.dryRun,
+      happywanTaskNo: payload.taskNo,
+      happywanResolution: payload.resolution,
+      happywanSeed: payload.seed,
+      confirmToken: payload.confirmToken,
+    });
+  };
+
+  // Settings update
+  const handleUpdateSettings = useCallback(
+    async (patch: EpisodeSettingsReq): Promise<boolean> => {
+      if (!projectId || !seasonId || !episodeId) return false;
+      const key = routeKeyRef.current;
+      setSettingsSaving(true);
+      try {
+        const updated = await api.updateEpisodeSettings(projectId, seasonId, episodeId, patch);
+        if (key !== routeKeyRef.current) return false;
         setEpisode(updated);
-        setValidationVersion((v) => v + 1);
+        void refreshReports(updated);
         return true;
       } catch (err) {
-        if (reqRouteKey !== routeKeyRef.current) return false;
+        if (key !== routeKeyRef.current) return false;
         pushToast({
           tone: 'error',
           title: '同步剧集节奏设置失败',
@@ -445,87 +695,13 @@ export const EpisodeStudioPage: React.FC = () => {
         });
         return false;
       } finally {
-        if (reqRouteKey === routeKeyRef.current) {
-          setSettingsSaving(false);
-        }
+        if (key === routeKeyRef.current) setSettingsSaving(false);
       }
     },
-    [projectId, seasonId, episodeId, pushToast]
+    [projectId, seasonId, episodeId, pushToast, refreshReports]
   );
 
-  const handleSelectStep = useCallback(
-    (targetStep: StepNumber) => {
-      if (!episode || targetStep === focusedStep) return;
-      const target = episode.steps.find((s) => s.step === targetStep);
-      if (!target) return;
-
-      if (target.status === 'locked') {
-        pushToast({
-          tone: 'info',
-          title: `Step ${pad2(targetStep)} 尚未解锁`,
-          description: target.unlockReason ?? '请先完成前置步骤或人工拍板闸门。',
-        });
-        return;
-      }
-
-      if (!confirmLeaveIfDirty(`切换至 Step ${pad2(targetStep)}`)) return;
-      setFocusedStep(targetStep);
-    },
-    [episode, focusedStep, pushToast, confirmLeaveIfDirty]
-  );
-
-  const toggleRefPanel = () => {
-    setRefPanelOpen((prev) => {
-      const next = !prev;
-      if (next && !isWideViewport) {
-        setDrawerOpen(false);
-      }
-      return next;
-    });
-  };
-
-  const toggleAgentDrawer = () => {
-    if (drawerOpen && drawerTab === 'agent') {
-      setDrawerOpen(false);
-    } else {
-      setDrawerTab('agent');
-      setDrawerOpen(true);
-      if (!isWideViewport) {
-        setRefPanelOpen(false);
-      }
-    }
-  };
-
-  // Global keyboard shortcuts: Ctrl+S, Ctrl+J, [ / ]
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        toggleAgentDrawer();
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        const relPath = activeStepSummary?.primaryFileRelPath;
-        if (relPath && filesRef.current[relPath]?.content !== filesRef.current[relPath]?.savedContent) {
-          e.preventDefault();
-          void handleSaveFile(relPath);
-        }
-        return;
-      }
-
-      if (!isTypingTarget(e.target)) {
-        if (e.key === '[' && focusedStep > 1) {
-          handleSelectStep((focusedStep - 1) as StepNumber);
-        } else if (e.key === ']' && focusedStep < 7) {
-          handleSelectStep((focusedStep + 1) as StepNumber);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeStepSummary?.primaryFileRelPath, handleSaveFile, focusedStep, handleSelectStep]);
-
+  // Navigation & Episode creation
   const handleNavigateBack = () => {
     if (!confirmLeaveIfDirty('返回剧目主殿')) return;
     navigate(projectRoute(projectId, seasonId));
@@ -561,124 +737,27 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   };
 
-  // Bottom floating Dock primary advance action
-  const step1Approved = useMemo(() => {
-    const s1 = episode?.steps.find((s) => s.step === 1);
-    return s1?.gateStatus === 'approved' || s1?.gateStatus === 'legacy_inferred';
-  }, [episode]);
-
-  const activeFileBuf = activeStepSummary?.primaryFileRelPath
-    ? files[activeStepSummary.primaryFileRelPath]
-    : undefined;
-  const activeFileDirty = Boolean(
-    activeFileBuf && activeFileBuf.content !== activeFileBuf.savedContent
-  );
-  const activeFileConflict = Boolean(activeFileBuf?.conflictMessage);
-
-  const dockPrimaryState = useMemo(() => {
-    if (!activeStepSummary) {
-      return { label: '下一步 →', disabled: true, hint: '' };
-    }
-
-    if (focusedStep === 1 && !step1Approved) {
-      if (!activeFileBuf || activeFileBuf.loading) {
-        return { label: '正在加载节拍表…', disabled: true, hint: '等待节拍表加载完成后再拍板' };
-      }
-      if (activeFileBuf.exists && !activeFileBuf.sha256) {
-        return { label: '校验信息缺失', disabled: true, hint: '请先刷新最新内容' };
-      }
-      if (activeFileDirty) {
-        return { label: '请先保存节拍表', disabled: true, hint: '保存后方可拍板推进' };
-      }
-      if (activeFileBuf.saving) {
-        return { label: '保存中…', disabled: true, hint: '' };
-      }
-      if (activeFileConflict) {
-        return { label: '存在版本冲突', disabled: true, hint: '请先刷新最新内容' };
-      }
-      if (settingsSaving) {
-        return { label: '同步设置中…', disabled: true, hint: '' };
-      }
-      return { label: '确认拍板，进入剧本 →', disabled: false, hint: '' };
-    }
-
-    if (focusedStep === 7) {
-      if (episode?.nextEpisodeId) {
-        return { label: '进入下一集 →', disabled: false, hint: '' };
-      }
-      return { label: '开启下一集 →', disabled: false, hint: '' };
-    }
-
-    if (nextStepSummary?.status === 'locked') {
-      return {
-        label: `待解锁：${STEP_SHORT_LABELS[nextStepSummary.step]}`,
-        disabled: true,
-        hint: nextStepSummary.unlockReason ?? '请先完成当前步骤闸门',
-      };
-    }
-
-    return {
-      label: `进入下一步：${nextStepSummary ? STEP_SHORT_LABELS[nextStepSummary.step] : ''} →`,
-      disabled: false,
-      hint: '',
-    };
-  }, [
-    activeStepSummary,
-    focusedStep,
-    step1Approved,
-    activeFileBuf,
-    activeFileDirty,
-    activeFileConflict,
-    settingsSaving,
-    nextStepSummary,
-    episode?.nextEpisodeId,
-  ]);
-
-  const handleDockPrimaryAction = async () => {
-    if (!episode || !activeStepSummary || dockPrimaryState.disabled) return;
-
-    if (focusedStep === 1 && !step1Approved) {
-      const reqRouteKey = routeKeyRef.current;
-      setDockAdvancing(true);
-      try {
-        const updated = await api.approveBeat(projectId, seasonId, episode.episodeId, {
-          approved: true,
-          expectedSha256: activeFileBuf?.sha256 || undefined,
-        });
-        if (reqRouteKey !== routeKeyRef.current) return;
-        setEpisode(updated);
-        pushToast({ tone: 'success', title: '已拍板，正在进入卡秒剧本' });
-        setFocusedStep(2);
-      } catch (err) {
-        if (reqRouteKey !== routeKeyRef.current) return;
-        pushToast({
-          tone: 'error',
-          title: '拍板失败',
-          description: err instanceof Error ? err.message : '未知错误',
-        });
-      } finally {
-        if (reqRouteKey === routeKeyRef.current) {
-          setDockAdvancing(false);
-        }
-      }
+  const handleCreateOrEnterNextEpisode = () => {
+    if (episode?.nextEpisodeId) {
+      if (!confirmLeaveIfDirty('进入下一集')) return;
+      navigate(episodeRoute(projectId, seasonId, episode.nextEpisodeId));
       return;
     }
-
-    if (focusedStep === 7) {
-      if (episode.nextEpisodeId) {
-        if (!confirmLeaveIfDirty('进入下一集')) return;
-        navigate(episodeRoute(projectId, seasonId, episode.nextEpisodeId));
-        return;
-      }
-      await handleCreateNextEpisode();
-      return;
-    }
-
-    if (nextStepSummary) {
-      handleSelectStep(nextStepSummary.step);
-    }
+    void handleCreateNextEpisode();
   };
 
+  const handleOpenFileModal = (
+    title: string,
+    relPath: string,
+    initialMode: 'visual' | 'source' = 'source'
+  ) => {
+    if (!filesRef.current[relPath]) {
+      void loadFileIntoBuffer(relPath, false);
+    }
+    setFileModal({ open: true, title, relPath, initialMode });
+  };
+
+  // Derived summaries
   const currentEpisodeLabel = useMemo(() => {
     if (!episode) return episodeId;
     if (episode.title && episode.title !== episode.episodeId) {
@@ -687,63 +766,42 @@ export const EpisodeStudioPage: React.FC = () => {
     return episode.episodeKey;
   }, [episode, episodeId]);
 
+  const beatRelPath = episode?.steps.find((s) => s.step === 1)?.primaryFileRelPath ?? '';
+  const scriptRelPath = episode?.steps.find((s) => s.step === 2)?.primaryFileRelPath ?? '';
+  const qaRelPath = episode?.steps.find((s) => s.step === 3)?.primaryFileRelPath ?? '';
+
+  const beatSummaryText = useMemo(() => {
+    const raw = beatRelPath ? files[beatRelPath]?.content ?? '' : '';
+    return raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('---'))
+      .slice(0, 3)
+      .join(' ');
+  }, [beatRelPath, files]);
+
+  const qaVerdict = useMemo<'pass' | 'fail' | 'pending'>(() => {
+    const step3 = episode?.steps.find((s) => s.step === 3);
+    if (!step3?.fileExists) return 'pending';
+    if (step3.validationStatus === 'pass') return 'pass';
+    if (step3.validationStatus === 'fail' || episode?.circuitBreakerTripped) return 'fail';
+    if (scriptReport && !scriptReport.passed) return 'fail';
+    if (scriptReport && scriptReport.passed) return 'pass';
+    return 'pending';
+  }, [episode, scriptReport]);
+
+  const qaIssueCount = scriptReport?.issues.length ?? 0;
+  const hasMultipleSeasons = (project?.seasons.length ?? 0) > 1;
   const nextUncreatedBlueprint = useMemo(
     () => project?.seasonBlueprints?.find((bp) => !bp.alreadyCreated) ?? null,
     [project]
   );
 
-  const hasMultipleSeasons = (project?.seasons.length ?? 0) > 1;
-
-  const renderStepPanel = (step: StepSummary) => {
-    const relPath = step.primaryFileRelPath ?? '';
-    const props = {
-      projectId,
-      seasonId,
-      episode: episode!,
-      stepSummary: step,
-      fileState: relPath ? files[relPath] : undefined,
-      filesMap: files,
-      onEnsureFile: ensureFileLoaded,
-      onEditContent: handleEditContent,
-      onSaveFile: handleSaveFile,
-      onReloadFile: (p: string) => loadFileIntoBuffer(p, true),
-      onRefreshEpisode: () => loadEpisode(true),
-      onUpdateSettings: handleUpdateSettings,
-      settingsSaving,
-      onOpenLightbox: setLightbox,
-      validationVersion,
-    };
-
-    switch (step.step) {
-      case 1:
-        return <Step1BeatPanel {...props} />;
-      case 2:
-        return <Step2ScriptPanel {...props} />;
-      case 3:
-        return <Step3QaPanel {...props} />;
-      case 4:
-        return <Step4StoryboardPanel {...props} />;
-      case 5:
-        return <Step5HappyWanPanel {...props} />;
-      case 6:
-        return <Step6LedgerPanel {...props} />;
-      case 7:
-      default:
-        return <Step7ArchivePanel {...props} />;
-    }
-  };
-
-  const prevStepBuf = prevStepSummary?.primaryFileRelPath
-    ? files[prevStepSummary.primaryFileRelPath]
-    : undefined;
-
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
-      <div className="film-grain" />
-
-      {/* Top 56px Linear Progressive Rail Bar */}
-      <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0E13]/92 px-4 backdrop-blur-xl sm:px-6">
-        {/* Left: Back + Episode Switcher */}
+      {/* Top 56px Cinema Header */}
+      <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0b0c10]/95 px-3 backdrop-blur-md sm:px-5">
+        {/* Left: Back + Project / Episode Switcher */}
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
@@ -754,8 +812,8 @@ export const EpisodeStudioPage: React.FC = () => {
             <ArrowLeft className="h-4 w-4" />
           </button>
 
-          <div className="relative flex min-w-0 items-center gap-1.5 text-[13px]">
-            <span className="hidden max-w-[120px] truncate font-display text-zinc-300 md:inline">
+          <div className="relative flex min-w-0 items-center gap-1.5 text-xs">
+            <span className="hidden max-w-[140px] truncate font-semibold text-zinc-300 md:inline">
               {project?.name ?? projectId}
             </span>
             <span className="hidden text-zinc-600 md:inline">/</span>
@@ -763,9 +821,9 @@ export const EpisodeStudioPage: React.FC = () => {
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
               title={currentEpisodeLabel}
-              className="inline-flex max-w-[260px] xl:max-w-[300px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09]"
+              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09] xl:max-w-[300px]"
             >
-              <span className="truncate font-mono text-[13px] tabular-nums">
+              <span className="truncate font-mono text-xs tabular-nums">
                 {currentEpisodeLabel}
               </span>
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
@@ -773,7 +831,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
             {hasAnyDirty && (
               <span
-                className="hidden h-2 w-2 rounded-full bg-[#E2B354] sm:inline-block"
+                className="hidden h-2 w-2 rounded-full bg-[#e2b354] sm:inline-block"
                 title={`有 ${dirtyPaths.length} 个未保存草稿`}
               />
             )}
@@ -781,12 +839,12 @@ export const EpisodeStudioPage: React.FC = () => {
             {epMenuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-80 overflow-hidden rounded-xl border border-white/[0.12] bg-[#13151C]/96 shadow-cinema-card backdrop-blur-xl">
+                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-80 overflow-hidden rounded-xl border border-white/[0.12] bg-[#13151c]/98 shadow-cinema-card backdrop-blur-xl">
                   <div className="max-h-[65vh] overflow-y-auto p-1.5 scrollbar-thin">
                     {(project?.seasons ?? []).map((season) => (
                       <div key={season.seasonId} className={cn(hasMultipleSeasons && 'mb-1.5 last:mb-0')}>
                         {hasMultipleSeasons && (
-                          <div className="px-3 pb-1 pt-1.5 font-mono text-xs tracking-[0.06em] text-zinc-400">
+                          <div className="px-3 pb-1 pt-1.5 font-mono text-xs text-zinc-400">
                             第 {pad2(season.seasonNumber)} 季 · {season.title}
                           </div>
                         )}
@@ -802,11 +860,10 @@ export const EpisodeStudioPage: React.FC = () => {
                               key={`${season.seasonId}-${ep.episodeId}`}
                               type="button"
                               onClick={() => handleSwitchEpisode(season.seasonId, ep.episodeId)}
-                              title={rowLabel}
                               className={cn(
-                                'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[13px] transition',
+                                'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition',
                                 isCurrent
-                                  ? 'bg-[#E2B354]/14 text-[#EDD08A]'
+                                  ? 'bg-[#e2b354]/14 text-[#edd08a]'
                                   : 'text-zinc-200 hover:bg-white/[0.06]'
                               )}
                             >
@@ -827,10 +884,10 @@ export const EpisodeStudioPage: React.FC = () => {
                         setEpMenuOpen(false);
                         void handleCreateNextEpisode();
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium text-[#E2B354] transition hover:bg-[#E2B354]/10"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-[#e2b354] transition hover:bg-[#e2b354]/10"
                     >
                       <Plus className="h-4 w-4" />
-                      开启下一集
+                      新建下一集
                     </button>
                     {(() => {
                       const nextSeasonLocked = Boolean(project && !project.canCreateNextSeason);
@@ -852,7 +909,7 @@ export const EpisodeStudioPage: React.FC = () => {
                             setCreateSeasonOpen(true);
                           }}
                           className={cn(
-                            'flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium transition',
+                            'flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition',
                             nextSeasonLocked
                               ? 'cursor-not-allowed text-zinc-400 opacity-70 hover:bg-white/[0.04]'
                               : 'text-[#7DD3FC] hover:bg-[#38BDF8]/10'
@@ -864,8 +921,8 @@ export const EpisodeStudioPage: React.FC = () => {
                             <Plus className="h-4 w-4" />
                           )}
                           {nextUncreatedBlueprint
-                            ? `开启第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
-                            : '开启新一季'}
+                            ? `新建第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
+                            : '新建新一季'}
                         </button>
                       );
                     })()}
@@ -876,92 +933,66 @@ export const EpisodeStudioPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Center: Linear 7-Step Horizontal Progress Rail (Desktop) */}
-        {episode && (
-          <nav
-            aria-label="制作进度轨道"
-            className="hidden items-center lg:flex"
+        {/* Center: 2 Core Main Views Switcher */}
+        <nav className="flex shrink-0 items-center rounded-xl border border-white/[0.08] bg-[#13151c] p-1">
+          <button
+            type="button"
+            onClick={() => setViewMode('canvas')}
+            className={cn(
+              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+              viewMode === 'canvas'
+                ? 'bg-[#e2b354] text-[#090a0d] shadow-sm'
+                : 'text-zinc-300 hover:text-white'
+            )}
           >
-            {episode.steps.map((s, idx) => {
-              const active = focusedStep === s.step;
-              const completed = s.status === 'completed';
-              const locked = s.status === 'locked';
-              const blocked = s.status === 'blocked_circuit';
-              return (
-                <React.Fragment key={s.step}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectStep(s.step)}
-                    title={`Step ${pad2(s.step)} ${s.title}${locked && s.unlockReason ? ` · ${s.unlockReason}` : ''}`}
-                    className={cn(
-                      'group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[13px] transition duration-200',
-                      active
-                        ? 'bg-[#E2B354]/15 text-[#E2B354]'
-                        : completed
-                        ? 'text-[#34D399] hover:bg-white/[0.06]'
-                        : blocked
-                        ? 'text-[#FCA5A5] hover:bg-white/[0.06]'
-                        : locked
-                        ? 'text-zinc-400 hover:text-zinc-200'
-                        : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'flex h-5 w-5 items-center justify-center rounded-full font-mono text-xs tabular-nums transition',
-                        active
-                          ? 'text-[#E2B354] drop-shadow-[0_0_8px_rgba(226,179,84,0.65)]'
-                          : completed
-                          ? 'text-[#34D399]'
-                          : ''
-                      )}
-                    >
-                      {completed && !active ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : locked ? (
-                        <Lock className="h-3 w-3" />
-                      ) : (
-                        pad2(s.step)
-                      )}
-                    </span>
-                    <span className={cn(active ? 'font-semibold' : 'font-medium')}>
-                      {STEP_SHORT_LABELS[s.step]}
-                    </span>
-                  </button>
-                  {idx < episode.steps.length - 1 && (
-                    <span
-                      className={cn(
-                        'mx-0.5 h-px w-2.5 transition-colors',
-                        completed ? 'bg-[#34D399]/50' : 'bg-white/[0.14]'
-                      )}
-                    />
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </nav>
-        )}
+            <GitBranch className="h-3.5 w-3.5" />
+            <span>全链路画布</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('script-qa')}
+            className={cn(
+              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+              viewMode === 'script-qa'
+                ? 'bg-[#e2b354] text-[#090a0d] shadow-sm'
+                : 'text-zinc-300 hover:text-white'
+            )}
+          >
+            <FileCheck2 className="h-3.5 w-3.5" />
+            <span>剧本×质检融合</span>
+            {qaIssueCount > 0 ? (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 font-mono text-xs leading-none',
+                  viewMode === 'script-qa'
+                    ? 'bg-black/20 text-[#090a0d]'
+                    : 'border border-red-500/35 bg-red-500/20 text-red-300'
+                )}
+              >
+                {qaIssueCount}
+              </span>
+            ) : qaVerdict === 'pass' ? (
+              <Check className="h-3.5 w-3.5 text-[#34D399]" />
+            ) : null}
+          </button>
+        </nav>
 
-        {/* Right: Exactly 3 restrained buttons */}
+        {/* Right: AI Auto Config + Rule Library + Inspector Toggle */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={toggleRefPanel}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition',
-              refPanelOpen
-                ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#F2D898]'
-                : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
-            )}
+            onClick={() => setAgentConfigOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
+            title="AI 引擎自动配置"
           >
-            <PanelLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">对照上一步</span>
+            <Sparkles className="h-3.5 w-3.5 text-[#edd08a]" />
+            <span className="hidden sm:inline">AI</span>
           </button>
 
           <button
             type="button"
             onClick={() => setRulesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-[13px] font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
           >
             <BookOpen className="h-3.5 w-3.5 text-zinc-300" />
             <span className="hidden sm:inline">规则库</span>
@@ -969,346 +1000,211 @@ export const EpisodeStudioPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={toggleAgentDrawer}
+            onClick={() => setInspectorOpen((v) => !v)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition',
-              agentRunning
-                ? 'border-[#E2B354]/55 bg-[#E2B354]/14 text-[#EDD08A] shadow-[0_0_16px_-4px_rgba(226,179,84,0.45)]'
-                : drawerOpen && drawerTab === 'agent'
-                ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#EDD08A]'
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition',
+              aiStreaming
+                ? 'border-[#e2b354]/55 bg-[#e2b354]/14 text-[#edd08a]'
+                : inspectorOpen
+                ? 'border-[#e2b354]/45 bg-[#e2b354]/12 text-[#edd08a]'
                 : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}
           >
-            <Sparkles className={cn('h-3.5 w-3.5', agentRunning ? 'animate-pulse text-[#EDD08A]' : 'text-[#EDD08A]')} />
-            <span className="font-medium">
-              {agentRunning && runningElapsedLabel ? `AI · ${runningElapsedLabel}` : 'AI'}
+            <PanelRight className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">
+              {aiStreaming && runningElapsedLabel ? `检视 · ${runningElapsedLabel}` : '检视面板'}
             </span>
-            {agentRunning && (
-              <span className="h-2 w-2 animate-pulse rounded-full bg-[#E2B354]" />
+            {aiStreaming && (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
             )}
           </button>
         </div>
       </header>
 
-      {/* Narrow Screen Scrollable Pill Rail */}
-      {episode && (
-        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.08] bg-[#0D0E13]/85 px-4 py-2 lg:hidden">
-          {episode.steps.map((s) => {
-            const active = focusedStep === s.step;
-            const completed = s.status === 'completed';
-            const locked = s.status === 'locked';
-            return (
-              <button
-                key={s.step}
-                type="button"
-                onClick={() => handleSelectStep(s.step)}
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 font-mono text-xs transition',
-                  active
-                    ? 'border-[#E2B354]/50 bg-[#E2B354]/14 text-[#E2B354]'
-                    : completed
-                    ? 'border-[#34D399]/30 bg-[#34D399]/[0.08] text-[#34D399]'
-                    : locked
-                    ? 'border-white/[0.08] text-zinc-400'
-                    : 'border-white/[0.12] text-zinc-300'
-                )}
-              >
-                {pad2(s.step)} {STEP_SHORT_LABELS[s.step]}
-              </button>
-            );
-          })}
+      {/* Main Content */}
+      {loading ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-xs text-zinc-300">
+          <div className="h-6 w-6 animate-spin rounded-full border border-white/15 border-t-[#e2b354]" />
+          正在加载剧集工作台…
         </div>
-      )}
-
-      {/* Main Three-Column Workspace */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Read-Only Reference Panel (340px) */}
-        {refPanelOpen && (
-          <aside className="flex h-full w-full shrink-0 flex-col border-r border-white/[0.08] bg-[#0D0E13] sm:w-[340px]">
-            <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
-              <div className="min-w-0">
-                <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
-                  {focusedStep === 1 ? 'LEDGER HOOK' : `STEP ${pad2((focusedStep - 1) as StepNumber)} REF`}
-                </div>
-                <div className="truncate text-[13px] font-medium text-zinc-100">
-                  {focusedStep === 1
-                    ? '账本无缝衔接状态'
-                    : prevStepSummary?.title ?? '上一步参考'}
-                </div>
-              </div>
+      ) : error || !episode ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="max-w-md rounded-2xl border border-white/[0.1] bg-[#0d0e13] p-8 text-center">
+            <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
+            <p className="mt-3 text-sm text-zinc-100">{error ?? '未找到剧集数据'}</p>
+            <div className="mt-5 flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setRefPanelOpen(false)}
-                className="rounded-md p-1.5 text-zinc-300 transition hover:bg-white/[0.08] hover:text-white"
-                aria-label="关闭对照栏"
+                onClick={handleNavigateBack}
+                className="rounded-full border border-white/[0.16] bg-white/[0.04] px-4 py-2 text-xs text-zinc-200"
               >
-                <X className="h-4 w-4" />
+                返回剧目主殿
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshAllData(false)}
+                className="rounded-full bg-[#e2b354] px-4 py-2 text-xs font-semibold text-[#060608]"
+              >
+                重试
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 scrollbar-thin">
-              {focusedStep === 1 ? (
-                <div className="space-y-4 text-sm leading-relaxed">
-                  {project?.nextEpisodeHook &&
-                  (project.nextEpisodeHook.location ||
-                    project.nextEpisodeHook.time ||
-                    project.nextEpisodeHook.situation) ? (
-                    <>
-                      {project.nextEpisodeHook.location && (
-                        <div>
-                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
-                            衔接场景
-                          </div>
-                          <div className="mt-1 text-zinc-100">
-                            {project.nextEpisodeHook.location}
-                          </div>
-                        </div>
-                      )}
-                      {project.nextEpisodeHook.time && (
-                        <div>
-                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
-                            时间节点
-                          </div>
-                          <div className="mt-1 font-mono text-zinc-200">
-                            {project.nextEpisodeHook.time}
-                          </div>
-                        </div>
-                      )}
-                      {project.nextEpisodeHook.situation && (
-                        <div>
-                          <div className="font-mono text-xs uppercase tracking-[0.16em] text-zinc-400">
-                            开场悬念
-                          </div>
-                          <p className="mt-1 leading-7 text-zinc-200">
-                            {project.nextEpisodeHook.situation}
-                          </p>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="py-8 text-center text-sm text-zinc-400">
-                      当前账本暂无下集衔接钩子记录。
-                    </div>
-                  )}
-                </div>
-              ) : prevStepBuf?.loading ? (
-                <div className="py-10 text-center font-mono text-[13px] text-zinc-400">
-                  正在加载上一步文件…
-                </div>
-              ) : prevStepBuf?.content ? (
-                <MarkdownViewer content={prevStepBuf.content} />
-              ) : (
-                <div className="py-8 text-center text-sm text-zinc-400">
-                  上一步暂无可对照的文本文件。
-                </div>
-              )}
-            </div>
-          </aside>
-        )}
-
-        {/* Central Single-Step Focused Canvas */}
-        <main className="relative min-w-0 flex-1 overflow-y-auto px-5 pb-28 pt-6 sm:px-8 scrollbar-thin">
-          <div className="mx-auto max-w-[920px]">
-            {loading ? (
-              <div className="flex flex-col items-center justify-center gap-3 py-28 text-sm tracking-[0.12em] text-zinc-300">
-                <div className="h-6 w-6 animate-spin rounded-full border border-white/15 border-t-[#E2B354]" />
-                正在加载工作台…
-              </div>
-            ) : error || !episode || !activeStepSummary ? (
-              <div className="rounded-2xl border border-white/[0.1] bg-[#0D0E13] p-8 text-center">
-                <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
-                <p className="mt-3 text-base text-zinc-100">{error ?? '未找到剧集数据'}</p>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => navigate(projectRoute(projectId, seasonId))}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.16] bg-white/[0.04] px-5 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-white/[0.1]"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                    返回剧目主殿
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void loadEpisode(false)}
-                    className="rounded-full bg-[#E2B354] px-5 py-2.5 text-sm font-semibold text-[#060608] transition hover:brightness-110"
-                  >
-                    重试
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div key={focusedStep} className="animate-step-in space-y-6">
-                {/* Step Editorial Title Header */}
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[13px] uppercase tracking-[0.16em]">
-                    <span className="text-[#E2B354]">
-                      Step {pad2(activeStepSummary.step)} · 阶段 {activeStepSummary.stageCode}
-                    </span>
-                    <span className="text-zinc-600">/</span>
-                    <span className="text-zinc-300">{activeStepSummary.role}</span>
-                    <span
-                      className={cn(
-                        'ml-auto tracking-[0.08em]',
-                        getStepStatusMeta(activeStepSummary.status).textClass
-                      )}
-                    >
-                      {getStepStatusMeta(activeStepSummary.status).label}
-                    </span>
-                  </div>
-                  <h1 className="font-display text-3xl font-semibold tracking-[0.04em] text-white sm:text-[34px]">
-                    {activeStepSummary.title}
-                  </h1>
-                  <p className="text-[15px] leading-7 text-zinc-300">
-                    {PIPELINE_STAGES.find((s) => s.step === activeStepSummary.step)?.description}
-                  </p>
-                </div>
-
-                {/* Subtle discrepancy hairline notice */}
-                {episode.progressDiscrepancies.length > 0 && (
-                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/60 pl-3.5 text-[13px] text-[#F2D898]">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#E2B354]" />
-                    <span>{episode.progressDiscrepancies.join('；')}</span>
-                  </div>
-                )}
-
-                {/* Stale upstream banner */}
-                {activeStepSummary.stale?.isStale && (
-                  <div className="flex items-center gap-2 border-l-2 border-[#E2B354]/70 bg-[#E2B354]/[0.06] px-4 py-3 text-[13px] text-[#F2D898]">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#E2B354]" />
-                    <span>
-                      上游文件 <code className="font-mono">{activeStepSummary.stale.upstreamFile}</code>{' '}
-                      已更新：{activeStepSummary.stale.reason}
-                    </span>
-                  </div>
-                )}
-
-                {/* Only the active step renders here */}
-                {renderStepPanel(activeStepSummary)}
-              </div>
-            )}
           </div>
-        </main>
+        </div>
+      ) : viewMode === 'canvas' ? (
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <PipelineCanvasView
+            episode={episode}
+            beatSummaryText={beatSummaryText}
+            scriptChars={scriptReport?.totalChars}
+            scriptHardMax={scriptReport?.charLimit.hardMax}
+            scriptDurationSec={scriptReport?.totalDurationSec}
+            qaVerdict={qaVerdict}
+            storyboardReport={storyboardReport}
+            happywanReport={happywanReport}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(id) => {
+              setSelectedNodeId(id);
+              if (id) {
+                setInspectorTab('node');
+                setInspectorOpen(true);
+              }
+            }}
+            onOpenScriptQaView={() => setViewMode('script-qa')}
+            mappingPreview={mappingPreview}
+            agentRunning={aiStreaming}
+            agentProgressText={
+              aiStreaming && aiProgress?.headline
+                ? `${aiProgress.headline} · ${runningElapsedLabel}`
+                : undefined
+            }
+            onOpenAiTab={() => {
+              setInspectorTab('ai');
+              setInspectorOpen(true);
+            }}
+          />
 
-        {/* Right Collapsible Context Drawer */}
-        <StudioDrawer
-          open={drawerOpen}
-          tab={drawerTab}
-          onTabChange={setDrawerTab}
-          onClose={() => setDrawerOpen(false)}
+          <NodeInspectorDrawer
+            open={inspectorOpen}
+            tab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onClose={() => setInspectorOpen(false)}
+            projectId={projectId}
+            seasonId={seasonId}
+            episode={episode}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={setSelectedNodeId}
+            storyboardReport={storyboardReport}
+            happywanReport={happywanReport}
+            projectAssets={projectAssets}
+            filesMap={files}
+            settingsSaving={settingsSaving}
+            onUpdateSettings={handleUpdateSettings}
+            onRefreshEpisode={refreshEpisodeOnly}
+            onRefreshAssets={refreshAssets}
+            onRefreshReports={() => refreshReports()}
+            onReloadFile={(p) => loadFileIntoBuffer(p, true)}
+            onOpenFileModal={handleOpenFileModal}
+            onOpenScriptQaView={() => setViewMode('script-qa')}
+            onOpenLightbox={setLightbox}
+            onOpenHappyWanModal={(taskNo, resolution) =>
+              setHwModal({ open: true, taskNo, resolution })
+            }
+            onCreateOrEnterNextEpisode={handleCreateOrEnterNextEpisode}
+            mappingPreview={mappingPreview}
+            onMappingPreviewChange={setMappingPreview}
+            aiStreaming={aiStreaming}
+            aiActiveRun={aiActiveRun}
+            aiProgress={aiProgress}
+            aiEvents={aiEvents}
+            aiRuns={aiRuns}
+            onStartAiRun={handleStartAiRun}
+            onCancelAiRun={() => void handleCancelAiRun()}
+            onLoadRuns={() => void loadRuns()}
+            mediaRefreshKey={mediaRefreshKey}
+            onBumpMediaRefresh={() => setMediaRefreshKey((k) => k + 1)}
+          />
+        </div>
+      ) : (
+        <ScriptQaFusionView
           projectId={projectId}
           seasonId={seasonId}
-          episodeId={episodeId}
-          episodeKey={episode?.episodeKey}
-          focusedStep={focusedStep}
-          rhythmMode={episode?.rhythmMode}
-          scriptSpec={episode?.scriptSpec}
-          onOpenLightbox={setLightbox}
-          onAgentRunningChange={setAgentRunning}
-          onRunProgressChange={setRunProgress}
-          cancelSignal={cancelSignal}
-          onRunFinished={() => {
-            void loadEpisode(true);
-            setFiles((prev) => {
-              const next: Record<string, FileBufferState> = {};
-              for (const [k, v] of Object.entries(prev)) {
-                if (v.content !== v.savedContent) {
-                  next[k] = v;
-                }
-              }
-              return next;
-            });
-            setValidationVersion((v) => v + 1);
+          episode={episode}
+          scriptFile={scriptRelPath ? files[scriptRelPath] : undefined}
+          qaFile={qaRelPath ? files[qaRelPath] : undefined}
+          scriptReport={scriptReport}
+          qaVerdict={qaVerdict}
+          validating={validatingScript}
+          settingsSaving={settingsSaving}
+          onEditContent={handleEditContent}
+          onSaveFile={handleSaveFile}
+          onReloadFile={(p) => loadFileIntoBuffer(p, true)}
+          onUpdateSettings={handleUpdateSettings}
+          onValidateScript={handleValidateScriptDraft}
+          onTriggerAiRewrite={(instruction) => {
+            setInspectorTab('ai');
+            setInspectorOpen(true);
+            void handleStartAiRun({ step: 2, userInstruction: instruction });
+          }}
+          onTriggerAiQa={() => {
+            setInspectorTab('ai');
+            setInspectorOpen(true);
+            void handleStartAiRun({ step: 3 });
+          }}
+          onRefreshEpisode={refreshEpisodeOnly}
+          onSyncToCanvas={() => {
+            setViewMode('canvas');
+            setInspectorOpen(true);
           }}
         />
-      </div>
+      )}
 
-      {/* Centered Floating Frosted Glass Director Dock + Background AI Progress Capsule */}
-      {!loading && episode && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
-          {runProgress?.running && !drawerOpen && (
-            <div className="pointer-events-auto animate-cinema-in relative w-full max-w-xl overflow-hidden rounded-2xl border border-[#E2B354]/35 bg-[#13151C]/92 px-4 py-2.5 shadow-dock backdrop-blur-xl">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
-                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#E2B354]" />
-                  <span className="truncate font-medium text-white">
-                    ✦ {runProgress.headline}
-                  </span>
-                  <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#EDD08A]">
-                    · {runProgress.percent}%
-                    {runningElapsedLabel ? ` · ${runningElapsedLabel}` : ''}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerTab('agent');
-                      setDrawerOpen(true);
-                    }}
-                    className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.12]"
-                  >
-                    展开查看
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCancelSignal((n) => n + 1)}
-                    className="rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-xs font-medium text-[#FCA5A5] transition hover:bg-[#EF4444]/25"
-                  >
-                    停止
-                  </button>
-                </div>
-              </div>
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D898] to-[#38BDF8] transition-all duration-500 ease-out"
-                  style={{ width: `${Math.max(4, Math.min(100, runProgress.percent))}%` }}
-                />
-              </div>
+      {/* Floating Mini Progress Capsule when drawer is collapsed and AI is running */}
+      {aiStreaming && (!inspectorOpen || viewMode === 'script-qa') && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+          <div className="pointer-events-auto flex w-full max-w-lg items-center justify-between gap-3 rounded-2xl border border-[#e2b354]/45 bg-[#13151c]/95 px-4 py-2.5 shadow-2xl backdrop-blur-xl">
+            <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#e2b354]" />
+              <span className="truncate font-medium text-white">
+                {aiProgress?.headline || 'AI 正在生成中…'}
+              </span>
+              <span className="shrink-0 font-mono text-[#edd08a]">
+                {Math.round(aiProgress?.percent ?? 4)}% · {runningElapsedLabel}
+              </span>
             </div>
-          )}
-
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#13151C]/88 p-1.5 shadow-dock backdrop-blur-xl">
-            <button
-              type="button"
-              disabled={focusedStep <= 1}
-              onClick={() => handleSelectStep((focusedStep - 1) as StepNumber)}
-              className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span className="hidden sm:inline">上一步</span>
-            </button>
-
-            <span className="h-4 w-px bg-white/[0.12]" />
-
-            <button
-              type="button"
-              onClick={toggleAgentDrawer}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition',
-                drawerOpen && drawerTab === 'agent'
-                  ? 'bg-[#E2B354]/18 text-[#EDD08A]'
-                  : 'text-zinc-200 hover:bg-white/[0.08] hover:text-white'
-              )}
-            >
-              <span>✦ AI 创作</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={dockPrimaryState.disabled || dockAdvancing}
-              title={dockPrimaryState.hint || undefined}
-              onClick={() => void handleDockPrimaryAction()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-5 py-2 text-sm font-semibold text-[#060608] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <span>{dockAdvancing ? '处理中…' : dockPrimaryState.label}</span>
-              {!dockPrimaryState.label.includes('→') && !dockAdvancing && (
-                <ArrowRight className="h-4 w-4" />
-              )}
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('canvas');
+                  setInspectorTab('ai');
+                  setInspectorOpen(true);
+                }}
+                className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-100 hover:bg-white/[0.12]"
+              >
+                展开
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCancelAiRun()}
+                className="rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/25"
+              >
+                停止
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modals & Lightbox */}
+      {/* Modals */}
+      <AgentConfigModal
+        open={agentConfigOpen}
+        onClose={() => setAgentConfigOpen(false)}
+      />
+      <RuleLibraryModal
+        open={rulesOpen}
+        projectId={projectId}
+        onClose={() => setRulesOpen(false)}
+      />
       <CreateSeasonModal
         open={createSeasonOpen}
         project={project}
@@ -1319,24 +1215,40 @@ export const EpisodeStudioPage: React.FC = () => {
           pushToast({
             tone: 'success',
             title: created
-              ? `已开启第 ${pad2(created.seasonNumber)} 季 · ${created.title}`
-              : '已开启新一季',
+              ? `已新建第 ${pad2(created.seasonNumber)} 季 · ${created.title}`
+              : '已新建新一季',
           });
           if (newSeasonId && newFirstEpisodeId && confirmLeaveIfDirty('进入新季第 01 集')) {
             navigate(episodeRoute(projectId, newSeasonId, newFirstEpisodeId));
           }
         }}
       />
-      <RuleLibraryModal
-        open={rulesOpen}
-        projectId={projectId}
-        onClose={() => setRulesOpen(false)}
-      />
       <ForceEpisodeModal
         open={Boolean(forceBlock)}
         blockReason={forceBlock ?? ''}
         onClose={() => setForceBlock(null)}
         onConfirmForce={(reason) => handleCreateNextEpisode(true, reason)}
+      />
+      <HappyWanGenModal
+        open={hwModal.open}
+        projectId={projectId}
+        seasonId={seasonId}
+        episodeId={episodeId}
+        taskNo={hwModal.taskNo}
+        initialResolution={hwModal.resolution}
+        onClose={() => setHwModal((prev) => ({ ...prev, open: false }))}
+        onConfirm={handleConfirmHappyWan}
+      />
+      <SourceEditorModal
+        open={fileModal.open}
+        title={fileModal.title}
+        relPath={fileModal.relPath}
+        fileState={fileModal.relPath ? files[fileModal.relPath] : undefined}
+        initialMode={fileModal.initialMode}
+        onClose={() => setFileModal((prev) => ({ ...prev, open: false }))}
+        onEditContent={handleEditContent}
+        onSaveFile={handleSaveFile}
+        onReloadFile={(p) => loadFileIntoBuffer(p, true)}
       />
       <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
     </div>

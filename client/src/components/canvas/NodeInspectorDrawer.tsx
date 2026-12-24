@@ -1,0 +1,1730 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clapperboard,
+  Database,
+  FileCode2,
+  Film,
+  History,
+  Image as ImageIcon,
+  Layers,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Undo2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { RHYTHM_MODE_CONFIG } from '@manju/shared';
+import type {
+  AgentProgressPayload,
+  AgentProgressPhase,
+  AgentRunRecord,
+  AgentRunStatus,
+  AgentStreamEvent,
+  AgentTaskKind,
+  EpisodeDetail,
+  EpisodeSettingsReq,
+  HappyWanValidationReport,
+  MediaAssetItem,
+  MountPlan,
+  ProjectAssetsPayload,
+  StepNumber,
+  StoryboardValidationReport,
+} from '@manju/shared';
+import { api } from '../../api/client';
+import {
+  cn,
+  formatBytes,
+  formatDurationMs,
+  formatElapsedClock,
+  formatTimeAgo,
+} from '../../utils/format';
+import type { LightboxMedia } from '../MediaLightbox';
+import { RhythmModeBar } from '../RhythmModeBar';
+import type { FileBufferState } from '../steps/types';
+import { useToast } from '../Toast';
+import {
+  ARCHIVE_NODE_ID,
+  BEAT_NODE_ID,
+  EMPTY_PROMPT_NODE_ID,
+  EMPTY_SHOT_NODE_ID,
+  SCRIPT_QA_NODE_ID,
+  extractAllImageAssets,
+  findAssetByNameOrUrl,
+  getShotPosterInfo,
+  normalizeShotNo,
+  promptNodeId,
+  shotNodeId,
+  videoNodeId,
+  type InspectorTab,
+} from './canvasTypes';
+import { MediaVersionManager } from './MediaVersionManager';
+
+const TIMELINE_STEPS = [
+  { key: 'mounting', label: '装载上下文' },
+  { key: 'prompting', label: '编排指令' },
+  { key: 'generating', label: 'AI 深度生成' },
+  { key: 'validating', label: '校验落盘' },
+] as const;
+
+function phaseToTimelineIndex(phase: AgentProgressPhase | null, completed: boolean): number {
+  if (completed) return TIMELINE_STEPS.length;
+  switch (phase) {
+    case 'mounting':
+      return 0;
+    case 'prompting':
+      return 1;
+    case 'generating':
+      return 2;
+    case 'validating':
+    case 'finalizing':
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+function statusDisplay(status: AgentRunStatus): { label: string; className: string } {
+  switch (status) {
+    case 'completed':
+      return {
+        label: '已完成',
+        className: 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]',
+      };
+    case 'running':
+      return {
+        label: '生成中',
+        className: 'border-[#E2B354]/40 bg-[#E2B354]/14 text-[#EDD08A]',
+      };
+    case 'cancelled':
+      return {
+        label: '已停止',
+        className: 'border-white/15 bg-white/[0.06] text-zinc-300',
+      };
+    case 'interrupted':
+      return {
+        label: '已中断',
+        className: 'border-[#E2B354]/35 bg-[#E2B354]/10 text-[#F5D08A]',
+      };
+    case 'failed':
+    default:
+      return {
+        label: '未成功',
+        className: 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]',
+      };
+  }
+}
+
+interface NodeInspectorDrawerProps {
+  open: boolean;
+  tab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  onClose: () => void;
+  projectId: string;
+  seasonId: string;
+  episode: EpisodeDetail;
+  selectedNodeId: string | null;
+  onSelectNode: (id: string | null) => void;
+  storyboardReport: StoryboardValidationReport | null;
+  happywanReport: HappyWanValidationReport | null;
+  projectAssets: ProjectAssetsPayload | null;
+  filesMap: Record<string, FileBufferState>;
+  settingsSaving: boolean;
+  onUpdateSettings: (patch: EpisodeSettingsReq) => Promise<boolean>;
+  onRefreshEpisode: () => Promise<void>;
+  onRefreshAssets: () => Promise<void>;
+  onRefreshReports: () => Promise<void>;
+  onReloadFile: (relPath: string) => Promise<void>;
+  onOpenFileModal: (title: string, relPath: string, initialMode?: 'visual' | 'source') => void;
+  onOpenScriptQaView: () => void;
+  onOpenLightbox: (media: LightboxMedia) => void;
+  onOpenHappyWanModal: (taskNo: string, resolution?: string) => void;
+  onCreateOrEnterNextEpisode: () => void;
+  // Mapping preview callback for live SVG wires
+  mappingPreview: { taskNo: string; shotNos: string[] } | null;
+  onMappingPreviewChange: (preview: { taskNo: string; shotNos: string[] } | null) => void;
+  // Unified AI run controls
+  aiStreaming: boolean;
+  aiActiveRun: AgentRunRecord | null;
+  aiProgress: AgentProgressPayload | null;
+  aiEvents: AgentStreamEvent[];
+  aiRuns: AgentRunRecord[];
+  onStartAiRun: (params: {
+    step: StepNumber;
+    taskKind?: AgentTaskKind;
+    dryRun?: boolean;
+    userInstruction?: string;
+    targetAssetRelPath?: string;
+  }) => void;
+  onCancelAiRun: () => void;
+  onLoadRuns: () => void;
+  mediaRefreshKey: number;
+  onBumpMediaRefresh: () => void;
+}
+
+export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
+  open,
+  tab,
+  onTabChange,
+  onClose,
+  projectId,
+  seasonId,
+  episode,
+  selectedNodeId,
+  onSelectNode,
+  storyboardReport,
+  happywanReport,
+  projectAssets,
+  filesMap,
+  settingsSaving,
+  onUpdateSettings,
+  onRefreshEpisode,
+  onRefreshAssets,
+  onRefreshReports,
+  onReloadFile,
+  onOpenFileModal,
+  onOpenScriptQaView,
+  onOpenLightbox,
+  onOpenHappyWanModal,
+  onCreateOrEnterNextEpisode,
+  mappingPreview,
+  onMappingPreviewChange,
+  aiStreaming,
+  aiActiveRun,
+  aiProgress,
+  aiEvents,
+  aiRuns,
+  onStartAiRun,
+  onCancelAiRun,
+  onLoadRuns,
+  mediaRefreshKey,
+  onBumpMediaRefresh,
+}) => {
+  const { pushToast } = useToast();
+
+  // Shared local state
+  const [beatNote, setBeatNote] = useState('');
+  const [beatSubmitting, setBeatSubmitting] = useState(false);
+  const [autoPlanning, setAutoPlanning] = useState(false);
+  const [selectedAssetRel, setSelectedAssetRel] = useState<string | null>(null);
+  const [assetQuery, setAssetQuery] = useState('');
+  const [savingMapping, setSavingMapping] = useState(false);
+  const [validatingHw, setValidatingHw] = useState(false);
+  const [validatingSb, setValidatingSb] = useState(false);
+  const [markingStep, setMarkingStep] = useState<StepNumber | null>(null);
+
+  // AI tab state
+  const [aiStep, setAiStep] = useState<StepNumber>(1);
+  const [dryRunPreview, setDryRunPreview] = useState(false);
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [rawLogsOpen, setRawLogsOpen] = useState(false);
+  const [mountPlan, setMountPlan] = useState<MountPlan | null>(null);
+  const [mountLoading, setMountLoading] = useState(false);
+  const [nowTs, setNowTs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!aiStreaming) return;
+    setNowTs(Date.now());
+    const id = window.setInterval(() => setNowTs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [aiStreaming]);
+
+  useEffect(() => {
+    if (selectedNodeId === BEAT_NODE_ID) setAiStep(1);
+    else if (selectedNodeId === SCRIPT_QA_NODE_ID) setAiStep(2);
+    else if (selectedNodeId?.startsWith('shot:')) setAiStep(4);
+    else if (selectedNodeId?.startsWith('prompt:') || selectedNodeId?.startsWith('video:')) setAiStep(5);
+    else if (selectedNodeId === ARCHIVE_NODE_ID) setAiStep(6);
+  }, [selectedNodeId]);
+
+  // Reset inline asset manager when switching shot node
+  useEffect(() => {
+    setSelectedAssetRel(null);
+  }, [selectedNodeId]);
+
+  const loadMount = useCallback(async () => {
+    setMountLoading(true);
+    try {
+      const plan = await api.getStepMount(projectId, seasonId, episode.episodeId, aiStep);
+      setMountPlan(plan);
+    } catch {
+      // ignore
+    } finally {
+      setMountLoading(false);
+    }
+  }, [projectId, seasonId, episode.episodeId, aiStep]);
+
+  useEffect(() => {
+    if (open && tab === 'ai') {
+      void loadMount();
+      onLoadRuns();
+    }
+  }, [open, tab, aiStep, loadMount, onLoadRuns]);
+
+  const allImages = useMemo(() => extractAllImageAssets(projectAssets), [projectAssets]);
+
+  const filteredAssets = useMemo(() => {
+    const q = assetQuery.trim().toLowerCase();
+    if (!q) return allImages;
+    return allImages.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.relPath.toLowerCase().includes(q)
+    );
+  }, [allImages, assetQuery]);
+
+  const elapsedLabel = useMemo(() => {
+    if (!aiActiveRun) return '';
+    if (!aiStreaming && aiActiveRun.durationMs !== undefined) {
+      return formatDurationMs(aiActiveRun.durationMs);
+    }
+    const started = Date.parse(aiActiveRun.startedAt);
+    if (Number.isNaN(started)) return '';
+    return formatElapsedClock(Math.max(0, nowTs - started));
+  }, [aiActiveRun, aiStreaming, nowTs]);
+
+  const shots = storyboardReport?.shots ?? [];
+  const tasks = happywanReport?.tasks ?? [];
+
+  const step1 = episode.steps.find((s) => s.step === 1);
+  const step4 = episode.steps.find((s) => s.step === 4);
+  const step5 = episode.steps.find((s) => s.step === 5);
+  const step6 = episode.steps.find((s) => s.step === 6);
+  const step7 = episode.steps.find((s) => s.step === 7);
+
+  const beatRelPath = step1?.primaryFileRelPath ?? '';
+  const sbRelPath = step4?.primaryFileRelPath ?? '';
+  const hwRelPath = step5?.primaryFileRelPath ?? '';
+  const archiveRelPath = step7?.primaryFileRelPath ?? '';
+
+  const triFiles = useMemo(
+    () => [
+      { id: 'ledger', label: '06_实时状态账本.json', relPath: '状态库/06_实时状态账本.json' },
+      {
+        id: 'pool',
+        label: '07_本季单元点子池与暗线排期.md',
+        relPath: `分季生产/${episode.seasonId}/07_本季单元点子池与暗线排期.md`,
+      },
+      { id: 'progress', label: 'PROGRESS.md', relPath: 'PROGRESS.md' },
+    ],
+    [episode.seasonId]
+  );
+
+  const anyTriDirty = triFiles.some((f) => {
+    const b = filesMap[f.relPath];
+    return Boolean(b && b.content !== b.savedContent);
+  });
+
+  // Unlinked loose video clips (present in episode.videoClips but not referenced by any task)
+  const looseVideoClips = useMemo(() => {
+    const linked = new Set(tasks.map((t) => t.videoRelPath).filter(Boolean));
+    return episode.videoClips.filter((c) => !linked.has(c.relPath));
+  }, [episode.videoClips, tasks]);
+
+  // Handlers
+  const handleAutoPlanBeat = async () => {
+    const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
+    const hasContent = Boolean(beatBuf?.content.trim());
+    if (hasContent) {
+      const ok = window.confirm('当前节拍表已有内容，重新按大纲规划将覆盖现有草案。确定继续吗？');
+      if (!ok) return;
+    }
+    setAutoPlanning(true);
+    try {
+      const res = await api.autoPlanBeat(
+        projectId,
+        seasonId,
+        episode.episodeId,
+        hasContent ? { overwrite: true } : undefined
+      );
+      const modeLabel = RHYTHM_MODE_CONFIG[res.suggestedRhythmMode]?.label ?? res.suggestedRhythmMode;
+      pushToast({
+        tone: 'success',
+        title: `已规划《${res.title}》节拍草案（${modeLabel}）`,
+      });
+      if (res.relPath || beatRelPath) {
+        await onReloadFile(res.relPath || beatRelPath);
+      }
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '自动规划失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setAutoPlanning(false);
+    }
+  };
+
+  const handleApproveBeat = async (approved: boolean) => {
+    const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
+    if (approved && beatBuf && beatBuf.content !== beatBuf.savedContent) {
+      pushToast({ tone: 'warn', title: '节拍表存在未保存修改，请先保存后再拍板' });
+      return;
+    }
+    setBeatSubmitting(true);
+    try {
+      await api.approveBeat(projectId, seasonId, episode.episodeId, {
+        approved,
+        note: beatNote.trim() || undefined,
+        expectedSha256: approved ? beatBuf?.sha256 || undefined : undefined,
+      });
+      setBeatNote('');
+      pushToast({ tone: 'success', title: approved ? '已拍板解锁剧本创作' : '已撤回拍板' });
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '拍板操作失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setBeatSubmitting(false);
+    }
+  };
+
+  const handleSaveMapping = async (taskNo: string, shotNos: string[]) => {
+    const hwBuf = hwRelPath ? filesMap[hwRelPath] : undefined;
+    if (!hwBuf?.sha256) {
+      pushToast({ tone: 'warn', title: '提示词校验信息未加载，请先打开源码刷新' });
+      return;
+    }
+    if (shotNos.length === 0) {
+      pushToast({ tone: 'warn', title: '任务至少需要保留 1 个分镜' });
+      return;
+    }
+    setSavingMapping(true);
+    try {
+      await api.updateHappyWanMapping(projectId, seasonId, episode.episodeId, {
+        taskNo,
+        shotNos,
+        expectedSha256: hwBuf.sha256,
+      });
+      onMappingPreviewChange(null);
+      pushToast({ tone: 'success', title: `已将分镜映射保存至任务 ${taskNo}` });
+      await onReloadFile(hwRelPath);
+      await onRefreshReports();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '保存分镜映射失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setSavingMapping(false);
+    }
+  };
+
+  const handleMarkStep = async (step: 6 | 7, completed: boolean) => {
+    if (step === 6 && completed && anyTriDirty) {
+      pushToast({ tone: 'warn', title: '请先保存三文件后再确认账本回写' });
+      return;
+    }
+    setMarkingStep(step);
+    try {
+      await api.markStep(projectId, seasonId, episode.episodeId, { step, completed });
+      pushToast({
+        tone: 'success',
+        title:
+          step === 6
+            ? completed
+              ? '已确认三文件账本回写'
+              : '已撤销回写确认'
+            : completed
+            ? '已确认本集归档确权完成'
+            : '已撤销归档确认',
+      });
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '操作失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setMarkingStep(null);
+    }
+  };
+
+  const handleValidateStoryboard = async () => {
+    setValidatingSb(true);
+    try {
+      await onRefreshReports();
+      pushToast({ tone: 'success', title: '分镜表已重新解析校验' });
+    } finally {
+      setValidatingSb(false);
+    }
+  };
+
+  const handleValidateHappyWan = async () => {
+    setValidatingHw(true);
+    try {
+      await onRefreshReports();
+      pushToast({ tone: 'success', title: '已刷新 HappyWan 8 项门禁校验' });
+    } finally {
+      setValidatingHw(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const isCompleted = !aiStreaming && aiActiveRun?.status === 'completed';
+  const percent = isCompleted
+    ? 100
+    : Math.max(4, Math.min(100, Math.round(aiProgress?.percent ?? 4)));
+  const timelineIdx = phaseToTimelineIndex(aiProgress?.phase ?? null, isCompleted);
+
+  const selectedShot = selectedNodeId?.startsWith('shot:') && selectedNodeId !== EMPTY_SHOT_NODE_ID
+    ? shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(selectedNodeId.slice(5)))
+    : undefined;
+
+  const selectedPromptTask =
+    selectedNodeId?.startsWith('prompt:') && selectedNodeId !== EMPTY_PROMPT_NODE_ID
+      ? tasks.find((t) => t.taskNo === selectedNodeId.slice(7))
+      : undefined;
+
+  const selectedVideoTask = selectedNodeId?.startsWith('video:')
+    ? tasks.find((t) => t.taskNo === selectedNodeId.slice(6))
+    : undefined;
+
+  const selectedGalleryAsset: MediaAssetItem | undefined =
+    selectedAssetRel ? allImages.find((a) => a.relPath === selectedAssetRel) : undefined;
+
+  const renderNodeInspector = () => {
+    if (!selectedNodeId) {
+      return (
+        <div className="space-y-4 py-8 text-center">
+          <Sparkles className="mx-auto h-8 w-8 text-[#e2b354]/60" />
+          <div className="text-sm font-semibold text-zinc-100">选择一个画布节点</div>
+          <p className="px-4 text-xs leading-relaxed text-zinc-400">
+            点击左侧任意节点（节拍、剧本×质检、分镜、提示词、AI 视频或账本确权），在此检视属性、管理多版本媒体与触发 AI 生成。
+          </p>
+        </div>
+      );
+    }
+
+    // 1. Beat Node
+    if (selectedNodeId === BEAT_NODE_ID) {
+      const approved =
+        step1?.gateStatus === 'approved' || step1?.gateStatus === 'legacy_inferred';
+      const beatBuf = beatRelPath ? filesMap[beatRelPath] : undefined;
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded border border-[#e2b354]/35 bg-[#e2b354]/12 px-2 py-0.5 text-xs font-semibold text-[#edd08a]">
+              01 · 节拍策划
+            </span>
+            <span className="text-xs text-zinc-400">
+              {approved ? '已拍板' : '待人工拍板'}
+            </span>
+          </div>
+
+          <RhythmModeBar
+            rhythmMode={episode.rhythmMode}
+            scriptSpec={episode.scriptSpec}
+            saving={settingsSaving}
+            onChangeMode={(rhythmMode) => void onUpdateSettings({ rhythmMode })}
+            onChangeSpec={(scriptSpec) => void onUpdateSettings({ scriptSpec })}
+          />
+
+          <div className="grid grid-cols-1 gap-2">
+            <button
+              type="button"
+              disabled={autoPlanning}
+              onClick={() => void handleAutoPlanBeat()}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+            >
+              {autoPlanning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {autoPlanning ? '正在按大纲规划…' : 'AI 按大纲自动规划节拍'}
+            </button>
+
+            <button
+              type="button"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              调用 AI 生成节拍表
+            </button>
+
+            {beatRelPath && (
+              <button
+                type="button"
+                onClick={() => onOpenFileModal('节拍表源码编辑', beatRelPath, 'visual')}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                打开全屏节拍表编辑器
+                {beatBuf && beatBuf.content !== beatBuf.savedContent && (
+                  <span className="h-2 w-2 rounded-full bg-[#e2b354]" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* Approval gate */}
+          <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+            <div className="text-xs font-semibold text-zinc-100">主创拍板闸门</div>
+            {approved ? (
+              <>
+                <div className="flex items-center gap-1.5 text-xs text-[#6EE7B7]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>节拍已拍板，Step 2 剧本已解锁</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={beatSubmitting}
+                  onClick={() => void handleApproveBeat(false)}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.04] py-2 text-xs text-zinc-200 transition hover:bg-white/[0.09]"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  撤回拍板
+                </button>
+              </>
+            ) : (
+              <>
+                <textarea
+                  value={beatNote}
+                  onChange={(e) => setBeatNote(e.target.value)}
+                  rows={2}
+                  placeholder="拍板备注（可选）…"
+                  className="w-full resize-none rounded-lg border border-white/[0.12] bg-[#0b0c10] px-2.5 py-2 text-xs text-zinc-100 outline-none focus:border-[#e2b354]/60"
+                />
+                <button
+                  type="button"
+                  disabled={beatSubmitting}
+                  onClick={() => void handleApproveBeat(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  确认拍板，解锁剧本创作
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // 2. Script x QA Node
+    if (selectedNodeId === SCRIPT_QA_NODE_ID) {
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded border border-purple-500/35 bg-purple-500/15 px-2 py-0.5 text-xs font-semibold text-purple-200">
+              02 · 剧本 × 独立质检
+            </span>
+            <span className="font-mono text-xs text-zinc-300">
+              打回 {episode.qaRejectCount}/{episode.maxQaRetries || 3}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenScriptQaView}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-purple-500/20 px-4 py-2.5 text-xs font-semibold text-purple-100 border border-purple-500/40 transition hover:bg-purple-500/30"
+          >
+            <Layers className="h-4 w-4" />
+            进入剧本×质检双栏精编
+          </button>
+
+          <div className="grid grid-cols-1 gap-2">
+            <button
+              type="button"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI 重新生成剧本
+            </button>
+            <button
+              type="button"
+              disabled={aiStreaming}
+              onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              启动独立会话质检
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 3. Empty Shot Node
+    if (selectedNodeId === EMPTY_SHOT_NODE_ID) {
+      return (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-dashed border-sky-500/35 bg-sky-500/[0.06] p-4 text-center">
+            <Clapperboard className="mx-auto h-7 w-7 text-sky-300" />
+            <div className="mt-2 text-sm font-semibold text-white">尚未拆解分镜表</div>
+            <p className="mt-1 text-xs text-zinc-400">剧本质检通过后，可一键触发 AI 导演拆解分镜。</p>
+          </div>
+          <button
+            type="button"
+            disabled={aiStreaming}
+            onClick={() => onStartAiRun({ step: 4, dryRun: dryRunPreview })}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            AI 自动拆解分镜
+          </button>
+          {sbRelPath && (
+            <button
+              type="button"
+              onClick={() => onOpenFileModal('分镜表源码编辑', sbRelPath, 'source')}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              打开分镜表源码编辑器
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    // 4. Real Shot Node
+    if (selectedShot) {
+      const norm = normalizeShotNo(selectedShot.shotNo);
+      const { posterUrl, taskNo } = getShotPosterInfo(selectedShot.shotNo, shots, tasks);
+
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-sky-300">
+              {norm} · {selectedShot.tier || 'B'}级
+            </span>
+            <span className="font-mono text-xs text-zinc-300">
+              {selectedShot.timeRange} · {selectedShot.durationSec}s
+            </span>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-white/[0.1] bg-[#0a0b0f] aspect-[16/9]">
+            {posterUrl ? (
+              <img src={posterUrl} alt={norm} className="h-full w-full object-cover" />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center text-center">
+                <Film className="h-6 w-6 text-[#e2b354]/65" />
+                <div className="mt-1 font-mono text-xs text-[#edd08a]">
+                  {norm} · 待生成视频帧
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3 text-xs">
+            <div>
+              <span className="text-zinc-400">景别：</span>
+              <span className="text-zinc-100">{selectedShot.framing || '—'}</span>
+            </div>
+            <div>
+              <span className="text-zinc-400">动作：</span>
+              <span className="leading-relaxed text-zinc-200">{selectedShot.actionPrompt || '—'}</span>
+            </div>
+            {selectedShot.uiOverlay && (
+              <div>
+                <span className="text-zinc-400">花字/UI：</span>
+                <span className="text-zinc-200">{selectedShot.uiOverlay}</span>
+              </div>
+            )}
+            {selectedShot.audioCue && (
+              <div>
+                <span className="text-zinc-400">音效：</span>
+                <span className="text-zinc-200">{selectedShot.audioCue}</span>
+              </div>
+            )}
+          </div>
+
+          {taskNo && (
+            <button
+              type="button"
+              onClick={() => onSelectNode(promptNodeId(taskNo))}
+              className="flex w-full items-center justify-between rounded-lg border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
+            >
+              <span>跳转归属提示词：任务 {taskNo}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {/* Bound Assets List */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-200">
+                已绑定资产母图（{selectedShot.resolvedAssets.length}）
+              </span>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 4, taskKind: 'image_gen', dryRun: dryRunPreview })}
+                className="text-xs text-[#7DD3FC] hover:underline disabled:opacity-50"
+              >
+                批量补齐缺图
+              </button>
+            </div>
+
+            {selectedShot.resolvedAssets.length === 0 ? (
+              <div className="rounded-lg border border-white/[0.08] bg-[#11131a] p-3 text-xs text-zinc-400">
+                本镜未声明资产引用。
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {selectedShot.resolvedAssets.map((ra) => {
+                  const matched = findAssetByNameOrUrl(projectAssets, ra.name, ra.url);
+                  const isSelected = Boolean(matched && selectedAssetRel === matched.relPath);
+                  return (
+                    <div key={ra.ref} className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!matched) {
+                            pushToast({ tone: 'info', title: `资产库中未匹配到 ${ra.name ?? ra.ref}` });
+                            return;
+                          }
+                          setSelectedAssetRel(isSelected ? null : matched.relPath);
+                        }}
+                        className={cn(
+                          'flex w-full items-center gap-2.5 rounded-lg border p-2 text-left transition',
+                          isSelected
+                            ? 'border-[#e2b354]/60 bg-[#e2b354]/[0.08]'
+                            : 'border-white/[0.08] bg-[#11131a] hover:border-white/[0.2]'
+                        )}
+                      >
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md bg-black/50">
+                          {ra.url ? (
+                            <img src={ra.url} alt={ra.name ?? ra.ref} className="h-full w-full object-cover" />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                              <ImageIcon className="h-4 w-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-zinc-100">
+                            {ra.name ?? ra.ref}
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-xs text-zinc-400">
+                            <span>{ra.ref}</span>
+                            {matched?.versionCount && matched.versionCount > 0 && (
+                              <span className="text-[#edd08a]">{matched.versionCount} 版</span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {isSelected && matched && (
+                        <MediaVersionManager
+                          projectId={projectId}
+                          mediaKind="image"
+                          title={matched.name}
+                          relPath={matched.relPath}
+                          refreshKey={mediaRefreshKey}
+                          isGenerating={
+                            aiStreaming &&
+                            aiActiveRun?.taskKind === 'image_gen' &&
+                            aiActiveRun?.targetAssetRelPath === matched.relPath
+                          }
+                          generationHeadline={aiProgress?.headline}
+                          onChanged={() => {
+                            onBumpMediaRefresh();
+                            void onRefreshAssets();
+                            void onRefreshReports();
+                          }}
+                          onOpenLightbox={onOpenLightbox}
+                          onStartCodexRegen={(promptNote) =>
+                            onStartAiRun({
+                              step: 4,
+                              taskKind: 'image_gen',
+                              dryRun: dryRunPreview,
+                              targetAssetRelPath: matched.relPath,
+                              userInstruction: promptNote || undefined,
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            {sbRelPath && (
+              <button
+                type="button"
+                onClick={() => onOpenFileModal('完整分镜表编辑', sbRelPath, 'source')}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                编辑分镜表
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={validatingSb}
+              onClick={() => void handleValidateStoryboard()}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 px-3 py-2 text-xs text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', validatingSb && 'animate-spin')} />
+              校验
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 5. Empty Prompt Node
+    if (selectedNodeId === EMPTY_PROMPT_NODE_ID) {
+      return (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-dashed border-amber-500/35 bg-amber-500/[0.06] p-4 text-center">
+            <Sparkles className="mx-auto h-7 w-7 text-amber-300" />
+            <div className="mt-2 text-sm font-semibold text-white">尚未编译视频提示词</div>
+            <p className="mt-1 text-xs text-zinc-400">可触发 AI 编译 HappyWan 任务并自动过 8 项门禁。</p>
+          </div>
+          <button
+            type="button"
+            disabled={aiStreaming}
+            onClick={() => onStartAiRun({ step: 5, dryRun: dryRunPreview })}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            AI 编译视频提示词
+          </button>
+          {hwRelPath && (
+            <button
+              type="button"
+              onClick={() => onOpenFileModal('HappyWan 提示词源码', hwRelPath, 'source')}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              打开提示词源码编辑
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    // 6. Real Prompt Node
+    if (selectedPromptTask) {
+      const currentMapped =
+        mappingPreview?.taskNo === selectedPromptTask.taskNo
+          ? mappingPreview.shotNos
+          : selectedPromptTask.shotNos.map(normalizeShotNo);
+
+      const skipShotSet = new Set(
+        tasks.filter((t) => t.isSkip).flatMap((t) => t.shotNos.map(normalizeShotNo))
+      );
+
+      const toggleShotMapping = (normShot: string) => {
+        const next = currentMapped.includes(normShot)
+          ? currentMapped.filter((x) => x !== normShot)
+          : [...currentMapped, normShot];
+        onMappingPreviewChange({ taskNo: selectedPromptTask.taskNo, shotNos: next });
+      };
+
+      const hasPreviewChanges = mappingPreview?.taskNo === selectedPromptTask.taskNo;
+
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
+              提示词 · 任务 {selectedPromptTask.taskNo}
+            </span>
+            <span className="font-mono text-xs text-zinc-300">
+              {selectedPromptTask.durationSec}s · {selectedPromptTask.resolution}
+            </span>
+          </div>
+
+          {!selectedPromptTask.isSkip && (
+            <button
+              type="button"
+              onClick={() => onSelectNode(videoNodeId(selectedPromptTask.taskNo))}
+              className="flex w-full items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+              <span>查看对应视频成片节点</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {/* Interactive Multi-Shot Mapping Editor */}
+          {!selectedPromptTask.isSkip && shots.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-[#11131a] p-3.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-100">分镜 → 任务合并映射</span>
+                {hasPreviewChanges && (
+                  <button
+                    type="button"
+                    onClick={() => onMappingPreviewChange(null)}
+                    className="text-xs text-zinc-400 hover:text-white"
+                  >
+                    取消预览
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400">
+                勾选后画布贝塞尔连线将实时预览变化。
+              </p>
+
+              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto scrollbar-thin">
+                {shots
+                  .map((s) => normalizeShotNo(s.shotNo))
+                  .filter((n) => !skipShotSet.has(n))
+                  .map((norm) => {
+                    const checked = currentMapped.includes(norm);
+                    return (
+                      <button
+                        key={norm}
+                        type="button"
+                        onClick={() => toggleShotMapping(norm)}
+                        className={cn(
+                          'rounded-md border px-2 py-1 font-mono text-xs transition',
+                          checked
+                            ? 'border-sky-400 bg-sky-500/20 font-semibold text-sky-200'
+                            : 'border-white/[0.1] bg-[#0b0c10] text-zinc-400 hover:text-zinc-200'
+                        )}
+                      >
+                        {norm}
+                      </button>
+                    );
+                  })}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!hasPreviewChanges || savingMapping}
+                  onClick={() => void handleSaveMapping(selectedPromptTask.taskNo, currentMapped)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {savingMapping ? '保存映射中…' : '保存映射到提示词文件'}
+                </button>
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() =>
+                    onStartAiRun({
+                      step: 5,
+                      dryRun: dryRunPreview,
+                      userInstruction: `请按最新分镜映射重新编译任务 ${selectedPromptTask.taskNo}（包含：${currentMapped.join('、')}）的提示词并确保通过全部 8 项校验门禁。`,
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  AI 重新编译并过 8 项门禁
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Prompt text preview */}
+          <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+            <div className="text-xs font-semibold text-zinc-200">提示词正文预览</div>
+            <div className="max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-zinc-300 scrollbar-thin">
+              {selectedPromptTask.promptText || '暂无提示词内容'}
+            </div>
+          </div>
+
+          {/* 8-Gate summary */}
+          {happywanReport && (
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-200">8 项自动校验门禁</span>
+                <button
+                  type="button"
+                  disabled={validatingHw}
+                  onClick={() => void handleValidateHappyWan()}
+                  className="inline-flex items-center gap-1 text-xs text-[#edd08a] hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('h-3 w-3', validatingHw && 'animate-spin')} />
+                  重新校验
+                </button>
+              </div>
+              <div className="space-y-1">
+                {happywanReport.gates.map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex items-center justify-between gap-2 rounded bg-[#0b0c10] px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="truncate text-zinc-200">
+                      G{g.id} {g.name}
+                    </span>
+                    <span
+                      className={cn(
+                        'shrink-0 font-mono font-semibold',
+                        g.status === 'pass'
+                          ? 'text-[#6EE7B7]'
+                          : g.status === 'warn'
+                          ? 'text-[#edd08a]'
+                          : 'text-[#FCA5A5]'
+                      )}
+                    >
+                      {g.status === 'pass' ? 'PASS' : g.status === 'warn' ? 'WARN' : 'FAIL'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {hwRelPath && (
+            <button
+              type="button"
+              onClick={() => onOpenFileModal('HappyWan 提示词完整编辑', hwRelPath, 'source')}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              打开完整提示词源码编辑器
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    // 7. Real Video Node
+    if (selectedVideoTask) {
+      const assignedShots = selectedVideoTask.shotNos.map(normalizeShotNo);
+      const isGeneratingThis =
+        aiStreaming &&
+        aiActiveRun?.taskKind === 'video_gen' &&
+        aiActiveRun?.happywanTaskNo === selectedVideoTask.taskNo;
+
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
+              AI 视频 · 任务 {selectedVideoTask.taskNo}
+            </span>
+            <span className="font-mono text-xs text-zinc-300">
+              {selectedVideoTask.resolution} ·{' '}
+              {(selectedVideoTask.videoDurationSec ?? selectedVideoTask.durationSec).toFixed(1)}s
+            </span>
+          </div>
+
+          {/* Real video player */}
+          {selectedVideoTask.videoUrl ? (
+            <div className="space-y-2">
+              <video
+                key={selectedVideoTask.videoUrl}
+                controls
+                poster={selectedVideoTask.videoPosterUrl}
+                src={selectedVideoTask.videoUrl}
+                className="aspect-[16/9] w-full rounded-xl border border-white/[0.12] bg-black"
+              />
+              {/* Clickable shot segment lineage */}
+              {assignedShots.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-zinc-400">来源分镜：</span>
+                  {assignedShots.map((sn) => (
+                    <button
+                      key={sn}
+                      type="button"
+                      onClick={() => onSelectNode(shotNodeId(sn))}
+                      className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-sky-500/20"
+                    >
+                      {sn}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => onSelectNode(promptNodeId(selectedVideoTask.taskNo))}
+                    className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-xs text-amber-300 hover:bg-amber-500/20"
+                  >
+                    提示词任务{selectedVideoTask.taskNo}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex aspect-[16/9] flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.15] bg-[#0a0b0f] text-center">
+              <Film className="h-7 w-7 text-zinc-500" />
+              <div className="mt-2 text-xs text-zinc-300">尚未生成视频成片</div>
+            </div>
+          )}
+
+          {/* Video Multi-Version Manager */}
+          <MediaVersionManager
+            projectId={projectId}
+            mediaKind="video"
+            title={`任务${selectedVideoTask.taskNo} 视频版本`}
+            seasonId={seasonId}
+            episodeId={episode.episodeId}
+            taskNo={selectedVideoTask.taskNo}
+            refreshKey={mediaRefreshKey}
+            isGenerating={isGeneratingThis}
+            generationHeadline={aiProgress?.headline}
+            onChanged={() => {
+              onBumpMediaRefresh();
+              void onRefreshEpisode();
+              void onRefreshReports();
+            }}
+            onOpenLightbox={onOpenLightbox}
+            onOpenHappyWanModal={() =>
+              onOpenHappyWanModal(selectedVideoTask.taskNo, selectedVideoTask.resolution)
+            }
+          />
+
+          {/* Loose unlinked video clips */}
+          {looseVideoClips.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+              <div className="text-xs font-semibold text-zinc-200">
+                本集未关联任务的散落底片（{looseVideoClips.length}）
+              </div>
+              <div className="space-y-1.5">
+                {looseVideoClips.map((clip) => (
+                  <button
+                    key={clip.id}
+                    type="button"
+                    onClick={() =>
+                      onOpenLightbox({
+                        kind: 'video',
+                        url: clip.url,
+                        title: clip.name,
+                        relPath: clip.relPath,
+                      })
+                    }
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
+                  >
+                    <span className="truncate">{clip.name}</span>
+                    <span className="shrink-0 font-mono text-zinc-400">
+                      {formatBytes(clip.size)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 8. Archive Node
+    if (selectedNodeId === ARCHIVE_NODE_ID) {
+      const step6Done = step6?.status === 'completed';
+      const step7Done = episode.episodeArchiveDone;
+      return (
+        <div className="space-y-4">
+          <div className="rounded border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-xs font-semibold text-teal-200 w-fit">
+            05 · 账本回写 &amp; 确权归档
+          </div>
+
+          {/* Tri-file editors */}
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+            <div className="text-xs font-semibold text-zinc-100">三文件账本回写</div>
+            {triFiles.map((tf) => {
+              const buf = filesMap[tf.relPath];
+              const isDirty = Boolean(buf && buf.content !== buf.savedContent);
+              return (
+                <button
+                  key={tf.id}
+                  type="button"
+                  onClick={() => onOpenFileModal(tf.label, tf.relPath, 'source')}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/[0.1] bg-[#0b0c10] px-3 py-2 text-left text-xs text-zinc-200 transition hover:border-[#e2b354]/50"
+                >
+                  <span className="flex items-center gap-2 truncate font-mono">
+                    {tf.label}
+                    {isDirty && <span className="h-2 w-2 rounded-full bg-[#e2b354]" />}
+                  </span>
+                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                </button>
+              );
+            })}
+
+            {anyTriDirty && (
+              <div className="text-xs text-[#edd08a]">有未保存修改，请先保存后再确认回写。</div>
+            )}
+
+            <button
+              type="button"
+              disabled={markingStep === 6 || (!step6Done && anyTriDirty)}
+              onClick={() => void handleMarkStep(6, !step6Done)}
+              className={cn(
+                'flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-45',
+                step6Done
+                  ? 'border border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                  : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+              )}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {step6Done ? '已完成回写（点击撤销）' : '确认三文件回写完成'}
+            </button>
+          </div>
+
+          {/* Step 7 Archive & Evidences */}
+          <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-100">
+                红果预检与确权证物（{episode.projectSharedEvidences.length}）
+              </span>
+              {archiveRelPath && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFileModal('归档指南编辑', archiveRelPath, 'visual')}
+                  className="text-xs text-[#7DD3FC] hover:underline"
+                >
+                  编辑归档指南
+                </button>
+              )}
+            </div>
+
+            {episode.projectSharedEvidences.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {episode.projectSharedEvidences.map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() =>
+                      onOpenLightbox({
+                        kind: ev.ext.toLowerCase() === '.pdf' ? 'pdf' : 'image',
+                        url: ev.url,
+                        title: ev.name,
+                        relPath: ev.relPath,
+                      })
+                    }
+                    className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0c10] text-left transition hover:border-[#e2b354]/50"
+                  >
+                    <div className="aspect-video bg-black/40">
+                      {ev.ext.toLowerCase() === '.pdf' ? (
+                        <div className="flex h-full items-center justify-center text-xs text-zinc-300">
+                          PDF 证物
+                        </div>
+                      ) : (
+                        <img src={ev.url} alt={ev.name} className="h-full w-full object-cover" />
+                      )}
+                    </div>
+                    <div className="truncate px-2 py-1 text-xs text-zinc-200">{ev.name}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={markingStep === 7}
+              onClick={() => void handleMarkStep(7, !step7Done)}
+              className={cn(
+                'flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-45',
+                step7Done
+                  ? 'border border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                  : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+              )}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {step7Done ? '已归档完成（点击撤销）' : '确认本集归档确权完成'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onCreateOrEnterNextEpisode}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#34D399]/40 bg-[#34D399]/15 py-2.5 text-xs font-semibold text-[#6EE7B7] transition hover:bg-[#34D399]/25"
+          >
+            <span>{episode.nextEpisodeId ? '进入下一集' : '开启下一集生产'}</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <aside className="absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.08] bg-[#0d0e13]/98 shadow-2xl sm:relative sm:w-[400px] sm:shadow-none xl:w-[420px]">
+      {/* Drawer Header Tabs */}
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] px-3">
+        <div className="flex items-center gap-1">
+          {(
+            [
+              { id: 'node', label: '当前节点', Icon: Layers },
+              { id: 'assets', label: '资产库', Icon: Database },
+              { id: 'ai', label: 'AI 进度与挂载', Icon: Sparkles },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onTabChange(id)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
+                tab === id
+                  ? 'bg-[#e2b354]/16 text-[#edd08a]'
+                  : 'text-zinc-300 hover:text-white'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
+              {id === 'ai' && aiStreaming && (
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
+              )}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+          title="收起检视面板"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Pinned Compact Live Progress Card whenever AI is running */}
+      {aiStreaming && aiActiveRun && (
+        <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.08] px-4 py-3">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#edd08a]">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              <span className="truncate">{aiProgress?.headline || 'AI 正在生成中…'}</span>
+            </span>
+            <span className="shrink-0 font-mono text-zinc-200">
+              {percent}% · {elapsedLabel}
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#e2b354] to-[#38bdf8] transition-all duration-300"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs text-zinc-300">
+              {aiProgress?.engineLabel || aiActiveRun.engineLabel || 'AI 引擎'}
+            </span>
+            <button
+              type="button"
+              onClick={onCancelAiRun}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-[#EF4444]/40 bg-[#EF4444]/15 px-2 py-0.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/25"
+            >
+              <Square className="h-3 w-3" />
+              停止
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Drawer Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 scrollbar-thin">
+        {/* TAB 1: Current Node */}
+        {tab === 'node' && renderNodeInspector()}
+
+        {/* TAB 2: Asset Library */}
+        {tab === 'assets' && (
+          <div className="space-y-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
+              <input
+                type="text"
+                value={assetQuery}
+                onChange={(e) => setAssetQuery(e.target.value)}
+                placeholder="搜索角色 / 道具 / UI / 场景母图…"
+                className="w-full rounded-lg border border-white/[0.12] bg-[#0b0c10] py-2 pl-9 pr-3 text-xs text-zinc-100 outline-none focus:border-[#e2b354]/60"
+              />
+            </div>
+
+            {selectedGalleryAsset && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#edd08a]">当前检视资产</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAssetRel(null)}
+                    className="text-xs text-zinc-400 hover:text-white"
+                  >
+                    收起
+                  </button>
+                </div>
+                <MediaVersionManager
+                  projectId={projectId}
+                  mediaKind="image"
+                  title={selectedGalleryAsset.name}
+                  relPath={selectedGalleryAsset.relPath}
+                  refreshKey={mediaRefreshKey}
+                  isGenerating={
+                    aiStreaming &&
+                    aiActiveRun?.taskKind === 'image_gen' &&
+                    aiActiveRun?.targetAssetRelPath === selectedGalleryAsset.relPath
+                  }
+                  generationHeadline={aiProgress?.headline}
+                  onChanged={() => {
+                    onBumpMediaRefresh();
+                    void onRefreshAssets();
+                    void onRefreshReports();
+                  }}
+                  onOpenLightbox={onOpenLightbox}
+                  onStartCodexRegen={(promptNote) =>
+                    onStartAiRun({
+                      step: 4,
+                      taskKind: 'image_gen',
+                      dryRun: dryRunPreview,
+                      targetAssetRelPath: selectedGalleryAsset.relPath,
+                      userInstruction: promptNote || undefined,
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              {filteredAssets.map((item) => {
+                const active = selectedAssetRel === item.relPath;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedAssetRel(active ? null : item.relPath)}
+                    className={cn(
+                      'overflow-hidden rounded-lg border text-left transition',
+                      active
+                        ? 'border-[#e2b354] bg-[#e2b354]/10'
+                        : 'border-white/[0.1] bg-[#11131a] hover:border-[#e2b354]/50'
+                    )}
+                  >
+                    <div className="relative aspect-square bg-black/40">
+                      <img
+                        src={item.url}
+                        alt={item.name}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                      {item.versionCount && item.versionCount > 1 && (
+                        <span className="absolute right-1 top-1 rounded bg-black/75 px-1 py-0.5 font-mono text-xs text-[#edd08a]">
+                          {item.versionCount}版
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate px-1.5 py-1 text-xs text-zinc-200">{item.name}</div>
+                  </button>
+                );
+              })}
+            </div>
+            {filteredAssets.length === 0 && (
+              <div className="py-8 text-center text-xs text-zinc-400">未找到匹配的资产母图。</div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: AI Progress & Minimal Mount */}
+        {tab === 'ai' && (
+          <div className="space-y-4">
+            <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-[#11131a] p-3.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-zinc-100">目标步骤</span>
+                <select
+                  value={aiStep}
+                  onChange={(e) => setAiStep(Number(e.target.value) as StepNumber)}
+                  className="rounded border border-white/[0.15] bg-[#0b0c10] px-2 py-1 text-xs text-zinc-100 outline-none"
+                >
+                  <option value={1}>Step 1 节拍策划</option>
+                  <option value={2}>Step 2 卡秒剧本</option>
+                  <option value={3}>Step 3 独立质检</option>
+                  <option value={4}>Step 4 分镜拆解</option>
+                  <option value={5}>Step 5 HappyWan 提示词</option>
+                  <option value={6}>Step 6 账本回写</option>
+                </select>
+              </div>
+
+              <textarea
+                value={aiInstruction}
+                onChange={(e) => setAiInstruction(e.target.value)}
+                rows={2}
+                placeholder="补充指令（可选）…"
+                className="w-full resize-none rounded-lg border border-white/[0.12] bg-[#0b0c10] px-2.5 py-2 text-xs text-zinc-100 outline-none focus:border-[#e2b354]/60"
+              />
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={dryRunPreview}
+                  onChange={(e) => setDryRunPreview(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#e2b354]"
+                />
+                演练预览（不实际改动文件）
+              </label>
+
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => {
+                  onStartAiRun({
+                    step: aiStep,
+                    dryRun: dryRunPreview,
+                    userInstruction: aiInstruction.trim() || undefined,
+                  });
+                  setAiInstruction('');
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {aiStreaming ? 'AI 执行中…' : dryRunPreview ? '开始演练预览' : '启动 AI 生成'}
+              </button>
+            </div>
+
+            {/* Phase Timeline */}
+            {aiActiveRun && (
+              <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-[#11131a] p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-zinc-100">本次执行阶段</span>
+                  <span
+                    className={cn(
+                      'rounded border px-1.5 py-0.5 text-xs',
+                      statusDisplay(aiActiveRun.status).className
+                    )}
+                  >
+                    {statusDisplay(aiActiveRun.status).label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {TIMELINE_STEPS.map((st, idx) => {
+                    const done = idx < timelineIdx || isCompleted;
+                    const active = idx === timelineIdx && aiStreaming;
+                    return (
+                      <div key={st.key} className="space-y-1 text-center">
+                        <div
+                          className={cn(
+                            'h-1.5 rounded-full',
+                            done ? 'bg-[#34D399]' : active ? 'bg-[#e2b354]' : 'bg-white/[0.08]'
+                          )}
+                        />
+                        <div className={cn('text-xs', done ? 'text-[#6EE7B7]' : active ? 'text-[#edd08a]' : 'text-zinc-500')}>
+                          {st.label}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {aiProgress?.detail && (
+                  <div className="text-xs leading-relaxed text-zinc-300">{aiProgress.detail}</div>
+                )}
+
+                {/* Collapsible raw logs */}
+                <button
+                  type="button"
+                  onClick={() => setRawLogsOpen((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-300"
+                >
+                  <span>详细日志（{aiEvents.length} 条）</span>
+                  {rawLogsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+                {rawLogsOpen && (
+                  <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-white/[0.08] bg-[#07080b] p-2.5 font-mono text-xs text-zinc-300 scrollbar-thin">
+                    {aiEvents.map((ev, idx) => {
+                      if (ev.type === 'stdout') return <div key={idx} className="whitespace-pre-wrap">{ev.data.chunk}</div>;
+                      if (ev.type === 'stderr') return <div key={idx} className="whitespace-pre-wrap text-[#f2d898]">{ev.data.chunk}</div>;
+                      if (ev.type === 'error') return <div key={idx} className="text-[#FCA5A5]">{ev.data.message}</div>;
+                      if (ev.type === 'progress') return <div key={idx} className="text-[#edd08a]">[{Math.round(ev.data.percent)}%] {ev.data.headline}</div>;
+                      return null;
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Minimal Context Mount */}
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-100">
+                  最小上下文挂载（Step {aiStep}）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadMount()}
+                  className="text-zinc-400 hover:text-white"
+                  title="刷新挂载"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', mountLoading && 'animate-spin')} />
+                </button>
+              </div>
+              {mountPlan && (
+                <>
+                  <div className="flex items-center justify-between font-mono text-xs text-zinc-300">
+                    <span>{formatBytes(mountPlan.totalBytes)}</span>
+                    <span className="text-[#edd08a]">~{mountPlan.totalEstimatedTokens.toLocaleString()} tok</span>
+                  </div>
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto scrollbar-thin">
+                    {mountPlan.files.map((f) => (
+                      <div
+                        key={f.relPath}
+                        className="flex items-center justify-between gap-2 rounded bg-[#0b0c10] px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5 text-zinc-200">
+                          {f.readOnly && <Lock className="h-3 w-3 shrink-0 text-[#EF4444]/80" />}
+                          <span className="truncate">{f.label}</span>
+                        </span>
+                        {f.exists ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-[#EF4444]" />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* History Runs */}
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                <History className="h-3.5 w-3.5 text-zinc-400" />
+                <span>历史运行记录（{aiRuns.length}）</span>
+              </div>
+              {aiRuns.length === 0 ? (
+                <div className="text-xs text-zinc-400">暂无运行记录。</div>
+              ) : (
+                <div className="max-h-44 space-y-1.5 overflow-y-auto scrollbar-thin">
+                  {aiRuns.slice(0, 12).map((r) => (
+                    <div
+                      key={r.runId}
+                      className="flex items-center justify-between gap-2 rounded bg-[#0b0c10] px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-zinc-200">
+                          Step {r.step} · {r.engineLabel || (r.taskKind === 'image_gen' ? 'Codex 生图' : r.taskKind === 'video_gen' ? 'HappyWan' : 'AI')}
+                        </div>
+                        <div className="text-xs text-zinc-400">{formatTimeAgo(r.startedAt)}</div>
+                      </div>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded border px-1.5 py-0.5 text-xs',
+                          statusDisplay(r.status).className
+                        )}
+                      >
+                        {statusDisplay(r.status).label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Warning banner if any conflict exists globally */}
+      {Object.values(filesMap).some((f) => f.conflictMessage) && (
+        <div className="flex items-center gap-2 border-t border-[#EF4444]/35 bg-[#EF4444]/12 px-4 py-2 text-xs text-[#FCA5A5]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>检测到文件版本冲突，请在对应编辑器中刷新最新内容。</span>
+        </div>
+      )}
+    </aside>
+  );
+};

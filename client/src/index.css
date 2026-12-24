@@ -379,3 +379,94 @@ body {
     display: none !important;
   }
 }
+
+/* =====================================================================
+ * Manju Studio v2.0 Node-Flow Canvas Utilities
+ * ===================================================================== */
+
+.dot-grid {
+  background-color: #07080b;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.flow-node {
+  position: relative;
+  background: linear-gradient(180deg, rgba(22, 24, 33, 0.96) 0%, rgba(13, 14, 19, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    opacity 0.25s ease;
+  cursor: pointer;
+  user-select: none;
+}
+
+.flow-node:hover {
+  border-color: rgba(226, 179, 84, 0.45);
+  transform: translateY(-1px);
+}
+
+.flow-node.is-selected {
+  border-color: #e2b354;
+  box-shadow: 0 0 0 1px rgba(226, 179, 84, 0.55), 0 12px 32px rgba(226, 179, 84, 0.18);
+  z-index: 20;
+}
+
+.flow-node.is-lineage {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 8px 26px rgba(56, 189, 248, 0.16);
+  z-index: 15;
+}
+
+.flow-node.is-dimmed {
+  opacity: 0.26;
+  filter: saturate(0.55);
+}
+
+.port-in,
+.port-out {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  transform: translateY(-50%);
+  border: 2px solid #0d0e13;
+  z-index: 25;
+}
+
+.port-in {
+  left: -6px;
+}
+
+.port-out {
+  right: -6px;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.wire-active {
+  stroke-dasharray: 8 6;
+  animation: dashFlow 0.9s linear infinite;
+}
+
+@keyframes linePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0);
+  }
+}
+
+.pulse-line {
+  animation: linePulse 1.2s ease-in-out 2;
+}

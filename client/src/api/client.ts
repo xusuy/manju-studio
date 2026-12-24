@@ -15,7 +15,9 @@ import type {
   FileReadPayload,
   FileWritePayload,
   FileWriteReq,
+  HappyWanEstimateResult,
   HappyWanValidationReport,
+  MediaVersionManifest,
   MountPlan,
   ProjectAssetsPayload,
   ProjectDetail,
@@ -268,6 +270,98 @@ export const api = {
   ) =>
     apiFetch<MountPlan>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/steps/${step}/mount`
+    ),
+
+  // Media Versions & HappyWan Estimate/Mapping
+  getMediaVersions: (
+    projectId: string,
+    params: { relPath?: string; seasonId?: string; episodeId?: string; taskNo?: string }
+  ) => {
+    const search = new URLSearchParams();
+    if (params.relPath) search.set('relPath', params.relPath);
+    if (params.seasonId) search.set('seasonId', params.seasonId);
+    if (params.episodeId) search.set('episodeId', params.episodeId);
+    if (params.taskNo) search.set('taskNo', params.taskNo);
+    const qs = search.toString();
+    return apiFetch<MediaVersionManifest>(`/projects/${enc(projectId)}/versions${qs ? `?${qs}` : ''}`);
+  },
+
+  activateMediaVersion: (
+    projectId: string,
+    body: { relPath?: string; seasonId?: string; episodeId?: string; taskNo?: string; versionId: string }
+  ) =>
+    apiFetch<MediaVersionManifest>(`/projects/${enc(projectId)}/versions/activate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  uploadMediaVersion: (
+    projectId: string,
+    params: {
+      relPath?: string;
+      seasonId?: string;
+      episodeId?: string;
+      taskNo?: string;
+      fileName?: string;
+      resolution?: string;
+      note?: string;
+    },
+    file: File
+  ) => {
+    const search = new URLSearchParams();
+    if (params.relPath) search.set('relPath', params.relPath);
+    if (params.seasonId) search.set('seasonId', params.seasonId);
+    if (params.episodeId) search.set('episodeId', params.episodeId);
+    if (params.taskNo) search.set('taskNo', params.taskNo);
+    if (params.fileName) search.set('fileName', params.fileName);
+    if (params.resolution) search.set('resolution', params.resolution);
+    if (params.note) search.set('note', params.note);
+    const qs = search.toString();
+    return apiFetch<MediaVersionManifest>(
+      `/projects/${enc(projectId)}/versions/upload${qs ? `?${qs}` : ''}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      }
+    );
+  },
+
+  deleteMediaVersion: (
+    projectId: string,
+    body: { relPath?: string; seasonId?: string; episodeId?: string; taskNo?: string; versionId: string }
+  ) =>
+    apiFetch<MediaVersionManifest>(`/projects/${enc(projectId)}/versions`, {
+      method: 'DELETE',
+      body: JSON.stringify(body),
+    }),
+
+  estimateHappyWan: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: { taskNo: string; resolution?: '480p' | '720p' | '1080p'; seed?: number }
+  ) =>
+    apiFetch<HappyWanEstimateResult>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/happywan/estimate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  updateHappyWanMapping: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: { taskNo: string; shotNos: string[]; expectedSha256: string }
+  ) =>
+    apiFetch<{ report: HappyWanValidationReport; sha256: string }>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/happywan/mapping`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
     ),
 
   // Agents
