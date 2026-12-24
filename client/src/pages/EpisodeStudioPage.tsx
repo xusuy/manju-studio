@@ -27,7 +27,7 @@ import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
 import { MarkdownViewer } from '../components/MarkdownViewer';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
 import { RuleLibraryModal } from '../components/RuleLibraryModal';
-import { StudioDrawer, type DrawerTab } from '../components/StudioDrawer';
+import { StudioDrawer, type DrawerTab, type RunProgressInfo } from '../components/StudioDrawer';
 import { Step1BeatPanel } from '../components/steps/Step1BeatPanel';
 import { Step2ScriptPanel } from '../components/steps/Step2ScriptPanel';
 import { Step3QaPanel } from '../components/steps/Step3QaPanel';
@@ -39,6 +39,7 @@ import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
   cn,
+  formatElapsedClock,
   getStepStatusMeta,
   isTypingTarget,
   pad2,
@@ -86,6 +87,23 @@ export const EpisodeStudioPage: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('agent');
   const [agentRunning, setAgentRunning] = useState(false);
+  const [runProgress, setRunProgress] = useState<RunProgressInfo | null>(null);
+  const [cancelSignal, setCancelSignal] = useState(0);
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!agentRunning && !runProgress?.running) return;
+    setClockTick(Date.now());
+    const id = window.setInterval(() => setClockTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [agentRunning, runProgress?.running]);
+
+  const runningElapsedLabel = useMemo(() => {
+    if (!runProgress?.startedAt) return '';
+    const started = Date.parse(runProgress.startedAt);
+    if (Number.isNaN(started)) return '';
+    return formatElapsedClock(Math.max(0, clockTick - started));
+  }, [runProgress?.startedAt, clockTick]);
 
   // Track narrow viewport (< 1440px) for mutual exclusion of left/right side panels
   const [isWideViewport, setIsWideViewport] = useState<boolean>(() =>
@@ -378,7 +396,7 @@ export const EpisodeStudioPage: React.FC = () => {
               ...prev[relPath],
               saving: false,
               conflictMessage:
-                '文件已被外部进程或 Agent 修改（SHA 冲突），请先刷新最新内容后再编辑。',
+                '文件已被外部进程或 AI 修改（SHA 冲突），请先刷新最新内容后再编辑。',
             },
           }));
           pushToast({
@@ -953,16 +971,20 @@ export const EpisodeStudioPage: React.FC = () => {
             type="button"
             onClick={toggleAgentDrawer}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition',
-              drawerOpen
-                ? 'border-[#38BDF8]/45 bg-[#38BDF8]/14 text-[#7DD3FC]'
+              'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition',
+              agentRunning
+                ? 'border-[#E2B354]/55 bg-[#E2B354]/14 text-[#EDD08A] shadow-[0_0_16px_-4px_rgba(226,179,84,0.45)]'
+                : drawerOpen && drawerTab === 'agent'
+                ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#EDD08A]'
                 : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}
           >
-            <Sparkles className={cn('h-3.5 w-3.5', agentRunning && 'text-[#38BDF8]')} />
-            <span>Agent</span>
+            <Sparkles className={cn('h-3.5 w-3.5', agentRunning ? 'animate-pulse text-[#EDD08A]' : 'text-[#EDD08A]')} />
+            <span className="font-medium">
+              {agentRunning && runningElapsedLabel ? `AI · ${runningElapsedLabel}` : 'AI'}
+            </span>
             {agentRunning && (
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#E2B354]" />
             )}
           </button>
         </div>
@@ -1181,6 +1203,8 @@ export const EpisodeStudioPage: React.FC = () => {
           scriptSpec={episode?.scriptSpec}
           onOpenLightbox={setLightbox}
           onAgentRunningChange={setAgentRunning}
+          onRunProgressChange={setRunProgress}
+          cancelSignal={cancelSignal}
           onRunFinished={() => {
             void loadEpisode(true);
             setFiles((prev) => {
@@ -1197,9 +1221,51 @@ export const EpisodeStudioPage: React.FC = () => {
         />
       </div>
 
-      {/* Centered Floating Frosted Glass Director Dock */}
+      {/* Centered Floating Frosted Glass Director Dock + Background AI Progress Capsule */}
       {!loading && episode && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-2.5 px-4">
+          {runProgress?.running && !drawerOpen && (
+            <div className="pointer-events-auto animate-cinema-in relative w-full max-w-xl overflow-hidden rounded-2xl border border-[#E2B354]/35 bg-[#13151C]/92 px-4 py-2.5 shadow-dock backdrop-blur-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#E2B354]" />
+                  <span className="truncate font-medium text-white">
+                    ✦ {runProgress.headline}
+                  </span>
+                  <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#EDD08A]">
+                    · {runProgress.percent}%
+                    {runningElapsedLabel ? ` · ${runningElapsedLabel}` : ''}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerTab('agent');
+                      setDrawerOpen(true);
+                    }}
+                    className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-100 transition hover:bg-white/[0.12]"
+                  >
+                    展开查看
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCancelSignal((n) => n + 1)}
+                    className="rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-xs font-medium text-[#FCA5A5] transition hover:bg-[#EF4444]/25"
+                  >
+                    停止
+                  </button>
+                </div>
+              </div>
+              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D898] to-[#38BDF8] transition-all duration-500 ease-out"
+                  style={{ width: `${Math.max(4, Math.min(100, runProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#13151C]/88 p-1.5 shadow-dock backdrop-blur-xl">
             <button
               type="button"
@@ -1219,12 +1285,11 @@ export const EpisodeStudioPage: React.FC = () => {
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition',
                 drawerOpen && drawerTab === 'agent'
-                  ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                  ? 'bg-[#E2B354]/18 text-[#EDD08A]'
                   : 'text-zinc-200 hover:bg-white/[0.08] hover:text-white'
               )}
             >
-              <Sparkles className={cn('h-4 w-4', agentRunning && 'text-[#38BDF8]')} />
-              <span>Agent</span>
+              <span>✦ AI 创作</span>
             </button>
 
             <button

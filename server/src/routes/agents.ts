@@ -2,12 +2,17 @@ import { Router } from 'express';
 import { TRUSTED_RUNNER_TYPES } from '@manju/shared';
 import { found, requireInput } from '../errors.js';
 import { getProfiles, saveProfiles } from '../domain/runtimeStore.js';
-import { checkProfile, probe } from '../agents/cliAdapter.js';
+import { buildAutoProfiles, checkProfile, probe } from '../agents/cliAdapter.js';
 import type { Runner } from '../agents/runner.js';
 
 export function agentRoutes(runner:Runner) {
   const router = Router();
   router.get('/profiles',(_req,res)=>res.json({ok:true,data:getProfiles()}));
+  router.post('/profiles/auto-configure',(_req,res)=>{
+    const profiles = buildAutoProfiles();
+    saveProfiles(profiles);
+    res.json({ok:true,data:profiles});
+  });
   router.put('/profiles',(req,res)=>{
     requireInput(Array.isArray(req.body));
     const profiles = req.body.map(checkProfile);

@@ -1,18 +1,28 @@
-import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SCRIPT_SPECS, type MountPlan, type StepNumber } from '@manju/shared';
+import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SCRIPT_SPECS, type AgentTaskKind, type MountPlan, type StepNumber } from '@manju/shared';
 import { readFile } from './files.js';
 import { episodeScriptConfig, expand, type Episode } from './pipelineState.js';
 import { validateScript } from '../validators/scriptValidator.js';
 
-export function assembleMount(ep:Episode, step:StepNumber):MountPlan {
+export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKind='general'):MountPlan {
   const {stageCode,title,role,requiresIsolatedSession,mountTemplates} = PIPELINE_STAGES[step-1];
   const {spec,rhythmMode} = episodeScriptConfig(ep.state);
-  const files = mountTemplates.map(m => {
+  const templates = taskKind==='image_gen' ? [
+    {pathTemplate:'AGENTS.md',label:'项目归档铁律',readOnly:true},
+    {pathTemplate:ep.files[3].relPath,label:'本集分镜表',readOnly:true},
+    {pathTemplate:'状态库/05_主角团人设与视觉锚点.md',label:'主角团人设与视觉锚点',readOnly:true},
+    {pathTemplate:'状态库/11_场景母图提示词库.md',label:'场景母图提示词库',readOnly:true},
+    {pathTemplate:'规则库/09_分镜与3D视觉规范.md',label:'分镜与3D视觉规范',readOnly:true}
+  ] : mountTemplates;
+  const files = templates.map(m => {
     const file = readFile(ep.root,expand(m.pathTemplate,ep));
     const sizeBytes = Buffer.byteLength(file.content);
     const label = step === 2 && rhythmMode !== 'four_beat' && file.relPath === ep.files[0].relPath ? '本集节拍表' : m.label;
     return {relPath:file.relPath,label,readOnly:m.readOnly || file.readOnly,exists:file.exists,
       sizeBytes,estimatedTokens:Math.ceil(sizeBytes/3)};
   });
+  const context = {step,stageCode,requiresIsolatedSession,files,
+    totalBytes:files.reduce((n,f)=>n+f.sizeBytes,0),totalEstimatedTokens:files.reduce((n,f)=>n+f.estimatedTokens,0)};
+  if (taskKind==='image_gen') return {...context,title:'视觉资产生成',role:'视觉生图 Agent',extraNotes:[]};
   const extraNotes:string[] = [];
   if (step === 3) {
     const r = validateScript(ep.files[1].content,spec,rhythmMode);
@@ -36,7 +46,6 @@ export function assembleMount(ep:Episode, step:StepNumber):MountPlan {
     extraNotes.push(`当前剧作规格：${spec}s · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
   }
   if (step === 5) extraNotes.push('磁盘资产与音色清单',...ep.assets.map(a=>a.relPath));
-  return {step,stageCode,title:step === 1 && rhythmMode !== 'four_beat' ? '选单元与本集节拍' : title,
-    role,requiresIsolatedSession,outputRelPath:ep.files[step-1].relPath,files,
-    totalBytes:files.reduce((n,f)=>n+f.sizeBytes,0),totalEstimatedTokens:files.reduce((n,f)=>n+f.estimatedTokens,0),extraNotes};
+  return {...context,title:step === 1 && rhythmMode !== 'four_beat' ? '选单元与本集节拍' : title,
+    role,outputRelPath:ep.files[step-1].relPath,extraNotes};
 }

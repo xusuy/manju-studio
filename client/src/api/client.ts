@@ -281,6 +281,11 @@ export const api = {
 
   probeAgentProfiles: () => apiFetch<AgentProbeResult[]>('/agents/profiles/probe'),
 
+  autoConfigureAi: () =>
+    apiFetch<AgentProfile[]>('/agents/profiles/auto-configure', {
+      method: 'POST',
+    }),
+
   startAgentRun: (req: StartAgentRunReq) =>
     apiFetch<AgentRunRecord>('/agents/runs', {
       method: 'POST',
@@ -306,6 +311,7 @@ export const api = {
 
 const STREAM_EVENT_TYPES: ReadonlyArray<AgentStreamEvent['type']> = [
   'meta',
+  'progress',
   'mount',
   'prompt',
   'stdout',

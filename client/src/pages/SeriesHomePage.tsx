@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
-  Cpu,
   Film,
   Image as ImageIcon,
   Layers,
@@ -14,6 +13,7 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Sparkles,
   User,
   Volume2,
 } from 'lucide-react';
@@ -588,10 +588,11 @@ export const SeriesHomePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setAgentConfigOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3.5 py-1.5 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white"
+              className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-3.5 py-1.5 text-[13px] font-medium text-zinc-100 backdrop-blur-md transition hover:border-[#E2B354]/45 hover:bg-white/[0.09] hover:text-white"
             >
-              <Cpu className="h-4 w-4 text-[#38BDF8]" />
-              <span className="hidden sm:inline">Agent 配置</span>
+              <Sparkles className="h-4 w-4 text-[#EDD08A]" />
+              <span className="hidden sm:inline">AI</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.75)]" />
             </button>
           </div>
         </div>

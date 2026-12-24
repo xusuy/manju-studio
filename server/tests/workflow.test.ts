@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentStreamEvent } from '@manju/shared';
 
@@ -181,13 +181,35 @@ it('拒绝错误的角色账本，存量异常数据不影响首页和磁盘底�
   fs.writeFileSync(log,'{}');
   await put(ledgerPath,ledger.raw).expect(200);
 });
-it('未配置时仅提供四套禁用模板，已保存空列表不被覆盖',async()=>{
+it('未配置时自动探测但不写盘，已保存空列表不被覆盖',async()=>{
   const {body:{data}} = await api.get(profiles).expect(200);
-  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['codex','claude','agy','node']);
-  for (const p of data) expect(p.enabled).toBe(false);
+  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['agy','codex']);
+  for (const profile of data) expect(profile.enabled).toBe(Boolean(profile.resolvedPath));
   expect(fs.existsSync(path.join(dataRoot,'agent-profiles.json'))).toBe(false);
   await api.put(profiles).send([]).expect(200);
   expect((await api.get(profiles)).body.data).toEqual([]);
+});
+it('重新自动检测持久化 Neon High 与本机 Codex，手动保存保留引擎字段',async()=>{
+  const {body:{data}} = await api.post(profiles+'/auto-configure').expect(200);
+  expect(data).toMatchObject([
+    {id:'ai-neon-high',runnerType:'agy',role:'primary',name:'Gemini Neon (High)',modelLabel:'Gemini Neon (High)',
+      promptMode:'file',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}',
+        '--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
+    {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
+      promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
+  ]);
+  expect(JSON.parse(fs.readFileSync(path.join(dataRoot,'agent-profiles.json'),'utf8'))).toEqual(data);
+  expect((await api.put(profiles).send(data).expect(200)).body.data).toEqual(data);
+  expect((await api.get(profiles).expect(200)).body.data).toEqual(data);
+});
+it('拒绝非法引擎字段、危险参数、未知任务类型和未就绪的自动路由',async()=>{
+  const profile = {id:'test',name:'测试',runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:false};
+  for (const invalid of [{role:'other'},{modelLabel:42},{autoConfigured:'true'},{argsTemplate:['中文指令&命令']}])
+    await api.put(profiles).send([{...profile,...invalid}]).expect(400);
+  await api.put(profiles).send([{...profile,role:'primary'}]).expect(200);
+  await api.post(runs).send({...run,step:1,taskKind:'other'}).expect(400);
+  const result = await api.post(runs).send({...run,step:1,mode:'cli'}).expect(400);
+  expect(result.body.error).toMatchObject({code:'UNSUPPORTED_RUNNER',message:expect.stringContaining('重新自动检测')});
 });
 it.each(['规则库/新规则.md','AGENTS.md','agents.MD','规则库\\01.md'])('只读锁 %s',async rel=>{
   const r = await put(rel,'改写').expect(403);
@@ -287,10 +309,33 @@ it('dry-run SSE 全流、断线补发、结束自动关闭，运行目录无新�
   const r = await api.post(runs).send(run).expect(200);
   const url = runs+'/'+r.body.data.runId+'/stream';
   const stream = events((await api.get(url).expect(200)).text);
-  expect(stream.map(e=>e.type)).toEqual(['meta','mount','prompt','stdout','stdout','stdout','validation','done']);
-  expect(stream[6].data).toMatchObject({kind:'script',report:{passed:false}});
+  expect(stream.map(e=>e.type)).toEqual(['meta','mount','progress','progress','prompt','progress','stdout','stdout','stdout',
+    'progress','validation','progress','done']);
+  expect(stream[0].data).toMatchObject({taskKind:'general',engineLabel:'Gemini Neon (High)（演练预览）'});
+  expect(stream.find(event=>event.type==='validation')?.data).toMatchObject({kind:'script',report:{passed:false}});
   expect(events((await api.get(url).set('Last-Event-ID','6')).text)).toEqual(stream.slice(6));
   expect(fs.existsSync(path.join(dataRoot,'projects',projectId,'runs'))).toBe(false);
+});
+it.each(['general','image_gen'])('无 profileId 的 %s 演练按序推送五阶段和引擎名称',async taskKind=>{
+  const engineLabel = taskKind==='image_gen' ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
+  const start = await api.post(runs).send({...run,step:1,taskKind}).expect(200);
+  const stream = events((await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200)).text);
+  expect(stream[0]).toMatchObject({type:'meta',data:{taskKind,engineLabel}});
+  const progress = stream.filter(event=>event.type==='progress');
+  expect(progress.map(event=>[event.data.phase,event.data.percent])).toEqual([
+    ['mounting',12],['prompting',24],['generating',32],['validating',92],['finalizing',100]
+  ]);
+  for (const event of progress) expect(event.data).toMatchObject({engineLabel,ts:expect.any(String),detail:expect.any(String)});
+  expect(progress[2].data.headline).toContain(taskKind==='image_gen' ? '绘制视觉资产母图' : '规划本集笑点与节拍');
+  expect(stream.at(-2)).toMatchObject({type:'progress',data:{headline:'AI 生成已完成'}});
+  expect(stream.at(-1)).toMatchObject({type:'done',data:{status:'completed'}});
+  if (taskKind==='image_gen') {
+    const prompt = stream.find(event=>event.type==='prompt')!.data.content;
+    for (const text of [dir+'/第01集_分镜表.md','状态库/05_主角团人设与视觉锚点.md','状态库/11_场景母图提示词库.md',
+      '共享资产库/01_角色定妆与三视图','分季生产/'+seasonId+'/本季专属资产/场景母图','严禁修改规则库/ 与 AGENTS.md'])
+      expect(prompt).toContain(text);
+    expect(prompt).not.toContain(beat);
+  }
 });
 it('演练时拒绝同集重复启动，取消后可再次启动',async()=>{
   const first = await api.post(runs).send(run).expect(200);
@@ -299,7 +344,9 @@ it('演练时拒绝同集重复启动，取消后可再次启动',async()=>{
   const url = runs+'/'+first.body.data.runId;
   const cancelled = await api.post(url+'/cancel').expect(200);
   expect(cancelled.body.data.status).toBe('cancelled');
-  expect(events((await api.get(url+'/stream')).text).at(-1)?.data).toMatchObject({status:'cancelled'});
+  const stream = events((await api.get(url+'/stream')).text);
+  expect(stream.at(-2)).toMatchObject({type:'progress',data:{phase:'finalizing',headline:'AI 生成已取消'}});
+  expect(stream.at(-1)?.data).toMatchObject({status:'cancelled'});
   const second = await api.post(runs).send(run).expect(200);
   await api.get(runs+'/'+second.body.data.runId+'/stream').expect(200);
 });
@@ -335,6 +382,60 @@ it('拒绝自由执行器和非法占位符',async()=>{
   const profile = {id:'node',runnerType:'node',name:'Node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
   await api.put(profiles).send([{...profile,runnerType:'shell'}]).expect(400);
   await api.put(profiles).send([{...profile,argsTemplate:['{{secret}}']}]).expect(400);
+});
+it.each(['general','image_gen'])('CLI 无 profileId 时按 %s 选择自定义 Node 角色并保存实际引擎',async taskKind=>{
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const node = {runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
+  const configs = [{...node,id:'writer',name:'主创',role:'primary',modelLabel:'编剧'},
+    {...node,id:'artist',name:'画师',role:'image_gen'}];
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify(configs));
+  const launch = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,_profile,_prompt,output,validating)=>{
+    output('stdout','第一行\n正在核');
+    output('stdout','对分镜\n\n');
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{launch.mockRestore();});
+  const start = await api.post(runs).send({...run,step:1,mode:'cli',taskKind}).expect(200);
+  const url = runs+'/'+start.body.data.runId;
+  const stream = events((await api.get(url+'/stream').expect(200)).text);
+  const profileId = taskKind==='general' ? 'writer' : 'artist';
+  const engineLabel = taskKind==='general' ? '编剧' : '画师（视觉生图）';
+  expect(launch.mock.calls[0][3].id).toBe(profileId);
+  expect((await api.get(url).expect(200)).body.data).toMatchObject({taskKind,profileId,engineLabel,status:'completed'});
+  expect(stream[0]).toMatchObject({type:'meta',data:{taskKind,engineLabel}});
+  expect(stream.filter(event=>event.type==='progress').map(event=>event.data.phase)).toEqual([
+    'mounting','prompting','generating','generating','generating','validating','finalizing']);
+  expect(stream.some(event=>event.type==='progress' && event.data.detail==='正在核对分镜')).toBe(true);
+  expect(stream.at(-1)).toMatchObject({type:'done',data:{status:'completed'}});
+});
+it.each(['failed','cancelled'])('CLI 定时推进不超过 86%%，%s 立即清理定时器并发送终态',async status=>{
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const profile = {id:'node',name:'指定引擎',runnerType:'node',role:'custom',promptMode:'stdin',argsTemplate:[],timeoutSec:900,enabled:true};
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([profile]));
+  vi.useFakeTimers({toFake:['setInterval','clearInterval']});
+  let close:()=>void;
+  const launch = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,_profile,_prompt,_output,validating)=>{
+    const done = new Promise<import('../src/agents/cliAdapter.js').CliResult>(resolve=>{
+      close = ()=>{validating();resolve({exitCode:1,readonlyAuditViolation:[]});};
+    });
+    return {stop:()=>close(),done};
+  });
+  onTestFinished(()=>{launch.mockRestore();vi.useRealTimers();});
+  const start = await api.post(runs).send({...run,step:1,mode:'cli',profileId:'node'}).expect(200);
+  const url = runs+'/'+start.body.data.runId;
+  vi.advanceTimersByTime(4000*40);
+  if (status==='cancelled') await api.post(url+'/cancel').expect(200);
+  else close!();
+  const stream = events((await api.get(url+'/stream').expect(200)).text);
+  const generating = stream.filter(event=>event.type==='progress').filter(event=>event.data.phase==='generating');
+  expect(generating).toHaveLength(41);
+  expect(generating[1].data.percent).toBeGreaterThan(32);
+  expect(Math.max(...generating.map(event=>event.data.percent))).toBe(86);
+  expect(stream.at(-2)).toMatchObject({type:'progress',data:{phase:'finalizing',percent:100,
+    headline:status==='failed' ? 'AI 生成失败' : 'AI 生成已取消'}});
+  expect(stream.at(-1)).toMatchObject({type:'done',data:{status}});
+  expect(vi.getTimerCount()).toBe(0);
 });
 it('真实 Node 托管进程树取消后释锁',async()=>{
   const script = path.join(root,'job.cjs');

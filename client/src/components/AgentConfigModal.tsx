@@ -1,5 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, Radar, Save, X, XCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  RefreshCw,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { TRUSTED_RUNNER_TYPES } from '@manju/shared';
 import type { AgentProbeResult, AgentProfile, TrustedRunnerType } from '@manju/shared';
 import { api } from '../api/client';
@@ -11,6 +20,17 @@ interface AgentConfigModalProps {
   onSaved?: (profiles: AgentProfile[]) => void;
 }
 
+const PRIMARY_TASKS = [
+  '节拍规划',
+  '卡秒剧本',
+  '独立质检',
+  '分镜拆解',
+  '视频提示词',
+  '账本回写',
+] as const;
+
+const IMAGE_TASKS = ['角色定妆', '三视图', '核心道具', '场景母图'] as const;
+
 export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   open,
   onClose,
@@ -19,24 +39,46 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
   const [probes, setProbes] = useState<Record<string, AgentProbeResult>>({});
   const [loading, setLoading] = useState(false);
-  const [probing, setProbing] = useState(false);
+  const [detecting, setDetecting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [message, setMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  const applyProbeList = (results: AgentProbeResult[]) => {
+    const map: Record<string, AgentProbeResult> = {};
+    for (const r of results) {
+      map[r.profileId] = r;
+      map[r.runnerType] = r;
+    }
+    setProbes(map);
+  };
+
+  const loadAndProbe = useCallback(async () => {
+    setLoading(true);
+    setMessage(null);
+    try {
+      const [list, probeResults] = await Promise.all([
+        api.listAgentProfiles(),
+        api.probeAgentProfiles().catch(() => [] as AgentProbeResult[]),
+      ]);
+      setProfiles(list);
+      if (probeResults.length > 0) {
+        applyProbeList(probeResults);
+      }
+    } catch (err) {
+      setMessage({
+        tone: 'err',
+        text: err instanceof Error ? err.message : '读取 AI 引擎状态失败',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    setMessage(null);
-    setLoading(true);
-    api
-      .listAgentProfiles()
-      .then((list) => setProfiles(list))
-      .catch((err) =>
-        setMessage({
-          tone: 'err',
-          text: err instanceof Error ? err.message : '读取 Agent 配置失败',
-        })
-      )
-      .finally(() => setLoading(false));
+    setAdvancedOpen(false);
+    void loadAndProbe();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -46,33 +88,70 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, onClose, loadAndProbe]);
+
+  const primaryProfile = useMemo(
+    () =>
+      profiles.find((p) => p.role === 'primary') ??
+      profiles.find((p) => p.runnerType === 'agy'),
+    [profiles]
+  );
+
+  const imageProfile = useMemo(
+    () =>
+      profiles.find((p) => p.role === 'image_gen') ??
+      profiles.find((p) => p.runnerType === 'codex'),
+    [profiles]
+  );
 
   if (!open) return null;
 
-  const handleProbe = async () => {
-    setProbing(true);
+  const getProbeFor = (profile?: AgentProfile, fallbackRunner?: TrustedRunnerType) => {
+    if (profile && probes[profile.id]) return probes[profile.id];
+    if (profile && probes[profile.runnerType]) return probes[profile.runnerType];
+    if (fallbackRunner && probes[fallbackRunner]) return probes[fallbackRunner];
+    return undefined;
+  };
+
+  const primaryProbe = getProbeFor(primaryProfile, 'agy');
+  const imageProbe = getProbeFor(imageProfile, 'codex');
+
+  const primaryReady = Boolean(
+    primaryProbe ? primaryProbe.available : primaryProfile?.resolvedPath && primaryProfile.enabled
+  );
+  const imageReady = Boolean(
+    imageProbe ? imageProbe.available : imageProfile?.resolvedPath && imageProfile.enabled
+  );
+
+  const primaryPath = primaryProbe?.resolvedPath ?? primaryProfile?.resolvedPath;
+  const imagePath = imageProbe?.resolvedPath ?? imageProfile?.resolvedPath;
+
+  const handleAutoConfigure = async () => {
+    setDetecting(true);
     setMessage(null);
     try {
-      const results = await api.probeAgentProfiles();
-      const map: Record<string, AgentProbeResult> = {};
-      for (const r of results) {
-        map[r.profileId] = r;
-        map[r.runnerType] = r;
+      const updated = await api.autoConfigureAi();
+      setProfiles(updated);
+      onSaved?.(updated);
+      const probeResults = await api.probeAgentProfiles().catch(() => [] as AgentProbeResult[]);
+      if (probeResults.length > 0) {
+        applyProbeList(probeResults);
       }
-      setProbes(map);
-      const okCount = results.filter((r) => r.available).length;
+      const readyCount = probeResults.filter((r) => r.available).length;
       setMessage({
         tone: 'ok',
-        text: `探测完成：${okCount} / ${results.length} 个本机 CLI 可用`,
+        text:
+          probeResults.length > 0
+            ? `自动检测完成：已更新本机 AI 路由（${readyCount} 个引擎就绪）`
+            : '自动检测完成：已刷新本机 AI 路由配置',
       });
     } catch (err) {
       setMessage({
         tone: 'err',
-        text: err instanceof Error ? err.message : '探测本机 CLI 失败',
+        text: err instanceof Error ? err.message : '自动检测 AI 引擎失败',
       });
     } finally {
-      setProbing(false);
+      setDetecting(false);
     }
   };
 
@@ -87,11 +166,11 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
       const saved = await api.saveAgentProfiles(profiles);
       setProfiles(saved);
       onSaved?.(saved);
-      setMessage({ tone: 'ok', text: '已保存本机 Agent 配置' });
+      setMessage({ tone: 'ok', text: '已保存 AI 高级参数' });
     } catch (err) {
       setMessage({
         tone: 'err',
-        text: err instanceof Error ? err.message : '保存配置失败',
+        text: err instanceof Error ? err.message : '保存参数失败',
       });
     } finally {
       setSaving(false);
@@ -100,42 +179,46 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/78 p-4 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="本机 Agent 配置"
+      aria-label="AI 引擎 · 自动配置"
     >
       <div
-        className="animate-cinema-in flex max-h-[86vh] w-full max-w-3xl flex-col rounded-xl border border-white/[0.1] bg-[#181920] shadow-cinema-card"
+        className="animate-cinema-in flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141B] shadow-cinema-card"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#38BDF8]/15 text-[#38BDF8]">
-              <Cpu className="h-4 w-4" />
+        {/* Header */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2B354]/35 bg-[#E2B354]/12 text-[#EDD08A]">
+              <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">本机 Agent CLI 配置</h2>
-              <p className="text-[13px] text-zinc-300">
-                仅允许受信任的 Runner 类型（codex / claude / agy / python / node）
+              <h2 className="font-display text-lg font-semibold tracking-[0.02em] text-white">
+                AI 引擎 · 自动配置
+              </h2>
+              <p className="mt-0.5 text-[13px] text-zinc-300">
+                已自动检测并完成本机路由，无需手动配置
               </p>
             </div>
           </div>
+
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleProbe}
-              disabled={probing}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/14 px-3.5 py-2 text-[13px] font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-60"
+              onClick={() => void handleAutoConfigure()}
+              disabled={detecting || loading}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/12 px-4 py-2 text-[13px] font-medium text-[#EDD08A] transition hover:bg-[#E2B354]/20 disabled:opacity-60"
             >
-              <Radar className={cn('h-4 w-4', probing && 'animate-spin')} />
-              {probing ? '探测中…' : '探测本机 CLI'}
+              <RefreshCw className={cn('h-3.5 w-3.5', detecting && 'animate-spin')} />
+              {detecting ? '自动检测中…' : '重新自动检测'}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-zinc-100"
+              className="rounded-full p-2 text-zinc-300 transition hover:bg-white/10 hover:text-white"
               aria-label="关闭"
             >
               <X className="h-4 w-4" />
@@ -143,169 +226,337 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        {/* Body */}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-6 scrollbar-thin">
           {loading ? (
-            <div className="py-12 text-center text-sm text-zinc-400">正在加载配置…</div>
-          ) : profiles.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-white/15 py-10 text-center text-sm text-zinc-400">
-              后端未返回 Agent Profile，请检查 `/api/agents/profiles`。
+            <div className="flex flex-col items-center justify-center gap-3 py-14 text-sm text-zinc-300">
+              <div className="h-6 w-6 animate-spin rounded-full border border-white/15 border-t-[#E2B354]" />
+              正在检测本机 AI 引擎…
             </div>
           ) : (
-            <div className="space-y-3">
-              {profiles.map((profile, idx) => {
-                const probe = probes[profile.id] ?? probes[profile.runnerType];
-                return (
-                  <div
-                    key={profile.id}
-                    className="rounded-lg border border-white/[0.08] bg-[#0D0E12] p-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="checkbox"
-                          checked={profile.enabled}
-                          onChange={(e) => updateProfile(idx, { enabled: e.target.checked })}
-                          className="h-3.5 w-3.5 accent-[#E5A93C]"
-                        />
-                        <input
-                          type="text"
-                          value={profile.name}
-                          onChange={(e) => updateProfile(idx, { name: e.target.value })}
-                          className="rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-medium text-zinc-100 outline-none focus:border-white/15 focus:bg-white/[0.03]"
-                        />
-                        <span className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-zinc-300">
-                          {profile.id}
-                        </span>
+            <>
+              {/* Two tactile auto-routing overview cards */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {/* Primary Engine Card */}
+                <div className="card-tactile-gold flex flex-col rounded-2xl bg-gradient-to-b from-[#1B1813] via-[#13141A] to-[#0E0F14] p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2B354]/40 bg-[#E2B354]/15 text-[#EDD08A]">
+                        <Sparkles className="h-4 w-4" />
                       </div>
+                      <div>
+                        <div className="text-xs font-medium text-[#EDD08A]">
+                          主创作引擎（除生图外全流程）
+                        </div>
+                        <h3 className="mt-0.5 text-base font-semibold text-white">
+                          {primaryProfile?.modelLabel || 'Gemini Neon (High)'}
+                        </h3>
+                      </div>
+                    </div>
+                  </div>
 
-                      {probe ? (
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs',
-                            probe.available
-                              ? 'border-[#22C55E]/35 bg-[#22C55E]/12 text-[#4ADE80]'
-                              : 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]'
-                          )}
-                        >
-                          {probe.available ? (
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          ) : (
-                            <XCircle className="h-3.5 w-3.5" />
-                          )}
-                          {probe.available
-                            ? `可用${probe.version ? ` · ${probe.version}` : ''}`
-                            : '未检测到'}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-zinc-400">未探测</span>
+                  <div className="mt-4">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
+                        primaryReady
+                          ? 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]'
+                          : 'border-[#E2B354]/40 bg-[#E2B354]/12 text-[#F5D08A]'
                       )}
-                    </div>
+                    >
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full',
+                          primaryReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
+                        )}
+                      />
+                      {primaryReady ? '已自动就绪' : '未检测到本机 agy'}
+                      {primaryReady && primaryProbe?.version && (
+                        <span className="font-mono text-zinc-200">· {primaryProbe.version}</span>
+                      )}
+                    </span>
+                  </div>
 
-                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-300">Runner</label>
-                        <select
-                          value={profile.runnerType}
-                          onChange={(e) =>
-                            updateProfile(idx, {
-                              runnerType: e.target.value as TrustedRunnerType,
-                            })
-                          }
-                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
-                        >
-                          {TRUSTED_RUNNER_TYPES.map((rt) => (
-                            <option key={rt} value={rt}>
-                              {rt}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-300">Prompt 传入</label>
-                        <select
-                          value={profile.promptMode}
-                          onChange={(e) =>
-                            updateProfile(idx, {
-                              promptMode: e.target.value as 'stdin' | 'file',
-                            })
-                          }
-                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
-                        >
-                          <option value="stdin">stdin</option>
-                          <option value="file">file</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-300">超时 (秒)</label>
-                        <input
-                          type="number"
-                          min={10}
-                          max={3600}
-                          value={profile.timeoutSec}
-                          onChange={(e) =>
-                            updateProfile(idx, { timeoutSec: Number(e.target.value) || 300 })
-                          }
-                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] tabular-nums text-zinc-100 outline-none focus:border-[#E5A93C]/55"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-zinc-300">参数模板</label>
-                        <input
-                          type="text"
-                          value={profile.argsTemplate.join(' ')}
-                          onChange={(e) =>
-                            updateProfile(idx, {
-                              argsTemplate: e.target.value
-                                .split(/\s+/)
-                                .filter(Boolean),
-                            })
-                          }
-                          className="w-full rounded border border-white/15 bg-[#181920] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E5A93C]/55"
-                        />
-                      </div>
-                    </div>
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {PRIMARY_TASKS.map((task) => (
+                      <span
+                        key={task}
+                        className="rounded-full border border-[#E2B354]/25 bg-[#E2B354]/[0.08] px-2.5 py-1 text-xs text-[#F2D898]"
+                      >
+                        {task}
+                      </span>
+                    ))}
+                  </div>
 
-                    {(probe?.resolvedPath || profile.resolvedPath) && (
-                      <p className="mt-2 truncate font-mono text-xs text-zinc-400">
-                        路径：{probe?.resolvedPath ?? profile.resolvedPath}
+                  <div className="mt-auto pt-4">
+                    <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
+                      <span className="text-zinc-400">路径：</span>
+                      <span className="break-all">
+                        {primaryPath || (primaryReady ? '已通过 PATH 自动识别' : '未找到 agy 可执行文件')}
+                      </span>
+                    </div>
+                    {!primaryReady && primaryProbe?.error && (
+                      <p className="mt-2 text-xs leading-relaxed text-[#FCA5A5]">
+                        {primaryProbe.error}
                       </p>
                     )}
-                    {probe?.error && !probe.available && (
-                      <p className="mt-1 font-mono text-xs text-[#FCA5A5]">{probe.error}</p>
+                  </div>
+                </div>
+
+                {/* Image Gen Engine Card */}
+                <div className="card-tactile flex flex-col rounded-2xl bg-gradient-to-b from-[#131922] via-[#12141B] to-[#0E0F14] p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]">
+                        <ImageIcon className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-[#7DD3FC]">
+                          视觉生图引擎（生图专用）
+                        </div>
+                        <h3 className="mt-0.5 text-base font-semibold text-white">
+                          {imageProfile?.modelLabel || '本机 Codex'}
+                        </h3>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
+                        imageReady
+                          ? 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]'
+                          : 'border-[#E2B354]/40 bg-[#E2B354]/12 text-[#F5D08A]'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full',
+                          imageReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
+                        )}
+                      />
+                      {imageReady ? '已自动就绪' : '未检测到本机 codex'}
+                      {imageReady && imageProbe?.version && (
+                        <span className="font-mono text-zinc-200">· {imageProbe.version}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {IMAGE_TASKS.map((task) => (
+                      <span
+                        key={task}
+                        className="rounded-full border border-[#38BDF8]/25 bg-[#38BDF8]/[0.08] px-2.5 py-1 text-xs text-[#BAE6FD]"
+                      >
+                        {task}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="mt-auto pt-4">
+                    <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
+                      <span className="text-zinc-400">路径：</span>
+                      <span className="break-all">
+                        {imagePath || (imageReady ? '已通过 PATH 自动识别' : '未找到 codex 可执行文件')}
+                      </span>
+                    </div>
+                    {!imageReady && imageProbe?.error && (
+                      <p className="mt-2 text-xs leading-relaxed text-[#FCA5A5]">
+                        {imageProbe.error}
+                      </p>
                     )}
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              </div>
+
+              {/* Collapsed Advanced Parameters Accordion */}
+              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0D0E13]">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-4 py-3.5 text-left transition hover:bg-white/[0.03]"
+                >
+                  <span className="inline-flex items-center gap-2 text-[13px] font-medium text-zinc-200">
+                    <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
+                    高级参数查看（一般无需手动修改）
+                  </span>
+                  {advancedOpen ? (
+                    <ChevronUp className="h-4 w-4 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-zinc-400" />
+                  )}
+                </button>
+
+                {advancedOpen && (
+                  <div className="space-y-3 border-t border-white/[0.08] p-4">
+                    {profiles.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-white/15 py-8 text-center text-sm text-zinc-300">
+                        暂无引擎参数记录，请点击右上角「重新自动检测」。
+                      </div>
+                    ) : (
+                      <>
+                        {profiles.map((profile, idx) => {
+                          const probe = probes[profile.id] ?? probes[profile.runnerType];
+                          return (
+                            <div
+                              key={profile.id}
+                              className="rounded-lg border border-white/[0.08] bg-[#13151C] p-4"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={profile.enabled}
+                                    onChange={(e) =>
+                                      updateProfile(idx, { enabled: e.target.checked })
+                                    }
+                                    className="h-4 w-4 accent-[#E2B354]"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={profile.name}
+                                    onChange={(e) => updateProfile(idx, { name: e.target.value })}
+                                    className="rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-medium text-zinc-100 outline-none focus:border-white/15 focus:bg-white/[0.03]"
+                                  />
+                                  <span className="rounded border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-zinc-300">
+                                    {profile.id}
+                                  </span>
+                                  {profile.autoConfigured && (
+                                    <span className="rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-0.5 text-xs text-[#6EE7B7]">
+                                      自动配置
+                                    </span>
+                                  )}
+                                </div>
+                                {probe && (
+                                  <span
+                                    className={cn(
+                                      'text-xs font-medium',
+                                      probe.available ? 'text-[#6EE7B7]' : 'text-[#F5D08A]'
+                                    )}
+                                  >
+                                    {probe.available ? '已检测到' : '未检测到'}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
+                                <div>
+                                  <label className="mb-1 block text-xs text-zinc-300">
+                                    Runner
+                                  </label>
+                                  <select
+                                    value={profile.runnerType}
+                                    onChange={(e) =>
+                                      updateProfile(idx, {
+                                        runnerType: e.target.value as TrustedRunnerType,
+                                      })
+                                    }
+                                    className="w-full rounded-md border border-white/15 bg-[#0D0E13] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E2B354]/55"
+                                  >
+                                    {TRUSTED_RUNNER_TYPES.map((rt) => (
+                                      <option key={rt} value={rt}>
+                                        {rt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-xs text-zinc-300">
+                                    Prompt 传入
+                                  </label>
+                                  <select
+                                    value={profile.promptMode}
+                                    onChange={(e) =>
+                                      updateProfile(idx, {
+                                        promptMode: e.target.value as 'stdin' | 'file',
+                                      })
+                                    }
+                                    className="w-full rounded-md border border-white/15 bg-[#0D0E13] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E2B354]/55"
+                                  >
+                                    <option value="stdin">stdin</option>
+                                    <option value="file">file</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-xs text-zinc-300">
+                                    超时 (秒)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={10}
+                                    max={3600}
+                                    value={profile.timeoutSec}
+                                    onChange={(e) =>
+                                      updateProfile(idx, {
+                                        timeoutSec: Number(e.target.value) || 300,
+                                      })
+                                    }
+                                    className="w-full rounded-md border border-white/15 bg-[#0D0E13] px-2.5 py-2 font-mono text-[13px] tabular-nums text-zinc-100 outline-none focus:border-[#E2B354]/55"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-xs text-zinc-300">
+                                    参数模板
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={profile.argsTemplate.join(' ')}
+                                    onChange={(e) =>
+                                      updateProfile(idx, {
+                                        argsTemplate: e.target.value
+                                          .split(/\s+/)
+                                          .filter(Boolean),
+                                      })
+                                    }
+                                    className="w-full rounded-md border border-white/15 bg-[#0D0E13] px-2.5 py-2 font-mono text-[13px] text-zinc-100 outline-none focus:border-[#E2B354]/55"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        <div className="flex justify-end pt-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleSave()}
+                            disabled={saving || loading}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-4 py-2 text-[13px] font-semibold text-[#060608] transition hover:brightness-110 disabled:opacity-60"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {saving ? '保存中…' : '保存高级参数'}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] px-5 py-3.5">
-          <div className="text-xs">
-            {message && (
-              <span className={message.tone === 'ok' ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'}>
+        {/* Footer */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] px-6 py-3.5">
+          <div className="text-[13px]">
+            {message ? (
+              <span className={message.tone === 'ok' ? 'text-[#6EE7B7]' : 'text-[#FCA5A5]'}>
                 {message.text}
+              </span>
+            ) : (
+              <span className="text-zinc-300">
+                常规创作默认路由至 Gemini Neon (High)，生图任务自动切换至本机 Codex
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.08]"
-            >
-              关闭
-            </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving || loading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E5A93C] px-3.5 py-1.5 text-xs font-semibold text-[#09090B] transition hover:brightness-110 disabled:opacity-60"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? '保存中…' : '保存配置'}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-white/15 bg-white/[0.05] px-4 py-1.5 text-[13px] font-medium text-zinc-200 transition hover:bg-white/[0.1] hover:text-white"
+          >
+            完成
+          </button>
         </div>
       </div>
     </div>

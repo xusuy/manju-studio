@@ -1,17 +1,32 @@
 import { randomUUID } from 'node:crypto';
+import { stripVTControlCharacters } from 'node:util';
 import type { Response } from 'express';
-import { PIPELINE_STAGES, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
-  type AgentStreamEvent, type StartAgentRunReq } from '@manju/shared';
+import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
+  type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type StartAgentRunReq } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
-import { getEpisode } from '../domain/projectScanner.js';
+import { getEpisode, seasonDirs, sharedDirs } from '../domain/projectScanner.js';
 import { assembleMount } from '../domain/mountAssembler.js';
 import { getProfiles, recoverRuns, saveRun } from '../domain/runtimeStore.js';
-import { recordStep } from '../domain/pipelineState.js';
+import { episodeScriptConfig, recordStep } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { requireIsolatedSession, runCli, type CliResult } from './cliAdapter.js';
 import { dryRun } from './dryRunAdapter.js';
 
 type WithoutId<T> = T extends unknown ? Omit<T,'id'> : never;
+
+const stepActions = ['规划本集笑点与节拍','撰写单集卡秒剧本','独立新会话终审质检','拆解 3D 视听分镜',
+  '编译 HappyWan 视频提示词','同步状态账本与进度','核验确权证物归档'];
+
+function selectProfile(taskKind:AgentTaskKind,profileId?:string) {
+  const enabled = getProfiles().filter(profile=>profile.enabled===true);
+  const image = taskKind==='image_gen';
+  const selected = profileId!==undefined ? enabled.find(profile=>profile.id===profileId) :
+    enabled.find(profile=>profile.role===(image ? 'image_gen' : 'primary')) ??
+    enabled.find(profile=>profile.runnerType===(image ? 'codex' : 'agy'));
+  if (!selected) throw new ApiError(400,'UNSUPPORTED_RUNNER',profileId!==undefined ? '指定的执行器不存在或未启用' :
+    `未检测到本机 ${image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
+  return selected;
+}
 
 class EventStream {
   private events:AgentStreamEvent[] = [];
@@ -52,8 +67,9 @@ export class Runner {
   }
 
   start(input:StartAgentRunReq) {
-    const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction} = input;
+    const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
+    requireInput(taskKind==='general' || taskKind==='image_gen','任务类型不合法');
     requireInput(stage && (mode==='dry-run' || mode==='cli') && (userInstruction===undefined || typeof userInstruction==='string'));
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
@@ -62,32 +78,74 @@ export class Runner {
     if (step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
     if ((step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
     if (steps[step-1].status==='locked') throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');
-    const profile = mode==='cli' ? found(getProfiles().find(p=>p.id===profileId && p.enabled)) : undefined;
+    const profile = mode==='cli' ? selectProfile(taskKind,profileId) : undefined;
     if (profile && stage.requiresIsolatedSession) requireIsolatedSession(profile);
-    const plan = assembleMount(ep,step);
-    const prompt = [stage.role,...(step <= 2 ? [] : [stage.description]),'仅使用以下挂载文件，禁止改写规则库与 AGENTS.md。',
-      ...plan.files.map(f=>f.relPath+(f.readOnly?'（只读）':'')),...plan.extraNotes,'输出：'+plan.outputRelPath,userInstruction].join('\n');
+    const image = taskKind==='image_gen';
+    const engineLabel = profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
+      image ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
+    const plan = assembleMount(ep,step,taskKind);
+    const files = plan.files.map(file=>file.relPath+(file.readOnly?'（只读）':''));
+    const prompt = (image ? [plan.role,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
+      '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',...files,
+      '归档铁律：沿用分镜资产编号，按“编号_中文名称_视图.png”命名，分类归档，禁止覆盖已有素材。',
+      ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),...seasonDirs.map(dir=>ep.seasonDir+'/本季专属资产/'+dir+'/'),
+      userInstruction] : [stage.role,...(step <= 2 ? [] : [stage.description]),'仅使用以下挂载文件，禁止改写规则库与 AGENTS.md。',
+      ...files,...plan.extraNotes,'输出：'+plan.outputRelPath,userInstruction]).join('\n');
     const runId = randomUUID();
     const startedAt = new Date().toISOString();
-    const meta = {runId,mode,step,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
-    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,profileId,status:'running'};
+    const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
+    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,profileId:profile?.id ?? profileId,status:'running'};
     const stream = new EventStream();
     const abort = new AbortController();
-    const output = (type:'stdout'|'stderr',chunk:string)=>stream.emit({type,data:{chunk,ts:new Date().toISOString()}});
+    const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>
+      stream.emit({type:'progress',data:{phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()}});
+    const {spec,rhythmMode} = episodeScriptConfig(ep.state);
+    const target = image ? '补齐角色定妆、三视图、道具和场景母图' : `${spec} 秒 · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
+    const headline = `正在由 ${engineLabel} 执行${image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
+    let percent = 32;
+    let pendingLine = '';
+    let latestLine = '';
+    const validating = ()=>{
+      if (pendingLine.trim() && !abort.signal.aborted) progress('generating',percent,headline,pendingLine.trim());
+      progress('validating',92,'正在执行确定性校验与安全审计',
+        image ? '核验分镜资产、归档路径与只读文件完整性' : '核验字数、步骤门禁与只读文件完整性');
+    };
+    const output = (type:'stdout'|'stderr',chunk:string)=>{
+      stream.emit({type,data:{chunk,ts:new Date().toISOString()}});
+      if (!profile || type!=='stdout' || abort.signal.aborted) return;
+      const lines = (pendingLine+stripVTControlCharacters(chunk)).split(/[\r\n]/);
+      pendingLine = lines.pop()!.slice(0,160);
+      const summary = lines.reverse().find(line=>line.trim());
+      if (summary) {
+        latestLine = summary.trim().slice(0,160);
+        progress('generating',percent,headline,latestLine);
+      }
+    };
     stream.emit({type:'meta',data:meta});
     stream.emit({type:'mount',data:plan});
+    progress('mounting',12,'正在装载最小上下文',`已读取 ${plan.files.length} 份核心文件（约 ${plan.totalEstimatedTokens} tokens），规则库只读锁已生效`);
+    progress('prompting',24,'正在编排 AI 创作指令',`${seasonId} ${episodeId} · 第 ${step} 步 ${plan.title} · ${target}`);
     stream.emit({type:'prompt',data:{content:prompt,truncated:false}});
     if (profile) saveRun(record);
     const execute = async ():Promise<CliResult|void>=>{
-      if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),
+      progress('generating',percent,headline,target);
+      if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
-      const cli = runCli(ep,step,runId,profile,prompt,output);
-      stopChild = cli.stop;
-      const result = await cli.done;
+      const cli = runCli(ep,step,runId,profile,prompt,output,validating);
+      const details = image ? ['正在核对分镜与已有资产…','正在绘制缺失的视觉母图…','正在按中文规范归档图片…'] :
+        ['正在深度推理与核对剧情连贯性…','正在按规格雕琢分镜与细节…','正在整理结构化产出写入文件…'];
+      let tick = 0;
+      const timer = setInterval(()=>{
+        percent += Math.ceil((86-percent)/10);
+        progress('generating',percent,headline,latestLine || details[tick++ % details.length]);
+        latestLine = '';
+      },4000);
+      stopChild = ()=>{clearInterval(timer);cli.stop();};
+      const result = await cli.done.finally(()=>clearInterval(timer));
       record.exitCode = result.exitCode;
       record.readonlyAuditViolation = result.readonlyAuditViolation;
       if (result.readonlyAuditViolation.length) output('stderr','只读文件发生变更：'+result.readonlyAuditViolation.join('、'));
-      if (!abort.signal.aborted && step>=2 && step<=5) {
+      if (!image && !abort.signal.aborted && step>=2 && step<=5) {
         await withProjectLock(projectId,()=>{
           const current = getEpisode(projectId,seasonId,episodeId);
           if (current.files[step-1].sha256 !== ep.files[step-1].sha256) recordStep(current,step);
@@ -112,6 +170,8 @@ export class Runner {
       const durationMs = record.durationMs = Date.now()-Date.parse(startedAt);
       this.running.delete(runId);
       if (profile) saveRun(record);
+      progress('finalizing',100,status==='completed' ? 'AI 生成已完成' : status==='cancelled' ? 'AI 生成已取消' : 'AI 生成失败',
+        record.errorMessage ?? `${episodeId} · ${plan.title}`);
       stream.emit({type:'done',data:{status,durationMs,exitCode:record.exitCode,readonlyAuditViolation:record.readonlyAuditViolation}});
     };
     this.records.set(runId,record);

@@ -14,12 +14,22 @@ const system = (name:string) => path.join(process.env.SYSTEMROOT!, 'System32', n
 
 function environment() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH|PRIVATE|NODE_OPTIONS|PYTHONPATH/i.test(key)));
+    !/KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH|PRIVATE|NODE_OPTIONS|PYTHONPATH/i.test(key) &&
+    !/^(ANTIGRAVITY_AGENT|ANTIGRAVITY_CONVERSATION_ID|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CODEX_THREAD_ID|CODEX_CI|CODEX_SANDBOX)$/i.test(key)));
   return {...env,PYTHONIOENCODING:'utf-8'};
 }
 
-function executable(type:TrustedRunnerType) {
+function executable(type:TrustedRunnerType):string|undefined {
   if (!TRUSTED_RUNNER_TYPES.includes(type)) throw new ApiError(400,'UNSUPPORTED_RUNNER','不支持的执行器');
+  try {
+    return locateExecutable(type);
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && (err.code==='EPERM' || err.code==='ENOENT' || err.code==='EACCES')) return undefined;
+    throw err;
+  }
+}
+
+function locateExecutable(type:TrustedRunnerType) {
   const result = spawnSync(windows ? system('where.exe') : 'which',[type],{shell:false,encoding:'utf8',env:environment(),windowsHide:true});
   if (result.error) throw result.error;
   const paths = result.stdout.split(/\r?\n/).filter(p=>path.isAbsolute(p) &&
@@ -31,6 +41,19 @@ function executable(type:TrustedRunnerType) {
     if (fs.statSync(cmd,{throwIfNoEntry:false})?.isFile()) return cmd;
   }
   return first;
+}
+
+export function buildAutoProfiles():AgentProfile[] {
+  const agyPath = executable('agy');
+  const codexPath = executable('codex');
+  return [
+    {id:'ai-neon-high',name:'Gemini Neon (High)',runnerType:'agy',role:'primary',modelLabel:'Gemini Neon (High)',
+      autoConfigured:true,resolvedPath:agyPath,enabled:Boolean(agyPath),promptMode:'file',timeoutSec:900,
+      argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
+    {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',
+      autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
+      argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
+  ];
 }
 
 function command(file:string,args:string[]) {
@@ -62,6 +85,9 @@ export function requireIsolatedSession(profile:AgentProfile) {
 
 export function checkProfile(p:AgentProfile):AgentProfile {
   requireInput(p && typeof p.id==='string' && p.id.trim() && typeof p.name==='string' && typeof p.enabled==='boolean' &&
+    (p.role===undefined || ['primary','image_gen','custom'].includes(p.role)) &&
+    (p.modelLabel===undefined || typeof p.modelLabel==='string') &&
+    (p.autoConfigured===undefined || typeof p.autoConfigured==='boolean') &&
     ['stdin','file'].includes(p.promptMode) && Number.isSafeInteger(p.timeoutSec) && p.timeoutSec>0 &&
     Array.isArray(p.argsTemplate) && p.argsTemplate.every(a=>typeof a==='string' &&
       !/[{}&|<>^%!\0\r\n]/.test(ALLOWED_PROMPT_PLACEHOLDERS.reduce((s,k)=>s.replaceAll(k,''),a))) &&
@@ -69,7 +95,7 @@ export function checkProfile(p:AgentProfile):AgentProfile {
   const resolvedPath = executable(p.runnerType);
   if (p.enabled && !resolvedPath) throw new ApiError(400,'UNSUPPORTED_RUNNER','本机未找到执行器');
   return {id:p.id,name:p.name,runnerType:p.runnerType,argsTemplate:p.argsTemplate,promptMode:p.promptMode,
-    timeoutSec:p.timeoutSec,enabled:p.enabled,resolvedPath};
+    timeoutSec:p.timeoutSec,enabled:p.enabled,resolvedPath,role:p.role,modelLabel:p.modelLabel,autoConfigured:p.autoConfigured};
 }
 
 function snapshot(root:string) {
@@ -91,7 +117,7 @@ export interface CliResult {
   error?:string;
 }
 export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,prompt:string,
-  output:(channel:'stdout'|'stderr',chunk:string)=>void) {
+  output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void) {
   const checked = checkProfile(profile);
   requireInput(checked.enabled && checked.resolvedPath);
   const promptFile = path.join(DATA_ROOT,runId+'.txt');
@@ -130,6 +156,7 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
     child.once('close',code=>{
       clearTimeout(timer);
       try {
+        onValidating();
         if (checked.promptMode==='file') fs.unlinkSync(promptFile);
         const after = snapshot(ep.root);
         const readonlyAuditViolation = [...new Set([...before.keys(),...after.keys()])].filter(k=>before.get(k)!==after.get(k));

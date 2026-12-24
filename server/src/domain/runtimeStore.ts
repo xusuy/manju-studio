@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentProfile, AgentRunRecord, RhythmMode, StepNumber } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
+import { buildAutoProfiles } from '../agents/cliAdapter.js';
 import { checkSegment, projectRoot } from '../security/pathGuard.js';
 
 export interface EpisodeState {
@@ -41,10 +42,7 @@ export function saveState(id: string, key: string, state: EpisodeState) {
 }
 export function getProfiles(): AgentProfile[] {
   if (fs.existsSync(profiles)) return JSON.parse(fs.readFileSync(profiles, 'utf8'));
-  return (['codex','claude','agy','node'] as const).map(runnerType=>({
-    id:runnerType, name:runnerType, runnerType, enabled:false, promptMode:'stdin', timeoutSec:600,
-    argsTemplate:runnerType==='codex' ? ['exec','-'] : runnerType==='claude' ? ['-p'] : runnerType==='node' ? ['--version'] : []
-  }));
+  return buildAutoProfiles();
 }
 export const saveProfiles = (data: AgentProfile[]) => atomicWrite(profiles, data);
 

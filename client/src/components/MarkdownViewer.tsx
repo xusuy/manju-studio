@@ -202,7 +202,7 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, classNa
   if (!content.trim()) {
     return (
       <div className={cn('rounded-lg border border-dashed border-white/15 p-6 text-center text-sm text-zinc-400', className)}>
-        暂无文件内容，可切换至 Markdown 源码模式新建或使用 Agent 生成。
+        暂无文件内容，可切换至 Markdown 源码模式新建或使用 AI 生成。
       </div>
     );
   }

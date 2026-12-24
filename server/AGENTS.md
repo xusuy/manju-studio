@@ -3,9 +3,11 @@
 仅在 server 内开发。src 按 security、domain、validators、agents、routes 分层，文件名用 lowerCamelCase，接口以 @manju/shared 为准。templates 存放去剧名化的中文规则模板。tests 下按功能命名 *.test.ts，临时剧目和运行数据放 server/.data/ 下独立测试目录，验收后按用户授权清理。真实剧目只读。dist 由 TypeScript 生成。
 
 ## 当前任务
-2026-12-24 V3 后端升级后待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server，重点确认真实 Node 子进程树取消和释锁。
+2026-12-24 V5 后端待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server，重点确认真实 Node 进程树取消和释锁。Neon High 与本机 Codex 实际调用未验证。
 
 ## 完成记录
+2026-12-24 实现 Neon High / Codex 自动探测、显式重检保存、按任务角色路由、视觉资产挂载和五阶段 SSE 进度。类型检查、构建及测试源码类型检查通过。默认 Vitest 进程池启动报 spawn EPERM，改用线程池和内存 TypeScript 转译运行全量 72 条，71 条通过（含新增 8 条，CLI 路由与定时器模拟执行器），1 条既有真实 Node 进程树用例因 where.exe 被拦截，启用配置时返回 400。构建产物复验 EPERM 下双引擎均禁用且无解析路径。
+
 2026-12-24 修复进度表集名误匹配和多季同集号串名，增加四季蓝图、建季与按大纲规划节拍。类型检查、构建和测试源码类型检查通过。默认 Vitest 启动受 spawn EPERM 限制，线程池全量 64 条中 63 条通过（新增 6 条全过），1 条既有进程树测试在 where.exe 探测时受限。真实剧目只读验收 6 条通过，在 server/.data/ 副本验证第 02、05、06、08、12、15 集和新季首集。
 
 2026-12-24 修复 #4 和 #7。第 2 至 6 步兼容 V1 无规格指纹的基线和已有产物，第 1、2 步挂载与 Agent 任务目标按本集规格生成。类型检查、构建、测试源码类型检查通过。默认 Vitest 进程池受 spawn EPERM 限制，线程池全量运行 58 条，57 条通过（含本次新增 2 条），1 条真实 Node 进程树用例在执行器探测阶段受限。

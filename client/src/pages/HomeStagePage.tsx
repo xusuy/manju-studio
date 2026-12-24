@@ -5,7 +5,6 @@ import {
   ArrowRight,
   ChevronDown,
   Clapperboard,
-  Cpu,
   Film,
   Image as ImageIcon,
   Layers,
@@ -307,10 +306,11 @@ export const HomeStagePage: React.FC = () => {
             <button
               type="button"
               onClick={() => setAgentConfigOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-3.5 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-[#E2B354]/45 hover:bg-white/[0.09] hover:text-white"
             >
-              <Cpu className="h-3.5 w-3.5 text-[#38BDF8]" />
-              <span className="hidden sm:inline">本机 Agent 配置</span>
+              <Sparkles className="h-3.5 w-3.5 text-[#EDD08A]" />
+              <span className="hidden sm:inline">AI</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
             </button>
           </div>
         </div>

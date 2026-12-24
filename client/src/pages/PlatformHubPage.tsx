@@ -6,8 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
-  Cpu,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import type { ProjectDetail, ProjectSummary } from '@manju/shared';
 import { api } from '../api/client';
@@ -322,10 +322,11 @@ export const PlatformHubPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setAgentConfigOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-[13px] font-medium text-zinc-200 backdrop-blur-md transition duration-200 hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white"
+              className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-zinc-100 backdrop-blur-md transition duration-200 hover:border-[#E2B354]/45 hover:bg-white/[0.09] hover:text-white"
             >
-              <Cpu className="h-4 w-4 text-[#38BDF8]" />
-              <span>本机 Agent</span>
+              <Sparkles className="h-4 w-4 text-[#EDD08A]" />
+              <span>AI</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.75)]" />
             </button>
             <button
               type="button"
