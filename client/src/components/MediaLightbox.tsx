@@ -50,7 +50,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({ media, onClose }) 
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex flex-col bg-[#09090B]/92 backdrop-blur-md"
+      className="fixed inset-0 z-[110] flex flex-col bg-[#09090B]/95 backdrop-blur-md"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

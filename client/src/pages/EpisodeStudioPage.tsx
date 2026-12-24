@@ -935,7 +935,7 @@ export const EpisodeStudioPage: React.FC = () => {
             {epMenuOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                <div className="animate-cinema-in absolute left-0 top-10 z-40 w-80 overflow-hidden rounded-xl border border-white/[0.12] bg-[#13151c]/98 shadow-cinema-card backdrop-blur-xl">
+                <div className="animate-cinema-in absolute left-0 top-10 z-50 w-80 overflow-hidden rounded-xl border border-white/15 bg-[#13151c] shadow-2xl shadow-black/80">
                   <div className="max-h-[65vh] overflow-y-auto p-1.5 scrollbar-thin">
                     {(project?.seasons ?? []).map((season) => (
                       <div key={season.seasonId} className={cn(hasMultipleSeasons && 'mb-1.5 last:mb-0')}>
@@ -959,7 +959,7 @@ export const EpisodeStudioPage: React.FC = () => {
                               className={cn(
                                 'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition',
                                 isCurrent
-                                  ? 'bg-[#e2b354]/14 text-[#edd08a]'
+                                  ? 'bg-[#e2b354]/15 text-[#edd08a]'
                                   : 'text-zinc-200 hover:bg-white/[0.06]'
                               )}
                             >

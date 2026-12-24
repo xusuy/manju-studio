@@ -20,6 +20,7 @@ import {
   Sparkles,
   Square,
   Undo2,
+  Volume2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -227,7 +228,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [autoPlanning, setAutoPlanning] = useState(false);
   const [selectedAssetRel, setSelectedAssetRel] = useState<string | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
-  const [savingMapping, setSavingMapping] = useState(false);
   const [validatingHw, setValidatingHw] = useState(false);
   const [validatingSb, setValidatingSb] = useState(false);
   const [markingStep, setMarkingStep] = useState<StepNumber | null>(null);
@@ -401,46 +401,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       });
     } finally {
       setBeatSubmitting(false);
-    }
-  };
-
-  const handleSaveMapping = async (taskNo: string, shotNos: string[]) => {
-    const hwBuf = hwRelPath ? filesMap[hwRelPath] : undefined;
-    if (hwBuf && hwBuf.content !== hwBuf.savedContent) {
-      pushToast({
-        tone: 'warn',
-        title: '提示词源码存在未保存修改',
-        description: '请先保存或放弃草稿后再调整映射，以免覆盖丢失改动。',
-      });
-      return;
-    }
-    if (!hwBuf?.sha256) {
-      pushToast({ tone: 'warn', title: '提示词校验信息未加载，请先打开源码刷新' });
-      return;
-    }
-    if (shotNos.length === 0) {
-      pushToast({ tone: 'warn', title: '任务至少需要保留 1 个分镜' });
-      return;
-    }
-    setSavingMapping(true);
-    try {
-      await api.updateHappyWanMapping(projectId, seasonId, episode.episodeId, {
-        taskNo,
-        shotNos,
-        expectedSha256: hwBuf.sha256,
-      });
-      onMappingPreviewChange(null);
-      pushToast({ tone: 'success', title: `已将分镜映射保存至任务 ${taskNo}` });
-      await onReloadFile(hwRelPath);
-      await onRefreshReports();
-    } catch (err) {
-      pushToast({
-        tone: 'error',
-        title: '保存分镜映射失败',
-        description: err instanceof Error ? err.message : '未知错误',
-      });
-    } finally {
-      setSavingMapping(false);
     }
   };
 
@@ -981,23 +941,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
     // 6. Real Prompt Node
     if (selectedPromptTask) {
-      const currentMapped =
-        mappingPreview?.taskNo === selectedPromptTask.taskNo
-          ? mappingPreview.shotNos
-          : selectedPromptTask.shotNos.map(normalizeShotNo);
-
-      const skipShotSet = new Set(
-        tasks.filter((t) => t.isSkip).flatMap((t) => t.shotNos.map(normalizeShotNo))
-      );
-
-      const toggleShotMapping = (normShot: string) => {
-        const next = currentMapped.includes(normShot)
-          ? currentMapped.filter((x) => x !== normShot)
-          : [...currentMapped, normShot];
-        onMappingPreviewChange({ taskNo: selectedPromptTask.taskNo, shotNos: next });
-      };
-
-      const hasPreviewChanges = mappingPreview?.taskNo === selectedPromptTask.taskNo;
+      const boundShots = selectedPromptTask.shotNos.map(normalizeShotNo);
+      const imageAssets = selectedPromptTask.assets.filter((a) => a.kind === 'image');
+      const audioAssets = selectedPromptTask.assets.filter((a) => a.kind === 'audio');
 
       return (
         <div className="space-y-4">
@@ -1014,83 +960,232 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <button
               type="button"
               onClick={() => onSelectNode(videoNodeId(selectedPromptTask.taskNo))}
-              className="flex w-full items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+              className="flex w-full items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
             >
               <span>查看对应视频成片节点</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
 
-          {/* Interactive Multi-Shot Mapping Editor */}
-          {!selectedPromptTask.isSkip && shots.length > 0 && (
-            <div className="space-y-2.5 rounded-xl border border-white/[0.1] bg-[#11131a] p-3.5">
+          {/* Read-only AI-linked Shots */}
+          {boundShots.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-100">分镜 → 任务合并映射</span>
-                {hasPreviewChanges && (
+                <span className="text-xs font-semibold text-zinc-200">关联分镜（AI 自动连线）</span>
+                <span className="font-mono text-xs text-zinc-400">
+                  {boundShots.length > 1 ? `${boundShots.length} 镜合并` : '单镜直出'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {boundShots.map((norm) => (
                   <button
+                    key={norm}
                     type="button"
-                    onClick={() => onMappingPreviewChange(null)}
-                    className="text-xs text-zinc-400 hover:text-white"
+                    onClick={() => onSelectNode(shotNodeId(norm))}
+                    className="rounded-md border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 font-mono text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
                   >
-                    取消预览
+                    {norm}
                   </button>
-                )}
-              </div>
-              <p className="text-xs text-zinc-400">
-                勾选后画布贝塞尔连线将实时预览变化。
-              </p>
-
-              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto scrollbar-thin">
-                {shots
-                  .map((s) => normalizeShotNo(s.shotNo))
-                  .filter((n) => !skipShotSet.has(n))
-                  .map((norm) => {
-                    const checked = currentMapped.includes(norm);
-                    return (
-                      <button
-                        key={norm}
-                        type="button"
-                        onClick={() => toggleShotMapping(norm)}
-                        className={cn(
-                          'rounded-md border px-2 py-1 font-mono text-xs transition',
-                          checked
-                            ? 'border-sky-400 bg-sky-500/20 font-semibold text-sky-200'
-                            : 'border-white/[0.1] bg-[#0b0c10] text-zinc-400 hover:text-zinc-200'
-                        )}
-                      >
-                        {norm}
-                      </button>
-                    );
-                  })}
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={!hasPreviewChanges || savingMapping}
-                  onClick={() => void handleSaveMapping(selectedPromptTask.taskNo, currentMapped)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {savingMapping ? '保存映射中…' : '保存映射到提示词文件'}
-                </button>
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() =>
-                    onStartAiRun({
-                      step: 5,
-                      dryRun: dryRunPreview,
-                      userInstruction: `请按最新分镜映射重新编译任务 ${selectedPromptTask.taskNo}（包含：${currentMapped.join('、')}）的提示词并确保通过全部 8 项校验门禁。`,
-                    })
-                  }
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/22 disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  AI 重新编译并过 8 项门禁
-                </button>
+                ))}
               </div>
             </div>
           )}
+
+          {/* Referenced Assets (Images & Audio) */}
+          <div className="space-y-3 rounded-xl border border-white/[0.1] bg-[#11131a] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-100">当前引用资产（图片与音频）</span>
+              <span className="font-mono text-xs text-zinc-400">
+                图 {imageAssets.length} · 音 {audioAssets.length}
+              </span>
+            </div>
+
+            {selectedPromptTask.assets.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/[0.1] bg-[#0b0c10] px-3 py-3 text-center text-xs text-zinc-400">
+                当前任务未声明参考图片或音色素材
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {/* Image Assets */}
+                {imageAssets.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-sky-300">
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>参考图片（{imageAssets.length}）</span>
+                    </div>
+                    {imageAssets.map((a) => {
+                      const matched = findAssetByNameOrUrl(projectAssets, a.fileName, a.url);
+                      const isExpanded = Boolean(matched && selectedAssetRel === matched.relPath);
+                      return (
+                        <div
+                          key={`${a.slot}-${a.fileName}`}
+                          className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] p-2.5"
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              disabled={!a.existsOnDisk || !a.url}
+                              onClick={() =>
+                                a.url &&
+                                onOpenLightbox({
+                                  kind: 'image',
+                                  url: a.url,
+                                  title: `${a.slot} · ${a.fileName}`,
+                                  relPath: matched?.relPath,
+                                })
+                              }
+                              className="h-12 w-12 shrink-0 overflow-hidden rounded-md border border-white/[0.1] bg-black/50 disabled:cursor-default"
+                            >
+                              {a.existsOnDisk && a.url ? (
+                                <img
+                                  src={a.url}
+                                  alt={a.fileName}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-[#FCA5A5]">
+                                  <ImageIcon className="h-4 w-4 opacity-60" />
+                                </div>
+                              )}
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="shrink-0 rounded border border-sky-500/35 bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-sky-200">
+                                  {a.slot}
+                                </span>
+                                {a.existsOnDisk ? (
+                                  <span className="text-xs text-[#6EE7B7]">已就绪</span>
+                                ) : (
+                                  <span className="text-xs text-[#FCA5A5]">磁盘缺失</span>
+                                )}
+                                {matched?.versionCount && matched.versionCount > 1 && (
+                                  <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-zinc-300">
+                                    v{matched.activeVersionNo ?? matched.versionCount} · {matched.versionCount}版
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="mt-1 truncate font-mono text-xs text-zinc-200"
+                                title={a.fileName}
+                              >
+                                {a.fileName}
+                              </div>
+                            </div>
+                            {matched && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedAssetRel(isExpanded ? null : matched.relPath)
+                                }
+                                className={cn(
+                                  'shrink-0 rounded border px-2 py-1 text-xs font-medium transition',
+                                  isExpanded
+                                    ? 'border-[#e2b354]/60 bg-[#e2b354]/15 text-[#edd08a]'
+                                    : 'border-white/[0.12] bg-white/[0.04] text-zinc-300 hover:text-white'
+                                )}
+                              >
+                                {isExpanded ? '收起' : '版本/重绘'}
+                              </button>
+                            )}
+                          </div>
+
+                          {isExpanded && matched && (
+                            <MediaVersionManager
+                              projectId={projectId}
+                              mediaKind="image"
+                              title={matched.name}
+                              relPath={matched.relPath}
+                              refreshKey={mediaRefreshKey}
+                              isGenerating={
+                                aiStreaming && aiActiveRun?.targetAssetRelPath === matched.relPath
+                              }
+                              generationHeadline={aiProgress?.headline}
+                              onOpenLightbox={onOpenLightbox}
+                              onChanged={() => {
+                                onBumpMediaRefresh();
+                                void onRefreshAssets();
+                                void onRefreshReports();
+                              }}
+                              onStartCodexRegen={(promptNote) => {
+                                onStartAiRun({
+                                  step: 4,
+                                  taskKind: 'image_gen',
+                                  dryRun: dryRunPreview,
+                                  targetAssetRelPath: matched.relPath,
+                                  userInstruction: promptNote || undefined,
+                                });
+                              }}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Audio / Voice Assets */}
+                {audioAssets.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-purple-300">
+                      <Volume2 className="h-3.5 w-3.5" />
+                      <span>参考音色 / 音频（{audioAssets.length}）</span>
+                    </div>
+                    {audioAssets.map((a) => (
+                      <div
+                        key={`${a.slot}-${a.fileName}`}
+                        className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0 rounded border border-purple-500/35 bg-purple-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-purple-200">
+                              {a.slot}
+                            </span>
+                            <span
+                              className="truncate font-mono text-xs text-zinc-200"
+                              title={a.fileName}
+                            >
+                              {a.fileName}
+                            </span>
+                          </div>
+                          {a.existsOnDisk ? (
+                            <span className="shrink-0 text-xs text-[#6EE7B7]">已就绪</span>
+                          ) : (
+                            <span className="shrink-0 text-xs text-[#FCA5A5]">待录制/缺失</span>
+                          )}
+                        </div>
+                        {a.existsOnDisk && a.url && (
+                          <audio
+                            controls
+                            preload="none"
+                            src={a.url}
+                            className="h-8 w-full"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!selectedPromptTask.isSkip && (
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() =>
+                  onStartAiRun({
+                    step: 5,
+                    dryRun: dryRunPreview,
+                    userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。`,
+                  })
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 重新编译并过 8 项门禁
+              </button>
+            )}
+          </div>
 
           {/* Prompt text preview */}
           <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
@@ -1506,7 +1601,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   };
 
   return (
-    <aside className="absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.08] bg-[#0d0e13]/98 shadow-2xl sm:relative sm:w-[400px] sm:shadow-none xl:w-[420px]">
+    <aside className="absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.08] bg-[#0d0e13] shadow-2xl sm:relative sm:w-[400px] sm:shadow-none xl:w-[420px]">
       {/* Drawer Header Tabs */}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] px-3">
         <div className="flex items-center gap-1">

@@ -543,7 +543,7 @@ export const SeriesHomePage: React.FC = () => {
                     className="fixed inset-0 z-10"
                     onClick={() => setProjectMenuOpen(false)}
                   />
-                  <div className="animate-cinema-in absolute left-0 z-20 mt-2 w-72 rounded-xl border border-white/[0.12] bg-[#13151C]/95 p-1.5 shadow-cinema-card backdrop-blur-xl">
+                  <div className="animate-cinema-in absolute left-0 z-50 mt-2 w-72 rounded-xl border border-white/15 bg-[#13151C] p-1.5 shadow-2xl shadow-black/80">
                     {projects.map((p) => (
                       <button
                         key={p.projectId}
@@ -555,7 +555,7 @@ export const SeriesHomePage: React.FC = () => {
                         className={cn(
                           'flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition',
                           p.projectId === projectId
-                            ? 'bg-[#E2B354]/14 text-[#EDD08A]'
+                            ? 'bg-[#E2B354]/15 text-[#EDD08A]'
                             : 'text-zinc-200 hover:bg-white/[0.06]'
                         )}
                       >
