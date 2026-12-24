@@ -2,10 +2,14 @@
 
 仅在 server 内开发。src 按 security、domain、validators、agents、routes 分层，文件名用 lowerCamelCase，接口以 @manju/shared 为准。templates 存放去剧名化的中文规则模板。tests 下按功能命名 *.test.ts，临时剧目和运行数据放 server/.data/ 下独立测试目录，验收后按用户授权清理。真实剧目只读。dist 由 TypeScript 生成。
 
+运行时 .versions/ 按完整文件名或任务号保存 manifest.json、版本文件和单次生成暂存，历史仅按版本接口清理。happywan-jobs/ 按 runId 留存作业记录和输出，取消不清理。posters/ 按哈希存放最近 200 个缓存。
+
 ## 当前任务
-2026-12-24 V5 后端待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server，重点确认真实 Node 进程树取消和释锁。Neon High 与本机 Codex 实际调用未验证。
+2026-12-24 V6 待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server。测试工作区须隔离，真实剧目禁用。HappyWan、Codex、ffmpeg 真机调用及 V5 的 Neon High 未验证。
 
 ## 完成记录
+2026-12-24 V6 完成共享类型、白名单媒体版本与切换回滚、上传和抽帧、HappyWan 预检估价与一次性确认、作业持久化、单资产重绘和镜号映射。shared 和 server 构建、类型检查及测试源码类型检查均通过。默认 Vitest 进程池被 spawn EPERM 拦截。线程池与内存 TypeScript 转译共 105 条，98 通过（新增 32 条全过），1 条原有 Node 进程树测试因 where.exe 被拦截返回 400，6 条真实剧目验收按范围跳过。未请求外部 HappyWan 服务。
+
 2026-12-24 实现 Neon High / Codex 自动探测、显式重检保存、按任务角色路由、视觉资产挂载和五阶段 SSE 进度。类型检查、构建及测试源码类型检查通过。默认 Vitest 进程池启动报 spawn EPERM，改用线程池和内存 TypeScript 转译运行全量 72 条，71 条通过（含新增 8 条，CLI 路由与定时器模拟执行器），1 条既有真实 Node 进程树用例因 where.exe 被拦截，启用配置时返回 400。构建产物复验 EPERM 下双引擎均禁用且无解析路径。
 
 2026-12-24 修复进度表集名误匹配和多季同集号串名，增加四季蓝图、建季与按大纲规划节拍。类型检查、构建和测试源码类型检查通过。默认 Vitest 启动受 spawn EPERM 限制，线程池全量 64 条中 63 条通过（新增 6 条全过），1 条既有进程树测试在 where.exe 探测时受限。真实剧目只读验收 6 条通过，在 server/.data/ 副本验证第 02、05、06、08、12、15 集和新季首集。

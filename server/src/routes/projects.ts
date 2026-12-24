@@ -41,6 +41,8 @@ export function projectRoutes(runner:Runner) {
       const root = projectRoot(id);
       const file = resolveSafeProjectPath(root,relPath,{forWrite:true});
       const rel = relPath.split(/[\\/]/).filter(p=>p!=='.').join('/');
+      if (rel.split('/').some(part=>/^(?:\.versions|HappyWan任务记录\.json)$/i.test(part)))
+        throw new ApiError(403,'PATH_FORBIDDEN','请使用媒体版本接口');
       const before = readFile(root,rel);
       if (expectedSha256 !== undefined && expectedSha256 !== before.sha256)
         throw new ApiError(409,'FILE_CONFLICT','文件已变化，请刷新后重试');

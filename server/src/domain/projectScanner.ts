@@ -7,6 +7,7 @@ import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
 import { readState } from './runtimeStore.js';
 import { buildSteps, circuitBlocked, episodeScriptConfig, expand, type Episode } from './pipelineState.js';
+import { mediaUrl, versionSummary } from './mediaVersions.js';
 import { list, readFile } from './files.js';
 
 export const ledgerPath = '状态库/06_实时状态账本.json';
@@ -68,14 +69,18 @@ function media(id:string, dir:string, category:MediaAssetCategory):MediaAssetIte
   const result:MediaAssetItem[] = [];
   for (const entry of list(root,dir)) {
     const name = entry.name;
+    if (name.toLowerCase()==='.versions') continue;
     const ext = path.extname(name).toLowerCase();
     const relPath = dir+'/'+name;
     if (entry.isDirectory() && category === 'evidence') result.push(...media(id,relPath,category));
     if (!entry.isFile() || !ALLOWED_MEDIA_EXTS.some(e=>e===ext) || (category === 'video_clip' && ext !== '.mp4')) continue;
     const actual = category === 'character_front' && name.includes('三视图') ? 'character_sheet'
       : category === 'prop' && name.startsWith('道具UI_') ? 'ui_board' : category;
-    result.push({id:relPath,name,relPath,category:actual,ext,size:fs.statSync(resolveSafeProjectPath(root,relPath)).size,
-      url:'/api/media/'+[id,...relPath.split('/')].map(encodeURIComponent).join('/')});
+    const {size,mtimeMs} = fs.statSync(resolveSafeProjectPath(root,relPath));
+    const url = mediaUrl(id,relPath)+'?v='+mtimeMs;
+    const versioned = category==='video_clip' || (category!=='voice' && category!=='evidence' && ['.png','.jpg','.jpeg','.webp'].includes(ext));
+    result.push({id:relPath,name,relPath,category:actual,ext,size,url,posterUrl:ext==='.mp4' ? url+'&poster=1' : undefined,
+      ...versioned ? versionSummary(id,relPath) : {}});
   }
   return result;
 }
@@ -183,7 +188,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const hook = ledger.下集开场无缝衔接 as Record<string,string> | undefined;
   const cast = (Array.isArray(ledger.角色状态账本) ? ledger.角色状态账本 : []) as {姓名:string;身份:string;欠款灵石?:number;当前衣着?:string}[];
   const covers = [...currentScenes,...scenes,...characters.filter(a=>a.category==='character_front')]
-    .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>a.url);
+    .filter(a=>['.png','.jpg','.jpeg','.webp'].includes(a.ext)).map(a=>mediaUrl(projectId,a.relPath));
   const completedEpisodes = Number(ledger.已完成集数 ?? 0);
   const targetEpisodes = Number(ledger.目标集数 ?? 0) || Number(progress.match(/总目标[^\d\n]*(\d+)\s*集/)?.[1] ?? 0);
   const lastSeason = seasons.at(-1);

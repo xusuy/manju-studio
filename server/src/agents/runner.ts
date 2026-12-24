@@ -1,3 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { mediaTarget, commitGeneratedVersion } from '../domain/mediaVersions.js';
+import { resolveSafeProjectPath } from '../security/pathGuard.js';
+import { confirmHappywanTask, runHappywanTask, saveHappywanJob } from './happywanRunner.js';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { Response } from 'express';
@@ -56,6 +61,7 @@ class EventStream {
 export class Runner {
   readonly records = recoverRuns();
   readonly streams = new Map<string,EventStream>();
+  private activeTargets = new Set<string>();
   private running = new Map<string,{stop:()=>void;done:Promise<void>}>();
   active() { return [...this.running.keys()].map(id=>this.records.get(id)!); }
 
@@ -69,7 +75,10 @@ export class Runner {
   start(input:StartAgentRunReq) {
     const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
-    requireInput(taskKind==='general' || taskKind==='image_gen','任务类型不合法');
+    const {targetAssetRelPath,happywanTaskNo} = input;
+    const video = taskKind==='video_gen';
+    requireInput(targetAssetRelPath===undefined || (taskKind==='image_gen' && typeof targetAssetRelPath==='string' && targetAssetRelPath));
+    requireInput(taskKind==='general' || taskKind==='image_gen' || video,'任务类型不合法');
     requireInput(stage && (mode==='dry-run' || mode==='cli') && (userInstruction===undefined || typeof userInstruction==='string'));
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
@@ -78,12 +87,27 @@ export class Runner {
     if (step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
     if ((step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
     if (steps[step-1].status==='locked') throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');
-    const profile = mode==='cli' ? selectProfile(taskKind,profileId) : undefined;
+    const asset = targetAssetRelPath ? mediaTarget(projectId,targetAssetRelPath) : undefined;
+    requireInput(!asset || asset.image,'重绘只支持图片资产');
+    const resource = asset ? 'asset:'+projectId+':'+asset.rel.toLowerCase() :
+      video ? 'video:'+projectId+':'+episodeKey+':'+happywanTaskNo : undefined;
+    if (resource && this.activeTargets.has(resource)) throw new ApiError(409,'RUN_ALREADY_ACTIVE','该资产已有任务运行中');
+    const profile = mode==='cli' && !video ? selectProfile(taskKind,profileId) : undefined;
+    if (asset && profile) requireInput(profile.runnerType==='codex' && !profile.argsTemplate.some(a=>a.includes('{{outputFile}}')),
+      '单资产重绘需要不含步骤输出文件的 Codex 执行器');
+    const job = video ? confirmHappywanTask(ep,input) : undefined;
     if (profile && stage.requiresIsolatedSession) requireIsolatedSession(profile);
     const image = taskKind==='image_gen';
-    const engineLabel = profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
+    const engineLabel = video ? 'HappyWan' : profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
       image ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
     const plan = assembleMount(ep,step,taskKind);
+    const runId = randomUUID();
+    const staging = asset && asset.folder+'/.staging_'+runId+path.extname(asset.name);
+    if (asset) {
+      const stat = fs.statSync(resolveSafeProjectPath(ep.root,asset.rel),{throwIfNoEntry:false});
+      plan.files.push({relPath:asset.rel,label:'重绘原图',readOnly:true,exists:!!stat,sizeBytes:stat?.size ?? 0,estimatedTokens:0});
+      plan.totalBytes+=stat?.size ?? 0;
+    }
     const files = plan.files.map(file=>file.relPath+(file.readOnly?'（只读）':''));
     const {spec,rhythmMode} = episodeScriptConfig(ep.state);
     const step2FormatNote = step === 2 && !image ? (
@@ -91,23 +115,25 @@ export class Runner {
         ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
         : '剧本格式要求：正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:20`、`0:20-0:45`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
-    const prompt = (image ? [plan.role,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
+    const prompt = (job ? ['HappyWan 任务 '+happywanTaskNo,job.result.resolution,mode==='dry-run'?'仅本地预检':'已确认估价'] :
+      asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
+        '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
+      image ? [plan.role,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
       '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',...files,
       '归档铁律：沿用分镜资产编号，按“编号_中文名称_视图.png”命名，分类归档，禁止覆盖已有素材。',
       ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),...seasonDirs.map(dir=>ep.seasonDir+'/本季专属资产/'+dir+'/'),
       userInstruction] : [stage.role,...(step <= 2 ? [] : [stage.description]),
       '你正在当前项目工作目录内执行任务：请先阅读以下挂载文件，再将完整 Markdown 成果直接写入目标输出文件（不要只在对话里输出文本而不写盘）；严禁改写规则库与 AGENTS.md。',
       ...files,...plan.extraNotes,step2FormatNote,'输出：'+plan.outputRelPath,userInstruction]).filter(Boolean).join('\n');
-    const runId = randomUUID();
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
-    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,profileId:profile?.id ?? profileId,status:'running'};
+    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : undefined,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
     const stream = new EventStream();
     const abort = new AbortController();
     const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>
       stream.emit({type:'progress',data:{phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()}});
-    const target = image ? '补齐角色定妆、三视图、道具和场景母图' : `${spec} 秒 · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
-    const headline = `正在由 ${engineLabel} 执行${image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
+    const target = job ? '视频任务 '+happywanTaskNo : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : `${spec} 秒 · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
+    const headline = `正在由 ${engineLabel} 执行${video ? '生成视频' : image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
     let percent = 32;
     let pendingLine = '';
     let latestLine = '';
@@ -134,11 +160,20 @@ export class Runner {
     progress('mounting',12,'正在装载最小上下文',`已读取 ${plan.files.length} 份核心文件（约 ${plan.totalEstimatedTokens} tokens），规则库只读锁已生效`);
     progress('prompting',24,'正在编排 AI 创作指令',`${seasonId} ${episodeId} · 第 ${step} 步 ${plan.title} · ${target}`);
     stream.emit({type:'prompt',data:{content:prompt,truncated:false}});
-    if (profile) saveRun(record);
+    if (mode==='cli') saveRun(record);
     const execute = async ():Promise<CliResult|void>=>{
       progress('generating',percent,headline,target);
+      if (job) {
+        await runHappywanTask(ep,job,record,abort.signal,message=>{
+          output('stdout',message+'\n');
+          progress('generating',percent,headline,message);
+        },message=>output('stderr',message));
+        validating();
+        return;
+      }
       if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
+      if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
       const cli = runCli(ep,step,runId,profile,prompt,output,validating);
       const details = image ? ['正在核对分镜与已有资产…','正在绘制缺失的视觉母图…','正在按中文规范归档图片…'] :
         ['正在深度推理与核对剧情连贯性…','正在按规格雕琢分镜与细节…','正在整理结构化产出写入文件…'];
@@ -156,6 +191,20 @@ export class Runner {
       const stderrSummary = stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0,220);
       if (!abort.signal.aborted && !result.error && /no output produced|auto-denied/i.test(stderrTail)) {
         result.error = 'AI 执行器权限受限未产出内容：'+stderrSummary;
+      }
+      if (asset && staging) {
+        if (result.readonlyAuditViolation.length) result.error='只读审计失败，拒绝晋升';
+        await withProjectLock(projectId,()=>{
+          const file = resolveSafeProjectPath(ep.root,staging,{forWrite:true});
+          try {
+            if (!abort.signal.aborted && !result.error && result.exitCode===0) {
+              requireInput(fs.existsSync(file),'未生成暂存图片');
+              commitGeneratedVersion(asset,fs.readFileSync(file),{source:'codex'});
+            }
+          } finally {
+            fs.rmSync(file,{force:true});
+          }
+        });
       }
       if (!image && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
         const current = getEpisode(projectId,seasonId,episodeId);
@@ -184,22 +233,27 @@ export class Runner {
         else if (result && (result.error || result.exitCode!==0)) throw new Error(result.error ?? '退出码 '+result.exitCode);
       } catch (err) {
         status='failed';
-        record.errorMessage = String(err);
+        record.errorMessage = job && err instanceof SyntaxError ? 'HappyWan 任务记录格式错误' : String(err);
         stream.emit({type:'error',data:{code:'INTERNAL_ERROR',message:record.errorMessage}});
       }
       record.status = status;
       record.endedAt = new Date().toISOString();
       const durationMs = record.durationMs = Date.now()-Date.parse(startedAt);
       this.running.delete(runId);
-      if (profile) saveRun(record);
+      if (resource) this.activeTargets.delete(resource);
+      if (mode==='cli') {
+        saveRun(record);
+        if (job) saveHappywanJob(record,job.result);
+      }
       progress('finalizing',100,status==='completed' ? 'AI 生成已完成' : status==='cancelled' ? 'AI 生成已取消' : 'AI 生成失败',
         record.errorMessage ?? `${episodeId} · ${plan.title}`);
       stream.emit({type:'done',data:{status,durationMs,exitCode:record.exitCode,readonlyAuditViolation:record.readonlyAuditViolation}});
     };
     this.records.set(runId,record);
     this.streams.set(runId,stream);
+    if (resource) this.activeTargets.add(resource);
     const done = finish();
     this.running.set(runId,{stop:()=>{stopChild?.();abort.abort();},done});
-    return {runId,status:'running'};
+    return {...record};
   }
 }

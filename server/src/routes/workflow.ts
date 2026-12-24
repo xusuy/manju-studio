@@ -1,3 +1,9 @@
+import fs from 'node:fs';
+import type { HappyWanValidationReport, StoryboardValidationReport } from '@manju/shared';
+import { normalizeShot, taskHeadings } from '../validators/happywanValidator.js';
+import { estimateHappywanTask } from '../agents/happywanRunner.js';
+import { resolveSafeProjectPath } from '../security/pathGuard.js';
+import { sha256 } from '../domain/files.js';
 import { Router } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODES, type EpisodeSettingsReq } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
@@ -25,6 +31,51 @@ export function workflowRoutes(runner:Runner) {
   router.get(single,(req,res)=>{
     const {projectId,seasonId,episodeId} = req.params;
     res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
+  });
+  router.post(single+'/happywan/estimate',(req,res,next)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    const {taskNo,resolution,seed} = req.body;
+    estimateHappywanTask(getEpisode(projectId,seasonId,episodeId),taskNo,resolution,seed)
+      .then(data=>res.json({ok:true,data})).catch(next);
+  });
+  router.patch(single+'/happywan/mapping',(req,res,next)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    withProjectLock(projectId,()=>{
+      const ep = getEpisode(projectId,seasonId,episodeId,runner.active());
+      if (ep.detail.activeRunId) throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
+      const {taskNo,shotNos,expectedSha256} = req.body;
+      requireInput(typeof expectedSha256==='string' && expectedSha256 && typeof taskNo==='string' && /^\d{2}$/.test(taskNo));
+      const prompt = ep.files[4];
+      if (expectedSha256!==prompt.sha256) throw new ApiError(409,'FILE_CONFLICT','提示词已变化，请刷新后重试');
+      requireInput(Array.isArray(shotNos) && shotNos.length && shotNos.every(s=>typeof s==='string' && /^(镜\s*)?\d+$/.test(s)),
+        '任务需保留至少 1 镜，镜号格式须正确');
+      const {tasks} = validateEpisode(ep,'happywan') as HappyWanValidationReport;
+      const {shots} = validateEpisode(ep,'storyboard') as StoryboardValidationReport;
+      const selected = new Set(shotNos.map(normalizeShot));
+      requireInput(tasks.filter(t=>t.taskNo===taskNo).length===1,'任务号不存在或重复');
+      const ordered = [...new Set(shots.map(s=>normalizeShot(s.shotNo)).filter(n=>selected.has(n)))];
+      requireInput(ordered.length===selected.size && !tasks.some(t=>t.isSkip && t.shotNos.some(n=>selected.has(n))),
+        '镜号不存在或属于 SKIP');
+      let content = prompt.content;
+      for (const [i,match] of [...taskHeadings(content).entries()].reverse()) {
+        const task = tasks[i];
+        if (task.isSkip) continue;
+        const moved = task.taskNo===taskNo;
+        const remaining = moved ? ordered : task.shotNos.filter(n=>!selected.has(n));
+        requireInput(remaining.length,'任务 '+task.taskNo+' 需保留至少 1 镜');
+        if (!moved && remaining.length===task.shotNos.length) continue;
+        const bracket = /\[[^\]]*\]/.exec(match[0]);
+        requireInput(bracket,'任务标题缺少镜号括号');
+        const start = match.index!+bracket.index;
+        content = content.slice(0,start)+'['+remaining.join('+')+']'+content.slice(start+bracket[0].length);
+      }
+      const report = validateEpisode(ep,'happywan',content);
+      const file = resolveSafeProjectPath(ep.root,prompt.relPath,{forWrite:true});
+      const tmp = resolveSafeProjectPath(ep.root,prompt.relPath+'.tmp',{forWrite:true});
+      fs.writeFileSync(tmp,content,{flag:'wx'});
+      fs.renameSync(tmp,file);
+      res.json({ok:true,data:{report,sha256:sha256(content)}});
+    }).catch(next);
   });
   router.post(single+'/auto-beat',(req,res,next)=>{
     const {projectId,seasonId,episodeId} = req.params;

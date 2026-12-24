@@ -8,6 +8,7 @@ import { ApiError } from './errors.js';
 import { localOriginGuard } from './security/localOriginGuard.js';
 import { discoverProjects } from './domain/projectScanner.js';
 import { Runner } from './agents/runner.js';
+import { versions } from './routes/versions.js';
 import { media } from './routes/media.js';
 import { projectRoutes } from './routes/projects.js';
 import { workflowRoutes } from './routes/workflow.js';
@@ -19,7 +20,7 @@ export function createApp() {
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
-  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner));
+  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),versions);
   app.use('/api/media',media);
   app.use('/api/agents',agentRoutes(runner));
   app.use('/api',()=>{throw new ApiError(404,'NOT_FOUND','接口不存在');});
@@ -32,7 +33,7 @@ export function createApp() {
     if (res.headersSent) return next(err);
     if (err instanceof ApiError) res.status(err.status).json({ok:false,error:{code:err.code,message:err.message}});
     else if (err instanceof SyntaxError || err instanceof URIError || err.status===413)
-      res.status(400).json({ok:false,error:{code:'BAD_REQUEST',message:'请求格式错误'}});
+      res.status(err.status===413 ? 413 : 400).json({ok:false,error:{code:'BAD_REQUEST',message:'请求格式错误'}});
     else {
       console.error(err.name,err.code);
       res.status(500).json({ok:false,error:{code:'INTERNAL_ERROR',message:'服务器内部错误'}});

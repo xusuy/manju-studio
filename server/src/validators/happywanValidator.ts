@@ -1,6 +1,9 @@
 import type { HappyWanValidationReport, HappyWanGateItem, MediaAssetItem, ScriptExtractedLine, StoryboardShotItem } from '@manju/shared';
 import { countChars } from './scriptValidator.js';
 
+export const normalizeShot = (shot:string) => '镜'+shot.replace(/^镜\s*/,'').replace(/^0+(?=\d)/,'').padStart(2,'0');
+export const taskHeadings = (content:string) => [...content.matchAll(/^###[ \t]*(?:任务[ \t]*(\d+)|SKIP)(.*)$/gm)];
+
 const names = ['规格零泄漏','时长与剔除','路线 A 防火墙','编号严丝合缝','音色参考句式','空间与隐含资产','台词与节拍','排除成对闭环'];
 const sections = ['概要','参考素材绑定','整体设定','分镜设计'];
 
@@ -10,7 +13,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   const tasks: HappyWanValidationReport['tasks'] = [];
   const structureChecks: HappyWanValidationReport['structureChecks'] = [];
   const assetReadiness: HappyWanValidationReport['assetReadiness'] = {status:'ready',missingImages:[],missingVoices:[]};
-  const blocks = [...content.matchAll(/^###\s*(?:任务[ \t]*(\d+)|SKIP)(.*)$/gm)];
+  const blocks = taskHeadings(content);
   const header = content.slice(0, blocks[0]?.index).replace(/[`*]/g,'');
   const expected = lines.filter(l => !/^(系统广播|广告语音)$/.test(l.speaker));
   const post = lines.filter(l => /^(系统广播|广告语音)$/.test(l.speaker));
@@ -30,11 +33,13 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     const prompt = block.match(/```[^\n]*\n([\s\S]*?)```/)?.[1] ?? '';
     const design = prompt.split('【分镜设计】')[1] ?? '';
     const durationSec = Number((isSkip ? /时间轴.*?[（(]\s*([\d.]+)\s*秒/ : /时长\s*([\d.]+)\s*秒/).exec(setup)?.[1] ?? 0);
-    const resolution = isSkip ? 'SKIP' : setup.match(/分辨率\s*(1080P|720P)/i)?.[1].toUpperCase() ?? '';
+    const resolution = isSkip ? 'SKIP' : setup.match(/分辨率\s*(1080P|720P|480P)/i)?.[1].toUpperCase() ?? '';
     const audioOn = /音轨\s*开启/.test(setup);
     const shotText = match[2].match(/\[(.*?)\]/)?.[1] ?? match[2];
-    const referenced = shots.filter(s => shotText.match(/镜\d+/g)?.includes(s.shotNo));
-    const video = clips.find(c => c.name.startsWith('任务'+taskNo+'_'));
+    const shotNos = [...new Set((shotText.match(/(?:镜\s*)?\d+/g) ?? []).map(normalizeShot))];
+    const referenced = shots.filter(s => shotNos.includes(normalizeShot(s.shotNo)));
+    const matching = clips.filter(c=>c.name.startsWith('任务'+taskNo+'_'));
+    const video = matching.find(c=>c.meta) ?? matching[0];
     const uploads = [...setup.matchAll(/^\s*[-*]\s*(@(?:图片|音频)\d+)\s*[：:]\s*([^\r\n（(]+?\.\w+)/gmi)].map(m => {
       const [,slot,fileName] = m;
       const kind = slot.startsWith('@音频') ? 'audio' as const : 'image' as const;
@@ -47,7 +52,11 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       }
       return {slot, fileName, kind, existsOnDisk:!!file, url:file?.url};
     });
-    tasks.push({taskNo,isSkip,shots:shotText,durationSec,resolution,audioOn,assets:uploads,videoUrl:video?.url,videoMeta:video?.meta});
+    const actualDuration = Number(video?.meta?.duration_sec ?? video?.meta?.duration ?? video?.meta?.durationSec);
+    tasks.push({taskNo,isSkip,shots:shotText,shotNos,promptText:prompt.trim(),durationSec,resolution,audioOn,assets:uploads,
+      videoUrl:video?.url,videoMeta:video?.meta,videoRelPath:video?.relPath,videoPosterUrl:video?.posterUrl,
+      videoVersionCount:video?.versionCount ?? (video ? 1 : 0),activeVersionNo:video?.activeVersionNo,
+      videoDurationSec:Number.isFinite(actualDuration) && actualDuration>0 ? actualDuration : undefined});
     if (isSkip) {
       if (!durationSec) fail(2, 'SKIP 缺少时长');
       continue;
@@ -103,7 +112,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   }
   const taskCount = tasks.filter(t => !t.isSkip).length;
   if (!taskCount) fail(2,'未解析到生成任务');
-  if (shots.some(s => /纯黑屏/.test(s.actionPrompt) && !tasks.some(t => t.isSkip && t.shots.includes(s.shotNo))))
+  if (shots.some(s => /纯黑屏/.test(s.actionPrompt) && !tasks.some(t => t.isSkip && t.shotNos.includes(normalizeShot(s.shotNo)))))
     fail(2,'黑屏镜头未标记 SKIP');
   if (dialogueIndex < expected.length) fail(7,'缺少定稿对白 '+(expected.length-dialogueIndex)+' 句');
   const sum = (res?:string) => tasks.reduce((n,t) => n + (!res || t.resolution === res ? t.durationSec : 0),0);

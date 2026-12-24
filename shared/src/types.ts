@@ -43,7 +43,39 @@ export type MediaAssetCategory =
   | 'video_clip'
   | 'evidence';
 
+export type MediaVersionSource = 'original' | 'codex' | 'happywan' | 'upload';
+
+export interface MediaVersionItem {
+  versionId: string;
+  versionNo: number;
+  fileName: string;
+  mainFileName: string;
+  relPath: string;
+  url: string;
+  posterUrl?: string;
+  size: number;
+  sha256: string;
+  createdAt: string;
+  source: MediaVersionSource;
+  isActive: boolean;
+  resolution?: string;
+  durationSec?: number;
+  seed?: number;
+  note?: string;
+  meta?: Record<string, unknown>;
+}
+export interface MediaVersionManifest {
+  mediaKind: 'image' | 'video';
+  targetKey: string;
+  targetRelPath: string;
+  activeVersionId: string | null;
+  versions: MediaVersionItem[];
+}
+
 export interface MediaAssetItem {
+  versionCount?: number;
+  activeVersionNo?: number;
+  posterUrl?: string;
   id: string;
   name: string;
   category: MediaAssetCategory;
@@ -329,7 +361,31 @@ export interface HappyWanGateItem {
   details: string[];
 }
 
+export interface HappyWanEstimateResult {
+  taskNo: string;
+  shotLabel: string;
+  resolution: '480p' | '720p' | '1080p';
+  durationSec: number;
+  seed: number;
+  estimatedCredits?: number;
+  payloadSizeMb?: number;
+  missingAssets: string[];
+  ready: boolean;
+  scriptExists: boolean;
+  apiKeyConfigured: boolean;
+  confirmToken?: string;
+  expiresAt?: string;
+  summary: string;
+}
+
 export interface HappyWanTaskItem {
+  shotNos: string[];
+  promptText: string;
+  videoRelPath?: string;
+  videoPosterUrl?: string;
+  videoVersionCount: number;
+  activeVersionNo?: number;
+  videoDurationSec?: number;
   taskNo: string;
   shots: string;
   durationSec: number;
@@ -387,7 +443,7 @@ export interface MountPlan {
   extraNotes: string[];
 }
 
-export type AgentTaskKind = 'general' | 'image_gen';
+export type AgentTaskKind = 'general' | 'image_gen' | 'video_gen';
 export type AgentProfileRole = 'primary' | 'image_gen' | 'custom';
 export type AgentProgressPhase =
   | 'mounting'
@@ -428,11 +484,19 @@ export interface StartAgentRunReq {
   taskKind?: AgentTaskKind;
   profileId?: string;
   userInstruction?: string;
+  targetAssetRelPath?: string;
+  happywanTaskNo?: string;
+  happywanResolution?: '480p' | '720p' | '1080p';
+  happywanSeed?: number;
+  confirmToken?: string;
 }
 
 export type AgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 
 export interface AgentRunRecord {
+  targetAssetRelPath?: string;
+  happywanTaskNo?: string;
+  remoteTaskId?: string;
   runId: string;
   projectId: string;
   seasonId: string;
