@@ -10,6 +10,7 @@ import {
   Layers,
   Lock,
   Mic,
+  Music,
   Play,
   Plus,
   ShieldCheck,
@@ -43,7 +44,7 @@ import {
   setRememberedSeasonId,
 } from '../utils/routes';
 
-type AssetTab = 'season' | 'scenes' | 'propsAndUi' | 'voices' | 'evidences';
+type AssetTab = 'season' | 'scenes' | 'propsAndUi' | 'voices' | 'sfx' | 'evidences';
 
 function formatSeasonTitleDisplay(raw: string): string {
   return raw.replace(/_+/g, ' · ');
@@ -395,6 +396,8 @@ export const SeriesHomePage: React.FC = () => {
         return assets.propsAndUi;
       case 'voices':
         return assets.voices;
+      case 'sfx':
+        return assets.sfx ?? [];
       case 'evidences':
         return assets.evidences;
       default:
@@ -1233,6 +1236,13 @@ export const SeriesHomePage: React.FC = () => {
                         Icon: Mic,
                       },
                       {
+                        id: 'sfx',
+                        label: '音效与配乐',
+                        scope: '全季共享',
+                        count: assets?.sfx?.length ?? 0,
+                        Icon: Music,
+                      },
+                      {
                         id: 'evidences',
                         label: '确权证物',
                         scope: '全季共享',
@@ -1287,11 +1297,20 @@ export const SeriesHomePage: React.FC = () => {
                         归档目录路径：分季生产/{selectedSeason.seasonId}/本季专属资产/
                       </p>
                     </div>
+                  ) : assetTab === 'sfx' ? (
+                    <div className="space-y-2">
+                      <p className="font-medium text-zinc-200">
+                        暂无复用音效或配乐文件（剪映预装时将自动以搜索词路标替代）
+                      </p>
+                      <p className="font-mono text-[13px] text-zinc-400">
+                        将定版音效/BGM 放入「共享资产库/05_音效与配乐库/」，后续每集剪映草稿自动铺轨
+                      </p>
+                    </div>
                   ) : (
                     '当前分类暂无资产文件'
                   )}
                 </div>
-              ) : assetTab === 'voices' ? (
+              ) : assetTab === 'voices' || assetTab === 'sfx' ? (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {currentTabItems.map((item) => (
                     <div

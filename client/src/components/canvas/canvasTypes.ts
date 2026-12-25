@@ -53,7 +53,7 @@ export function normalizeShotNo(raw: string): string {
 export function getNodeDisplayLabel(nodeId: string): string {
   if (nodeId === BEAT_NODE_ID) return '01 节拍策划';
   if (nodeId === SCRIPT_QA_NODE_ID) return '02 剧本×质检';
-  if (nodeId === ARCHIVE_NODE_ID) return '05 账本&确权';
+  if (nodeId === ARCHIVE_NODE_ID) return '05 后期剪辑与成片';
   if (nodeId === EMPTY_SHOT_NODE_ID) return '03 待拆镜';
   if (nodeId === EMPTY_PROMPT_NODE_ID) return '04A 待编译';
   if (nodeId.startsWith('shot:')) return nodeId.slice(5);
@@ -320,6 +320,17 @@ export function resolveExecutingCanvasTarget(
   storyboardChainStage?: StoryboardChainStage | null
 ): ExecutingCanvasTarget | null {
   if (!run) return null;
+
+  if (run.taskKind === 'post_edit') {
+    return {
+      nodeIds: new Set([ARCHIVE_NODE_ID]),
+      columnIndex: 5,
+      columnBannerOnly: false,
+      primaryScrollNodeId: ARCHIVE_NODE_ID,
+      actionLabel: 'AI 预装剪映多轨草稿中',
+      columnBadgeText: '剪映预装',
+    };
+  }
 
   if (run.step === 1) {
     return {

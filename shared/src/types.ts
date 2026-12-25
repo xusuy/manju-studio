@@ -41,6 +41,7 @@ export type MediaAssetCategory =
   | 'guest'
   | 'season_prop'
   | 'voice'
+  | 'sfx'
   | 'video_clip'
   | 'evidence';
 
@@ -202,8 +203,58 @@ export interface ProjectAssetsPayload {
   propsAndUi: MediaAssetItem[];
   scenes: MediaAssetItem[];
   voices: MediaAssetItem[];
+  sfx: MediaAssetItem[];
   seasonAssets: MediaAssetItem[];
   evidences: MediaAssetItem[];
+}
+
+export interface PostEditRoughCutTip {
+  taskNo: string;
+  timeRange: string;
+  tip: string;
+}
+
+export interface PostEditCueMarker {
+  startSec: number;
+  durationSec?: number;
+  category: 'sfx' | 'bgm' | 'reverb' | 'rough_cut' | 'ui';
+  assetStem?: string;
+  title: string;
+  jianyingKeyword?: string;
+  autoFilledFromLibrary?: string;
+}
+
+export interface PostEditCueSheet {
+  episodeId: string;
+  generatedAt: string;
+  mode: 'full' | 'rough_only';
+  draftName: string;
+  draftDir: string;
+  srtPath?: string;
+  totalDurationSec: number;
+  stats: {
+    videoSubclips: number;
+    backupClips: number;
+    uiOverlays: number;
+    subtitles: number;
+    fxTexts: number;
+    ttsClips: number;
+    autoSfxFromLibrary: number;
+    cueMarkers: number;
+  };
+  roughCutTips: PostEditRoughCutTip[];
+  cueMarkers: PostEditCueMarker[];
+}
+
+export interface EpisodePostEditInfo {
+  draftReady: boolean;
+  cueSheet: PostEditCueSheet | null;
+  finalFilm: MediaAssetItem | null;
+  finalFilmRelPath: string;
+  finalFilmVersionCount: number;
+  outputDirRelPath: string;
+  mainVideoReadyCount: number;
+  mainVideoTotalCount: number;
 }
 
 export interface EpisodeDetail {
@@ -223,6 +274,7 @@ export interface EpisodeDetail {
   maxQaRetries: number;
   circuitBreakerTripped: boolean;
   videoClips: MediaAssetItem[];
+  postEdit?: EpisodePostEditInfo;
   progressDiscrepancies: string[];
   projectSharedEvidences: MediaAssetItem[];
   episodeArchiveDone: boolean;
@@ -455,8 +507,8 @@ export interface MountPlan {
   extraNotes: string[];
 }
 
-export type AgentTaskKind = 'general' | 'image_gen' | 'video_gen';
-export type AgentProfileRole = 'primary' | 'image_gen' | 'custom';
+export type AgentTaskKind = 'general' | 'image_gen' | 'video_gen' | 'post_edit';
+export type AgentProfileRole = 'primary' | 'image_gen' | 'post_edit' | 'custom';
 export type AgentProgressPhase =
   | 'mounting'
   | 'prompting'
@@ -501,6 +553,7 @@ export interface StartAgentRunReq {
   happywanResolution?: '480p' | '720p' | '1080p';
   happywanSeed?: number;
   confirmToken?: string;
+  postEditMode?: 'full' | 'rough_only';
 }
 
 export type AgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';

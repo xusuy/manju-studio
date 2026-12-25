@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   RefreshCw,
   Save,
+  Scissors,
   SlidersHorizontal,
   Sparkles,
   X,
@@ -30,6 +31,8 @@ const PRIMARY_TASKS = [
 ] as const;
 
 const IMAGE_TASKS = ['角色定妆', '三视图', '核心道具', '场景母图'] as const;
+
+const POST_EDIT_TASKS = ['底片体检', '剪映多轨草稿', '字幕与UI对齐', '导剪路标单'] as const;
 
 export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   open,
@@ -100,6 +103,14 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   const imageProfile = useMemo(
     () =>
       profiles.find((p) => p.role === 'image_gen') ??
+      profiles.find((p) => p.runnerType === 'codex' && p.role !== 'post_edit'),
+    [profiles]
+  );
+
+  const postEditProfile = useMemo(
+    () =>
+      profiles.find((p) => p.role === 'post_edit') ??
+      profiles.find((p) => p.id === 'ai-codex-post-edit') ??
       profiles.find((p) => p.runnerType === 'codex'),
     [profiles]
   );
@@ -115,6 +126,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
 
   const primaryProbe = getProbeFor(primaryProfile, 'agy');
   const imageProbe = getProbeFor(imageProfile, 'codex');
+  const postEditProbe = getProbeFor(postEditProfile, 'codex');
 
   const primaryReady = Boolean(
     primaryProbe ? primaryProbe.available : primaryProfile?.resolvedPath && primaryProfile.enabled
@@ -122,9 +134,13 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   const imageReady = Boolean(
     imageProbe ? imageProbe.available : imageProfile?.resolvedPath && imageProfile.enabled
   );
+  const postEditReady = Boolean(
+    postEditProbe ? postEditProbe.available : postEditProfile?.resolvedPath && postEditProfile.enabled
+  );
 
   const primaryPath = primaryProbe?.resolvedPath ?? primaryProfile?.resolvedPath;
   const imagePath = imageProbe?.resolvedPath ?? imageProfile?.resolvedPath;
+  const postEditPath = postEditProbe?.resolvedPath ?? postEditProfile?.resolvedPath;
 
   const handleAutoConfigure = async () => {
     setDetecting(true);
@@ -186,7 +202,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
       aria-label="AI 引擎 · 自动配置"
     >
       <div
-        className="animate-cinema-in flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141B] shadow-cinema-card"
+        className="animate-cinema-in flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141B] shadow-cinema-card"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -235,8 +251,8 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Two tactile auto-routing overview cards */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {/* Three tactile auto-routing overview cards */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 {/* Primary Engine Card */}
                 <div className="card-tactile-gold flex flex-col rounded-2xl bg-gradient-to-b from-[#1B1813] via-[#13141A] to-[#0E0F14] p-5">
                   <div className="flex items-start justify-between gap-2">
@@ -364,6 +380,72 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                     {!imageReady && imageProbe?.error && (
                       <p className="mt-2 text-xs leading-relaxed text-[#FCA5A5]">
                         {imageProbe.error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Post-Edit Engine Card */}
+                <div className="card-tactile flex flex-col rounded-2xl bg-gradient-to-b from-[#111E1D] via-[#12141B] to-[#0E0F14] p-5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#2DD4BF]/35 bg-[#2DD4BF]/15 text-[#5EEAD4]">
+                        <Scissors className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-medium text-[#5EEAD4]">
+                          后期剪辑引擎（剪映预装专用）
+                        </div>
+                        <h3 className="mt-0.5 text-base font-semibold text-white">
+                          AI 后期剪辑引擎
+                        </h3>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
+                        postEditReady
+                          ? 'border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                          : 'border-[#E2B354]/40 bg-[#E2B354]/15 text-[#F5D08A]'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full',
+                          postEditReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
+                        )}
+                      />
+                      {postEditReady ? '已自动就绪' : '未检测到本机剪辑引擎'}
+                      {postEditReady && postEditProbe?.version && (
+                        <span className="font-mono text-zinc-200">· {postEditProbe.version}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {POST_EDIT_TASKS.map((task) => (
+                      <span
+                        key={task}
+                        className="rounded-full border border-[#2DD4BF]/25 bg-[#2DD4BF]/[0.08] px-2.5 py-1 text-xs text-[#99F6E4]"
+                      >
+                        {task}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="mt-auto pt-4">
+                    <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
+                      <span className="text-zinc-400">路径：</span>
+                      <span className="break-all">
+                        {postEditPath || (postEditReady ? '已通过 PATH 自动识别' : '未找到本机后期剪辑引擎可执行文件')}
+                      </span>
+                    </div>
+                    {!postEditReady && postEditProbe?.error && (
+                      <p className="mt-2 text-xs leading-relaxed text-[#FCA5A5]">
+                        {postEditProbe.error}
                       </p>
                     )}
                   </div>

@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
 import type { HappyWanValidationReport, StoryboardValidationReport } from '@manju/shared';
 import { normalizeShot, taskHeadings } from '../validators/happywanValidator.js';
 import { estimateHappywanTask, recoverHappywanJob } from '../agents/happywanRunner.js';
@@ -155,6 +157,34 @@ export function workflowRoutes(runner:Runner) {
     requireInput((content === undefined || typeof content === 'string') && (spec === undefined || SCRIPT_SPEC_OPTIONS.includes(spec)));
     requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
     res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec,rhythmMode)});
+  });
+  router.post(single+'/post-edit/open-folder',(req,res)=>{
+    const {projectId,seasonId,episodeId} = req.params;
+    const {target} = req.body ?? {};
+    requireInput(target==='draft' || target==='output','目录目标仅支持 draft 或 output');
+    const ep = getEpisode(projectId,seasonId,episodeId);
+    let absDir:string;
+    if (target==='output') {
+      absDir = resolveSafeProjectPath(ep.root,`${ep.episodeDir}/剪映成片`,{forWrite:true});
+      fs.mkdirSync(absDir,{recursive:true});
+    } else {
+      const draftsRoot = path.resolve(
+        path.join(process.env.LOCALAPPDATA || '', 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft')
+      );
+      const rawDraftDir = ep.detail.postEdit?.cueSheet?.draftDir;
+      const candidate = rawDraftDir ? path.resolve(rawDraftDir) : draftsRoot;
+      const rel = path.relative(draftsRoot, candidate);
+      const insideDrafts = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+      absDir = insideDrafts && fs.existsSync(candidate) ? candidate : draftsRoot;
+      if (!fs.existsSync(absDir)) throw new ApiError(404,'NOT_FOUND','本机未找到剪映草稿目录');
+    }
+    if (process.platform==='win32') {
+      const child = spawn(path.join(process.env.SYSTEMROOT || 'C:\\Windows','explorer.exe'),[absDir],{
+        detached:true,stdio:'ignore',windowsHide:false,shell:false
+      });
+      child.unref();
+    }
+    res.json({ok:true,data:{path:absDir}});
   });
   router.get(single+'/steps/:step/mount',(req,res)=>{
     const {projectId,seasonId,episodeId,step} = req.params;

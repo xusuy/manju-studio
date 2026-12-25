@@ -22,6 +22,7 @@ interface MediaVersionManagerProps {
   seasonId?: string;
   episodeId?: string;
   taskNo?: string;
+  defaultResolution?: '480p' | '720p' | '1080p';
   refreshKey?: number;
   isGenerating?: boolean;
   generationHeadline?: string;
@@ -65,6 +66,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
   seasonId,
   episodeId,
   taskNo,
+  defaultResolution = '720p',
   refreshKey = 0,
   isGenerating = false,
   generationHeadline,
@@ -80,7 +82,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState('');
-  const [uploadResolution, setUploadResolution] = useState<'720p' | '1080p' | '480p'>('720p');
+  const [uploadResolution, setUploadResolution] = useState<'720p' | '1080p' | '480p'>(defaultResolution);
   const [uploadNote, setUploadNote] = useState('');
   const [showUploadForm, setShowUploadForm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);

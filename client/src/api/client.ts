@@ -274,6 +274,20 @@ export const api = {
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/steps/${step}/mount`
     ),
 
+  openPostEditFolder: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    target: 'draft' | 'output'
+  ) =>
+    apiFetch<{ path: string }>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/post-edit/open-folder`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ target }),
+      }
+    ),
+
   // Media Versions & HappyWan Estimate/Mapping
   getMediaVersions: (
     projectId: string,

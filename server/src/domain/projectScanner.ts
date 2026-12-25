@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALLOWED_MEDIA_EXTS, MAX_QA_RETRIES, PIPELINE_STAGES, type AgentRunRecord, type EpisodeDetail,
-  type MediaAssetCategory, type MediaAssetItem, type ProjectAssetsPayload, type ProjectDetail, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
+  type EpisodePostEditInfo, type MediaAssetCategory, type MediaAssetItem, type PostEditCueSheet,
+  type ProjectAssetsPayload, type ProjectDetail, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
 import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
@@ -11,7 +12,7 @@ import { mediaUrl, versionSummary } from './mediaVersions.js';
 import { list, readFile } from './files.js';
 
 export const ledgerPath = '状态库/06_实时状态账本.json';
-export const sharedDirs = ['01_角色定妆与三视图','02_核心道具与全息UI母图','03_常驻场景母图','04_角色音色母带'];
+export const sharedDirs = ['01_角色定妆与三视图','02_核心道具与全息UI母图','03_常驻场景母图','04_角色音色母带','05_音效与配乐库'];
 export const seasonDirs = ['场景母图','客串角色','限定道具'];
 export const pad = (n:number) => String(n).padStart(2,'0');
 
@@ -78,7 +79,7 @@ function media(id:string, dir:string, category:MediaAssetCategory):MediaAssetIte
       : category === 'prop' && name.startsWith('道具UI_') ? 'ui_board' : category;
     const {size,mtimeMs} = fs.statSync(resolveSafeProjectPath(root,relPath));
     const url = mediaUrl(id,relPath)+'?v='+mtimeMs;
-    const versioned = category==='video_clip' || (category!=='voice' && category!=='evidence' && ['.png','.jpg','.jpeg','.webp'].includes(ext));
+    const versioned = category==='video_clip' || (category!=='voice' && category!=='sfx' && category!=='evidence' && ['.png','.jpg','.jpeg','.webp'].includes(ext));
     result.push({id:relPath,name,relPath,category:actual,ext,size,url,posterUrl:ext==='.mp4' ? url+'&poster=1' : undefined,
       ...versioned ? versionSummary(id,relPath) : {}});
   }
@@ -123,6 +124,44 @@ function discrepancies(progress:string, number:number, clips:MediaAssetItem[]) {
   return [...missing];
 }
 
+function scanPostEdit(projectId:string, root:string, episodeDir:string, episodeId:string, videoClips:MediaAssetItem[], promptContent:string):EpisodePostEditInfo {
+  const outputDirRelPath = `${episodeDir}/剪映成片`;
+  const finalFilmRelPath = `${outputDirRelPath}/${episodeId}_成片_1080p.mp4`;
+  const cueFile = readFile(root, `${outputDirRelPath}/${episodeId}_导剪操作单.json`);
+  let cueSheet: PostEditCueSheet | null = null;
+  if (cueFile.exists && cueFile.content.trim()) {
+    try {
+      const parsed = JSON.parse(cueFile.content.replace(/^\uFEFF/, ''));
+      if (parsed && typeof parsed === 'object' && typeof parsed.draftName === 'string') {
+        cueSheet = parsed as PostEditCueSheet;
+      }
+    } catch {
+      cueSheet = null;
+    }
+  }
+  const outputVideos = media(projectId, outputDirRelPath, 'video_clip');
+  const finalFilm = outputVideos.find(v => v.name === `${episodeId}_成片_1080p.mp4`) ?? outputVideos[0] ?? null;
+  const mainClips = videoClips.filter(c => !/^任务9\d_/.test(c.name) && !c.name.includes('音色定音'));
+  const taskMatches = [...promptContent.matchAll(/^###\s*任务\s*(\d{2})\b([^\r\n]*)/gm)];
+  const nonSkipMainTasks = taskMatches.filter(m => {
+    const no = Number(m[1]);
+    const rest = m[2] ?? '';
+    return no < 90 && !/SKIP|音色定音/i.test(rest);
+  });
+  const mainVideoTotalCount = nonSkipMainTasks.length || mainClips.length;
+  const draftReady = Boolean(cueSheet?.draftName);
+  return {
+    draftReady,
+    cueSheet,
+    finalFilm,
+    finalFilmRelPath: finalFilm?.relPath ?? finalFilmRelPath,
+    finalFilmVersionCount: finalFilm?.versionCount ?? 0,
+    outputDirRelPath,
+    mainVideoReadyCount: mainClips.length,
+    mainVideoTotalCount,
+  };
+}
+
 export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   const root = projectRoot(projectId);
   const ledger = readLedger(root).parsed;
@@ -132,8 +171,8 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
     const relPath = '规则库/'+name;
     return {name,relPath,size:fs.statSync(resolveSafeProjectPath(root,relPath)).size,readOnly:true as const};
   });
-  const shared = sharedDirs.map((dir,i)=>media(projectId,'共享资产库/'+dir,(['character_front','prop','scene_shared','voice'] as const)[i]));
-  const [characters,propsAndUi,scenes,voices] = shared;
+  const shared = sharedDirs.map((dir,i)=>media(projectId,'共享资产库/'+dir,(['character_front','prop','scene_shared','voice','sfx'] as const)[i]));
+  const [characters,propsAndUi,scenes,voices,sfx] = shared;
   const evidences = media(projectId,'确权证物库','evidence');
   const seasonAssets:MediaAssetItem[] = [], clips:MediaAssetItem[] = [];
   const episodes:Episode[] = [];
@@ -166,11 +205,12 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       const files = PIPELINE_STAGES.map(s=>readFile(root,expand(s.outputTemplate!,{episodeDir,seasonDir})));
       const videoClips = videos(projectId,episodeDir+'/视频底片');
       clips.push(...videoClips);
+      const postEdit = scanPostEdit(projectId,root,episodeDir,episodeId,videoClips,files[4]?.content ?? '');
       const run = active.find(r=>r.projectId===projectId && r.episodeKey===episodeKey);
       const title = resolveEpisodeTitle(seasonProgress,episodeId,episodeNumber,files);
       const detail:EpisodeDetail = {projectId,projectName,seasonId,seasonNumber,seasonTitle:season.title,episodeId,episodeNumber,
         episodeKey,title,rhythmMode,scriptSpec,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
-        circuitBreakerTripped:circuitBlocked(state),videoClips,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
+        circuitBreakerTripped:circuitBlocked(state),videoClips,postEdit,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
         projectSharedEvidences:evidences,episodeArchiveDone:!!state.step7Archived,activeRunId:run?.runId,
         nextEpisodeId:dirs[i+1]?.name,canCreateNextEpisode:false};
       const ep:Episode = {root,seasonDir,episodeDir,ledger,state,files,assets:[...shared.flat(),...local],detail};
@@ -225,7 +265,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
     progressDiscrepancies:episodes.flatMap(ep=>ep.detail.progressDiscrepancies)};
   function assets(seasonId?:string):ProjectAssetsPayload {
     if (seasonId) found(seasons.find(s=>s.seasonId===seasonId));
-    return {characters,propsAndUi,scenes,voices,evidences,seasonAssets:seasonId ?
+    return {characters,propsAndUi,scenes,voices,sfx,evidences,seasonAssets:seasonId ?
       seasonAssets.filter(a=>a.relPath.startsWith('分季生产/'+seasonId+'/')) : seasonAssets};
   }
   return {detail,episodes,assets};

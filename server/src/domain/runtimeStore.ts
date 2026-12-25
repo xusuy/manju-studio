@@ -43,15 +43,26 @@ export function saveState(id: string, key: string, state: EpisodeState) {
 export function getProfiles(): AgentProfile[] {
   if (!fs.existsSync(profiles)) return buildAutoProfiles();
   const saved: AgentProfile[] = JSON.parse(fs.readFileSync(profiles, 'utf8'));
-  const needsAgyFix = saved.some(p => p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
+  const fresh = buildAutoProfiles();
+  let result = saved;
+  const needsAgyFix = result.some(p => p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
     (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands')));
-  if (!needsAgyFix) return saved;
-  const freshAgy = buildAutoProfiles().find(p => p.id === 'ai-neon-high');
-  if (!freshAgy) return saved;
-  return saved.map(p => (p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
-    (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands')))
-    ? { ...freshAgy, enabled: p.enabled && Boolean(freshAgy.resolvedPath) }
-    : p);
+  if (needsAgyFix) {
+    const freshAgy = fresh.find(p => p.id === 'ai-neon-high');
+    if (freshAgy) {
+      result = result.map(p => (p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
+        (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands')))
+        ? { ...freshAgy, enabled: p.enabled && Boolean(freshAgy.resolvedPath) }
+        : p);
+    }
+  }
+  const hasAuto = result.some(p => p.autoConfigured);
+  const hasPostEdit = result.some(p => p.role === 'post_edit' || p.id === 'ai-codex-post-edit');
+  if (hasAuto && !hasPostEdit) {
+    const freshPostEdit = fresh.find(p => p.id === 'ai-codex-post-edit');
+    if (freshPostEdit) result = [...result, freshPostEdit];
+  }
+  return result;
 }
 export const saveProfiles = (data: AgentProfile[]) => atomicWrite(profiles, data);
 

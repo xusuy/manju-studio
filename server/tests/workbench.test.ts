@@ -632,3 +632,67 @@ it('音色定音视频提交与切换生效版本时自动抽音归档为 48kHz 
     fs.rmSync(file(videoDir+'/.versions/任务92'),{recursive:true,force:true});
   }
 });
+
+it('扫描 05_音效与配乐库、剪映导剪操作单与 1080P 成片多版本上传',async()=>{
+  const sfxRel = '共享资产库/05_音效与配乐库/音效_唱片急停.wav';
+  const outDirRel = `分季生产/${seasonId}/分集产出/第01集/剪映成片`;
+  const cueRel = `${outDirRel}/第01集_导剪操作单.json`;
+  const finalRel = `${outDirRel}/第01集_成片_1080p.mp4`;
+  try {
+    write(sfxRel, Buffer.from('RIFF0000WAVEfmt '));
+    write(cueRel, JSON.stringify({
+      episodeId:'第01集',
+      generatedAt:'2026-12-25T21:30:00',
+      mode:'full',
+      draftName:'测试剧_S01E01_第01集',
+      draftDir:'C:\\JianyingDrafts\\测试剧_S01E01_第01集',
+      totalDurationSec:90.2,
+      stats:{videoSubclips:12,backupClips:2,uiOverlays:3,subtitles:10,fxTexts:2,ttsClips:0,autoSfxFromLibrary:1,cueMarkers:4},
+      roughCutTips:[{taskNo:'01',timeRange:'00:00-00:27',tip:'检查切镜气口'}],
+      cueMarkers:[{startSec:14.8,category:'sfx',title:'唱片急停',jianyingKeyword:'唱片急停'}]
+    }));
+    const assetsRes = await api.get(`/api/projects/${encodeURIComponent(projectId)}/assets`).expect(200);
+    expect(assetsRes.body.data.sfx).toEqual([
+      expect.objectContaining({name:'音效_唱片急停.wav',category:'sfx',relPath:sfxRel})
+    ]);
+
+    // 上传 1080P 剪映成片 v1 与 v2，并切换生效版本
+    const v1 = Buffer.concat([mp4, Buffer.from('final_v1')]);
+    const v2 = Buffer.concat([mp4, Buffer.from('final_v2')]);
+    const m1:MediaVersionManifest = (await upload({relPath:finalRel,resolution:'1080p',note:'初版'},v1).expect(200)).body.data;
+    const m2:MediaVersionManifest = (await upload({relPath:finalRel,resolution:'1080p',note:'精修'},v2).expect(200)).body.data;
+    expect(m2.versions).toHaveLength(2);
+    expect(m2.versions.find(v=>v.isActive)?.versionNo).toBe(2);
+
+    const epRes = await api.get(`/api/projects/${encodeURIComponent(projectId)}/seasons/${encodeURIComponent(seasonId)}/episodes/${encodeURIComponent('第01集')}`).expect(200);
+    expect(epRes.body.data.postEdit).toMatchObject({
+      draftReady:true,
+      finalFilmVersionCount:2,
+      finalFilm:expect.objectContaining({name:'第01集_成片_1080p.mp4',relPath:finalRel}),
+      cueSheet:expect.objectContaining({draftName:'测试剧_S01E01_第01集',totalDurationSec:90.2})
+    });
+
+    await api.post(versions+'/activate').send({relPath:finalRel,versionId:m1.activeVersionId}).expect(200);
+    expect(fs.readFileSync(file(finalRel)).equals(v1)).toBe(true);
+  } finally {
+    fs.rmSync(file(sfxRel),{force:true});
+    fs.rmSync(file(outDirRel),{recursive:true,force:true});
+  }
+});
+
+it('post_edit 任务在无底片时被门禁拦截，有底片时可走演练并返回后期剪辑引擎标签',async()=>{
+  const epClipRel = videoDir+'/任务01_镜01_720p.mp4';
+  const existingClips = fs.existsSync(file(videoDir)) ? fs.readdirSync(file(videoDir)).filter(f=>f.endsWith('.mp4')) : [];
+  if (existingClips.length === 0) {
+    await run({step:6,taskKind:'post_edit',mode:'dry-run',happywanTaskNo:undefined,postEditMode:'rough_only'}).expect(409);
+    write(epClipRel, mp4);
+  }
+  try {
+    const started = (await run({step:6,taskKind:'post_edit',mode:'dry-run',happywanTaskNo:undefined,postEditMode:'rough_only'}).expect(200)).body.data;
+    expect(started).toMatchObject({taskKind:'post_edit',engineLabel:'AI 后期剪辑引擎（演练预览）'});
+    const s = await stream(started.runId);
+    expect(s.text).toContain('"status":"completed"');
+  } finally {
+    if (existingClips.length === 0) fs.rmSync(file(epClipRel),{force:true});
+  }
+});

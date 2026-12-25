@@ -52,7 +52,10 @@ export function buildAutoProfiles():AgentProfile[] {
       argsTemplate:['-p','{{prompt}}','--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
-      argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
+      argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
+    {id:'ai-codex-post-edit',name:'AI 后期剪辑',runnerType:'codex',role:'post_edit',modelLabel:'GPT-6.3 Astra',
+      autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
+      argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ];
 }
 
@@ -85,7 +88,7 @@ export function requireIsolatedSession(profile:AgentProfile) {
 
 export function checkProfile(p:AgentProfile):AgentProfile {
   requireInput(p && typeof p.id==='string' && p.id.trim() && typeof p.name==='string' && typeof p.enabled==='boolean' &&
-    (p.role===undefined || ['primary','image_gen','custom'].includes(p.role)) &&
+    (p.role===undefined || ['primary','image_gen','post_edit','custom'].includes(p.role)) &&
     (p.modelLabel===undefined || typeof p.modelLabel==='string') &&
     (p.autoConfigured===undefined || typeof p.autoConfigured==='boolean') &&
     ['stdin','file','arg'].includes(p.promptMode) && Number.isSafeInteger(p.timeoutSec) && p.timeoutSec>0 &&

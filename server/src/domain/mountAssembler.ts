@@ -12,6 +12,14 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     {pathTemplate:'状态库/05_主角团人设与视觉锚点.md',label:'主角团人设与视觉锚点',readOnly:true},
     {pathTemplate:'状态库/11_场景母图提示词库.md',label:'场景母图提示词库',readOnly:true},
     {pathTemplate:'规则库/09_分镜与3D视觉规范.md',label:'分镜与3D视觉规范',readOnly:true}
+  ] : taskKind==='post_edit' ? [
+    {pathTemplate:'AGENTS.md',label:'项目归档铁律',readOnly:true},
+    {pathTemplate:'规则库/10_音色混响与剪辑规范.md',label:'音色混响与剪辑规范',readOnly:true},
+    {pathTemplate:'工具/剪映草稿构建工具.py',label:'剪映草稿构建工具',readOnly:true,optional:true},
+    {pathTemplate:ep.files[1].relPath,label:'本集定稿剧本',readOnly:true},
+    {pathTemplate:ep.files[3].relPath,label:'本集分镜表',readOnly:true},
+    {pathTemplate:ep.files[4].relPath,label:'HappyWan 视频提示词',readOnly:true},
+    {pathTemplate:'状态库/05_主角团人设与视觉锚点.md',label:'主角团人设与视觉锚点',readOnly:true,optional:true}
   ] : step === 1 && ep.detail.episodeNumber > 1 ? [
     ...mountTemplates,
     {pathTemplate:'{{seasonDir}}/分集产出/第01集/第01集_节拍表.md',label:'第01集开篇总蓝图',readOnly:true,optional:true}
@@ -30,6 +38,20 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
   const context = {step,stageCode,requiresIsolatedSession,files,
     totalBytes:files.reduce((n,f)=>n+f.sizeBytes,0),totalEstimatedTokens:files.reduce((n,f)=>n+f.estimatedTokens,0)};
   if (taskKind==='image_gen') return {...context,title:'视觉资产生成',role:'视觉生图 Agent',extraNotes:[]};
+  if (taskKind==='post_edit') {
+    const sfxList = ep.assets.filter(a=>a.category==='sfx').map(a=>a.relPath);
+    const clipList = ep.detail.videoClips.map(c=>c.relPath);
+    return {
+      ...context,
+      title:'后期剪辑与剪映草稿预装',
+      role:'AI 后期剪辑引擎',
+      outputRelPath:`${ep.episodeDir}/剪映成片/${ep.detail.episodeId}_导剪操作单.json`,
+      extraNotes:[
+        `本集可用视频底片（${clipList.length} 条）：${clipList.join('、') || '暂无'}`,
+        `共享复用音效与配乐库（${sfxList.length} 条）：${sfxList.join('、') || '暂无（请输出剪映内置搜索词路标）'}`,
+      ]
+    };
+  }
   const extraNotes:string[] = [];
   if (step === 3) {
     const r = validateScript(ep.files[1].content,spec,rhythmMode);

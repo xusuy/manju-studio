@@ -14,6 +14,7 @@ import {
   Play,
   Plus,
   Radar,
+  Scissors,
   ShieldCheck,
   Sparkles,
   X,
@@ -755,9 +756,9 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(5)}
-            className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
+            className="rounded-md border border-teal-500/30 bg-teal-500/15 px-2.5 py-1 text-xs font-medium text-teal-300 transition hover:bg-teal-500/25"
           >
-            05 账本&amp;确权
+            05 后期剪辑与成片
           </button>
         </div>
 
@@ -1517,75 +1518,169 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               )}
             </div>
 
-            {/* Col 5: Ledger & Archive */}
+            {/* Col 5: Post-Edit, JianyingPro Draft & Wrap-Up */}
             <div ref={setColRef(5)} className="space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-teal-500/30 px-1 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-teal-500/20 font-mono text-xs font-bold text-teal-300">
-                    05
-                  </span>
-                  <span className="text-xs font-semibold text-zinc-100">账本回写 &amp; 确权</span>
-                </div>
-                {renderColumnExecutingPill(5) ?? (
-                  <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-xs text-teal-300">
-                    闭环归档
-                  </span>
-                )}
-              </div>
-
-              <div
-                ref={setNodeRef(ARCHIVE_NODE_ID)}
-                onClick={() => onSelectNode(ARCHIVE_NODE_ID)}
-                className={cn('flow-node space-y-3 p-4', nodeStateClass(ARCHIVE_NODE_ID))}
-              >
-                <div className="port-in" style={{ background: '#34d399' }} />
-                {renderNodeLiveBanner(ARCHIVE_NODE_ID)}
-
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Archive className="h-4 w-4 text-teal-300" />
-                  三文件闭环 &amp; 红果确权
-                </div>
-
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
-                    <span className="text-zinc-300">Step 6 账本回写</span>
-                    <span
-                      className={cn(
-                        'font-medium',
-                        step6?.status === 'completed' ? 'text-[#6EE7B7]' : 'text-[#edd08a]'
+              {(() => {
+                const pe = episode.postEdit;
+                const cue = pe?.cueSheet;
+                const film = pe?.finalFilm;
+                const filmPoster = film?.posterUrl && !brokenPosters.has(film.posterUrl) ? film.posterUrl : null;
+                const badgeText = film ? '已出成片' : pe?.draftReady ? '草稿就绪' : '剪映精剪';
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2 border-b border-teal-500/30 px-1 pb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-teal-500/20 font-mono text-xs font-bold text-teal-300">
+                          05
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-100">后期剪辑与成片</span>
+                      </div>
+                      {renderColumnExecutingPill(5) ?? (
+                        <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-xs text-teal-300">
+                          {badgeText}
+                        </span>
                       )}
-                    >
-                      {step6?.status === 'completed' ? '已回写' : '待确认'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
-                    <span className="text-zinc-300">Step 7 确权归档</span>
-                    <span
-                      className={cn(
-                        'font-medium',
-                        episode.episodeArchiveDone ? 'text-[#6EE7B7]' : 'text-zinc-400'
-                      )}
-                    >
-                      {episode.episodeArchiveDone ? '已归档' : '待归档'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
-                    <span className="inline-flex items-center gap-1 text-zinc-300">
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
-                      确权证物
-                    </span>
-                    <span className="font-mono text-zinc-200">
-                      {episode.projectSharedEvidences.length} 份
-                    </span>
-                  </div>
-                </div>
+                    </div>
 
-                {(step6?.status === 'completed' || step7?.status === 'completed') && (
-                  <div className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-2 text-xs text-[#6EE7B7]">
-                    {episode.nextEpisodeId ? '下一集已就绪，点击右侧检视器前往' : '可开启下一集生产'}
-                  </div>
-                )}
-              </div>
+                    <div
+                      ref={setNodeRef(ARCHIVE_NODE_ID)}
+                      onClick={() => onSelectNode(ARCHIVE_NODE_ID)}
+                      onMouseEnter={() => setHoveredNodeId(ARCHIVE_NODE_ID)}
+                      onMouseLeave={() =>
+                        setHoveredNodeId((cur) => (cur === ARCHIVE_NODE_ID ? null : cur))
+                      }
+                      className={cn('flow-node space-y-3 p-4', nodeStateClass(ARCHIVE_NODE_ID))}
+                    >
+                      <div className="port-in" style={{ background: '#34d399' }} />
+                      {renderNodeLiveBanner(ARCHIVE_NODE_ID)}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                          <Scissors className="h-4 w-4 text-teal-300" />
+                          剪映精剪 &amp; 成片定稿
+                        </div>
+                        {cue && (
+                          <span className="rounded bg-teal-500/15 px-1.5 py-0.5 font-mono text-xs text-teal-200">
+                            {cue.totalDurationSec.toFixed(1)}s
+                          </span>
+                        )}
+                      </div>
+
+                      {/* 16:9 Final Film Preview or Draft Ready State */}
+                      <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-white/[0.1] bg-[#0a0b0f]">
+                        {film && filmPoster ? (
+                          <img
+                            src={filmPoster}
+                            alt={`${episode.episodeId} 1080P 成片预览`}
+                            loading="lazy"
+                            onError={() => markBrokenPoster(filmPoster)}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#0f1c1c] via-[#0d1118] to-[#08090c] px-3 text-center">
+                            <Scissors
+                              className={cn(
+                                'h-6 w-6',
+                                film || pe?.draftReady ? 'text-teal-300' : 'text-zinc-500'
+                              )}
+                            />
+                            <span className="mt-1.5 text-xs font-medium text-zinc-200">
+                              {film
+                                ? '1080P 成片已回流片场'
+                                : pe?.draftReady
+                                ? '剪映多轨草稿已入箱'
+                                : '待 AI 预装剪映多轨草稿'}
+                            </span>
+                            <span className="mt-0.5 text-xs text-zinc-400">
+                              {film
+                                ? film.name
+                                : cue
+                                ? `${cue.stats.videoSubclips} 子段 · ${cue.stats.cueMarkers} 处路标`
+                                : `底片就绪 ${pe?.mainVideoReadyCount ?? 0} / ${pe?.mainVideoTotalCount ?? 0}`}
+                            </span>
+                          </div>
+                        )}
+
+                        {film && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/40 bg-black/60 text-white backdrop-blur-sm">
+                              <Play className="ml-0.5 h-4 w-4 fill-white" />
+                            </div>
+                          </div>
+                        )}
+
+                        {film && (
+                          <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-xs font-medium text-teal-200 backdrop-blur-md">
+                            1080P 成片
+                          </span>
+                        )}
+
+                        {film && (pe?.finalFilmVersionCount ?? 0) > 0 && (
+                          <span className="absolute right-2 top-2 rounded border border-[#e2b354]/45 bg-black/75 px-1.5 py-0.5 font-mono text-xs font-semibold text-[#edd08a] backdrop-blur-md">
+                            v{film.activeVersionNo ?? 1}
+                            {(pe?.finalFilmVersionCount ?? 1) > 1 ? ` / ${pe?.finalFilmVersionCount}版` : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
+                          <span className="text-zinc-300">剪映多轨草稿</span>
+                          <span
+                            className={cn(
+                              'font-medium',
+                              pe?.draftReady ? 'text-[#6EE7B7]' : 'text-[#edd08a]'
+                            )}
+                          >
+                            {pe?.draftReady
+                              ? `已就绪 · ${cue?.stats.cueMarkers ?? 0} 路标`
+                              : '待 AI 预装'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
+                          <span className="text-zinc-300">1080P 成片验收</span>
+                          <span
+                            className={cn(
+                              'font-medium',
+                              film ? 'text-[#6EE7B7]' : 'text-zinc-400'
+                            )}
+                          >
+                            {film ? '已回流' : '待剪映导出'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
+                          <span className="inline-flex items-center gap-1 text-zinc-300">
+                            <Archive className="h-3.5 w-3.5 text-teal-300" />
+                            定稿账本 &amp; 确权
+                          </span>
+                          <span
+                            className={cn(
+                              'font-medium',
+                              step6?.status === 'completed' && episode.episodeArchiveDone
+                                ? 'text-[#6EE7B7]'
+                                : step6?.status === 'completed'
+                                ? 'text-teal-300'
+                                : 'text-zinc-400'
+                            )}
+                          >
+                            {step6?.status === 'completed' && episode.episodeArchiveDone
+                              ? '已完结'
+                              : step6?.status === 'completed'
+                              ? '账本已回写'
+                              : '定稿后收尾'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {(step6?.status === 'completed' || step7?.status === 'completed') && (
+                        <div className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-2 text-xs text-[#6EE7B7]">
+                          {episode.nextEpisodeId ? '下一集已就绪，点击右侧检视器前往' : '可开启下一集生产'}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

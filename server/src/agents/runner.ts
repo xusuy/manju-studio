@@ -26,11 +26,14 @@ const stepActions = ['规划本集笑点与节拍','撰写单集卡秒剧本','�
 function selectProfile(taskKind:AgentTaskKind,profileId?:string) {
   const enabled = getProfiles().filter(profile=>profile.enabled===true);
   const image = taskKind==='image_gen';
+  const postEdit = taskKind==='post_edit';
+  const targetRole = postEdit ? 'post_edit' : image ? 'image_gen' : 'primary';
+  const targetRunner = (image || postEdit) ? 'codex' : 'agy';
   const selected = profileId!==undefined ? enabled.find(profile=>profile.id===profileId) :
-    enabled.find(profile=>profile.role===(image ? 'image_gen' : 'primary')) ??
-    enabled.find(profile=>profile.runnerType===(image ? 'codex' : 'agy'));
+    enabled.find(profile=>profile.role===targetRole) ??
+    enabled.find(profile=>profile.runnerType===targetRunner);
   if (!selected) throw new ApiError(400,'UNSUPPORTED_RUNNER',profileId!==undefined ? '指定的执行器不存在或未启用' :
-    `未检测到本机 ${image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
+    `未检测到本机 ${postEdit ? 'Codex 6.3 后期剪辑引擎' : image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
   return selected;
 }
 
@@ -74,12 +77,14 @@ export class Runner {
   }
 
   start(input:StartAgentRunReq) {
-    const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general'} = input;
+    const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general',postEditMode='full'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
     const {targetAssetRelPath,happywanTaskNo} = input;
     const video = taskKind==='video_gen';
+    const postEdit = taskKind==='post_edit';
     requireInput(targetAssetRelPath===undefined || (taskKind==='image_gen' && typeof targetAssetRelPath==='string' && targetAssetRelPath));
-    requireInput(taskKind==='general' || taskKind==='image_gen' || video,'任务类型不合法');
+    requireInput(taskKind==='general' || taskKind==='image_gen' || video || postEdit,'任务类型不合法');
+    requireInput(postEditMode==='full' || postEditMode==='rough_only','后期剪辑模式不合法');
     requireInput(stage && (mode==='dry-run' || mode==='cli') && (userInstruction===undefined || typeof userInstruction==='string'));
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
@@ -92,9 +97,13 @@ export class Runner {
     } else if (epActive.length) {
       throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
     }
-    if (step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
-    if ((step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
-    if (steps[step-1].status==='locked') throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');
+    if (!postEdit && step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
+    if (!postEdit && (step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
+    if (postEdit) {
+      if (!ep.detail.videoClips.length) throw new ApiError(409,'STEP_GATE_BLOCKED','请先在 04B 生成至少一条视频底片后再预装剪映草稿');
+    } else if (steps[step-1].status==='locked') {
+      throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');
+    }
     const asset = targetAssetRelPath ? mediaTarget(projectId,targetAssetRelPath) : undefined;
     requireInput(!asset || asset.image,'重绘只支持图片资产');
     const resource = asset ? 'asset:'+projectId+':'+asset.rel.toLowerCase() :
@@ -104,9 +113,10 @@ export class Runner {
     if (asset && profile) requireInput(profile.runnerType==='codex' && !profile.argsTemplate.some(a=>a.includes('{{outputFile}}')),
       '单资产重绘需要不含步骤输出文件的 Codex 执行器');
     const job = video ? confirmHappywanTask(ep,input) : undefined;
-    if (profile && stage.requiresIsolatedSession) requireIsolatedSession(profile);
+    if (profile && !postEdit && stage.requiresIsolatedSession) requireIsolatedSession(profile);
     const image = taskKind==='image_gen';
-    const engineLabel = video ? 'HappyWan' : profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
+    const engineLabel = video ? 'HappyWan' : postEdit ? (profile ? 'AI 后期剪辑引擎' : 'AI 后期剪辑引擎（演练预览）') :
+      profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
       image ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
     const plan = assembleMount(ep,step,taskKind);
     const runId = randomUUID();
@@ -151,9 +161,24 @@ export class Runner {
         [...missingMap.entries()].map(([ref, sList]) => `${ref}（${sList.join('、')}）`).join('；');
     })() : undefined;
     const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
+    const postEditPlanRel = `${ep.episodeDir}/剪映成片/${episodeId}_剪映编排单.json`;
+    const postEditCueRel = `${ep.episodeDir}/剪映成片/${episodeId}_导剪操作单.json`;
     const prompt = (job ? ['HappyWan 任务 '+happywanTaskNo,job.result.resolution,mode==='dry-run'?'仅本地预检':'已确认估价'] :
       asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
         '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
+      postEdit ? [
+        '你是漫剧后期导剪与剪映草稿预装引擎。目标：帮后期剪辑师在剪映专业版中省掉 80% 机械铺轨与对齐工作，把粗剪微调、音效和 BGM 创作留给剪辑师在剪映里直观完成。',
+        `工作目录：${projectAbs}`,
+        `当前集：${seasonId} ${episodeId}（${episodeKey}），构建模式：${postEditMode === 'rough_only' ? 'rough_only（仅粗剪骨架+备选轨+路标轨）' : 'full（完整 6 轨预装）'}`,
+        '请按以下 3 步顺序执行：',
+        `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}"，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条主视频底片的实测时长、cv2 镜头切点、ASR 语音起止时间、.versions 备选版本、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
+        `2) 结合已挂载的定稿剧本、分镜表、HappyWan提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（字段包含 episodeId, episodeDir, draftName, mode, mainClips[含 preCuts 无损切点 / subclipEffects 混响与死寂静音 / backupPaths], uiOverlays[滤色或绿幕], subtitles[严格用剧本零错字台词对齐 ASR 时间轴], textOverlays[花字+合规标识], ttsClips, roughCutTips, cueMarkers[含 category/assetStem/title/jianyingKeyword]）。`,
+        `3) 在项目根目录运行：python 工具/剪映草稿构建工具.py build "${postEditPlanRel}" --mode ${postEditMode}，自动生成并注册剪映专业版多轨草稿、SRT 字幕备份与《${episodeId}_导剪操作单.json》（${postEditCueRel}）。`,
+        '硬铁律：严禁修改 规则库/ 与 AGENTS.md；禁止删除或覆盖已有剪映草稿（脚本会自动递增 _v2/_v3）；禁止修改剧本/分镜/提示词文档。',
+        ...files,
+        ...plan.extraNotes,
+        userInstruction
+      ] :
       image ? [plan.role,`工作目录：${projectAbs}`,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
       missingAssetNote,
       '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',...files,
@@ -172,8 +197,8 @@ export class Runner {
     const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>
       stream.emit({type:'progress',data:{phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()}});
     const specText = spec === 70 ? '65–70 秒' : `${spec} 秒`;
-    const target = job ? '视频任务 '+happywanTaskNo : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : step === 1 ? `${specText} · 节拍策划` : `${specText} · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
-    const headline = `AI 正在${video ? '生成视频' : image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
+    const target = job ? '视频任务 '+happywanTaskNo : postEdit ? (postEditMode === 'rough_only' ? '预装剪映粗剪骨架草稿' : '预装剪映完整多轨草稿与导剪操作单') : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : step === 1 ? `${specText} · 节拍策划` : `${specText} · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
+    const headline = `AI 正在${video ? '生成视频' : postEdit ? '预装剪映专业版多轨草稿' : image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
     let percent = 32;
     let pendingLine = '';
     let latestLine = '';
@@ -216,8 +241,11 @@ export class Runner {
       const beforeImages = image ? snapshotImageAssets(ep) : undefined;
       if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
       const cli = runCli(ep,step,runId,profile,prompt,output,validating);
-      const details = image ? ['正在核对分镜与已有资产…','正在绘制缺失的视觉母图…','正在按中文规范归档图片…'] :
-        ['正在深度推理与核对剧情连贯性…','正在按规格雕琢分镜与细节…','正在整理结构化产出写入文件…'];
+      const details = postEdit
+        ? ['正在对本集视频底片做帧率/切镜/语音时间轴体检…','正在对齐剧本零错字字幕与路线 A 全息/绿幕叠加…','正在写入剪映专业版多轨草稿与导剪路标操作单…']
+        : image
+        ? ['正在核对分镜与已有资产…','正在绘制缺失的视觉母图…','正在按中文规范归档图片…']
+        : ['正在深度推理与核对剧情连贯性…','正在按规格雕琢分镜与细节…','正在整理结构化产出写入文件…'];
       let tick = 0;
       const timer = setInterval(()=>{
         percent += Math.ceil((86-percent)/10);
@@ -286,7 +314,20 @@ export class Runner {
         record.generatedAssets = generated;
         if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
       }
-      if (!image && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
+      if (postEdit && !abort.signal.aborted && !result.error && result.exitCode===0) {
+        const cuePath = resolveSafeProjectPath(ep.root, postEditCueRel);
+        if (!fs.existsSync(cuePath)) {
+          result.error = `后期剪辑已结束但未生成导剪操作单（${postEditCueRel}）`+(stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
+        } else {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(cuePath, 'utf8').replace(/^\uFEFF/, ''));
+            if (!parsed?.draftName) result.error = '导剪操作单缺少 draftName 字段';
+          } catch {
+            result.error = '导剪操作单 JSON 格式无效';
+          }
+        }
+      }
+      if (!image && !postEdit && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
         const current = getEpisode(projectId,seasonId,episodeId);
         const written = current.files[step-1];
         if (!written.exists || !written.content.trim()) {

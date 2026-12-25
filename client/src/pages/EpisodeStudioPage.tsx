@@ -156,6 +156,7 @@ export const EpisodeStudioPage: React.FC = () => {
       happywanResolution?: '480p' | '720p' | '1080p';
       happywanSeed?: number;
       confirmToken?: string;
+      postEditMode?: 'full' | 'rough_only';
       autoChainQa?: boolean;
       autoChainImages?: boolean;
       keepChain?: boolean;
@@ -1021,6 +1022,15 @@ export const EpisodeStudioPage: React.FC = () => {
               return;
             }
 
+            if (finishedKind === 'post_edit') {
+              pushToast({
+                tone: 'success',
+                title: '剪映多轨草稿已预装完成',
+                description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 可直接打开剪映专业版与右侧操作单`,
+              });
+              return;
+            }
+
             if (finishedKind === 'video_gen' && initialRun.happywanTaskNo) {
               pushToast({
                 tone: 'success',
@@ -1063,6 +1073,7 @@ export const EpisodeStudioPage: React.FC = () => {
       happywanResolution?: '480p' | '720p' | '1080p';
       happywanSeed?: number;
       confirmToken?: string;
+      postEditMode?: 'full' | 'rough_only';
       autoChainQa?: boolean;
       autoChainImages?: boolean;
       keepChain?: boolean;
@@ -1111,6 +1122,7 @@ export const EpisodeStudioPage: React.FC = () => {
           happywanResolution: params.happywanResolution,
           happywanSeed: params.happywanSeed,
           confirmToken: params.confirmToken,
+          postEditMode: params.postEditMode,
         });
         const inferredPromptTask =
           params.step === 5 && params.taskKind !== 'video_gen'

@@ -183,31 +183,34 @@ it('拒绝错误的角色账本，存量异常数据不影响首页和磁盘底�
 });
 it('未配置时自动探测但不写盘，已保存空列表不被覆盖',async()=>{
   const {body:{data}} = await api.get(profiles).expect(200);
-  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['agy','codex']);
+  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['agy','codex','codex']);
   for (const profile of data) expect(profile.enabled).toBe(Boolean(profile.resolvedPath));
   expect(fs.existsSync(path.join(dataRoot,'agent-profiles.json'))).toBe(false);
   await api.put(profiles).send([]).expect(200);
   expect((await api.get(profiles)).body.data).toEqual([]);
 });
-it('重新自动检测持久化 Neon High 与本机 Codex，手动保存保留引擎字段',async()=>{
+it('重新自动检测持久化 Neon High、本机 Codex 生图与 Codex 6.3 后期剪辑，手动保存保留引擎字段',async()=>{
   const {body:{data}} = await api.post(profiles+'/auto-configure').expect(200);
   expect(data).toMatchObject([
     {id:'ai-neon-high',runnerType:'agy',role:'primary',name:'Gemini Neon (High)',modelLabel:'Gemini Neon (High)',
       promptMode:'arg',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','{{prompt}}',
         '--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
-      promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
+      promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
+    {id:'ai-codex-post-edit',runnerType:'codex',role:'post_edit',name:'AI 后期剪辑',modelLabel:'GPT-6.3 Astra',
+      promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ]);
   expect(JSON.parse(fs.readFileSync(path.join(dataRoot,'agent-profiles.json'),'utf8'))).toEqual(data);
   expect((await api.put(profiles).send(data).expect(200)).body.data).toEqual(data);
   expect((await api.get(profiles).expect(200)).body.data).toEqual(data);
-  // 旧版已保存的 file 模板自动平滑升级为 inline arg 模板
-  const legacy = data.map((p:Record<string,unknown>)=>p.id==='ai-neon-high'
+  // 旧版已保存的 2 引擎列表（无 post_edit 且 file 模板）自动平滑升级并补齐后期剪辑引擎
+  const legacy = data.slice(0,2).map((p:Record<string,unknown>)=>p.id==='ai-neon-high'
     ? {...p,promptMode:'file',argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high']}
     : p);
   fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify(legacy));
   const upgraded = (await api.get(profiles).expect(200)).body.data;
   expect(upgraded[0]).toMatchObject({id:'ai-neon-high',promptMode:'arg',argsTemplate:expect.arrayContaining(['{{prompt}}'])});
+  expect(upgraded.some((p:Record<string,unknown>)=>p.id==='ai-codex-post-edit' && p.role==='post_edit')).toBe(true);
 });
 it('拒绝非法引擎字段、危险参数、未知任务类型和未就绪的自动路由',async()=>{
   const profile = {id:'test',name:'测试',runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:false};

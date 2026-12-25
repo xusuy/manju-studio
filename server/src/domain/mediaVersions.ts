@@ -8,7 +8,7 @@ import { list, readFile, sha256 } from './files.js';
 import { syncVoiceMasterFromVideo } from './voiceExtractor.js';
 
 const images = /^(?:共享资产库\/(?:01_角色定妆与三视图|02_核心道具与全息UI母图|03_常驻场景母图)|分季生产\/第\d+季(?:_[^/]+)?\/本季专属资产\/(?:场景母图|客串角色|限定道具))$/;
-const videos = /^分季生产\/第\d+季(?:_[^/]+)?\/分集产出\/第\d+集\/视频底片$/;
+const videos = /^分季生产\/第\d+季(?:_[^/]+)?\/分集产出\/第\d+集\/(?:视频底片|剪映成片)$/;
 const logName = 'HappyWan任务记录.json';
 type Metadata = Record<string,unknown>;
 type Records = Record<string,Metadata>;
