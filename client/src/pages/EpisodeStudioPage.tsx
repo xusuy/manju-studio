@@ -105,6 +105,7 @@ export const EpisodeStudioPage: React.FC = () => {
   const [dryRunPreview, setDryRunPreview] = useState(false);
   const [aiRuns, setAiRuns] = useState<AgentRunRecord[]>([]);
   const [aiActiveRun, setAiActiveRun] = useState<AgentRunRecord | null>(null);
+  const [executingPromptTaskNo, setExecutingPromptTaskNo] = useState<string | null>(null);
   const [aiEvents, setAiEvents] = useState<AgentStreamEvent[]>([]);
   const [aiProgress, setAiProgress] = useState<AgentProgressPayload | null>(null);
   const [aiStreaming, setAiStreaming] = useState(false);
@@ -636,6 +637,11 @@ export const EpisodeStudioPage: React.FC = () => {
           happywanSeed: params.happywanSeed,
           confirmToken: params.confirmToken,
         });
+        const inferredPromptTask =
+          params.step === 5 && params.taskKind !== 'video_gen'
+            ? params.userInstruction?.match(/任务\s*(\d{2})/)?.[1] ?? null
+            : null;
+        setExecutingPromptTaskNo(inferredPromptTask);
         setAiRuns((prev) => [record, ...prev.filter((r) => r.runId !== record.runId)]);
         setInspectorOpen(true);
         attachRunStream(record.runId, record);
@@ -1175,6 +1181,10 @@ export const EpisodeStudioPage: React.FC = () => {
                 ? `${aiProgress.headline} · ${runningElapsedLabel}`
                 : undefined
             }
+            aiActiveRun={aiActiveRun}
+            aiProgress={aiProgress}
+            executingElapsedLabel={runningElapsedLabel}
+            executingPromptTaskNo={executingPromptTaskNo}
             onOpenAiTab={() => {
               setInspectorTab('ai');
               setInspectorOpen(true);

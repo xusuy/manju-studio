@@ -1,4 +1,5 @@
 import type {
+  AgentRunRecord,
   HappyWanTaskItem,
   MediaAssetItem,
   ProjectAssetsPayload,
@@ -283,4 +284,161 @@ export function findAssetByNameOrUrl(
     if (match) return match;
   }
   return undefined;
+}
+
+export interface ExecutingCanvasTarget {
+  nodeIds: Set<string>;
+  columnIndex: number;
+  columnBannerOnly: boolean;
+  primaryScrollNodeId: string | null;
+  actionLabel: string;
+  columnBadgeText: string;
+}
+
+export function resolveExecutingCanvasTarget(
+  run: AgentRunRecord | null,
+  shots: StoryboardShotItem[],
+  tasks: HappyWanTaskItem[],
+  executingPromptTaskNo?: string | null
+): ExecutingCanvasTarget | null {
+  if (!run) return null;
+
+  if (run.step === 1) {
+    return {
+      nodeIds: new Set([BEAT_NODE_ID]),
+      columnIndex: 0,
+      columnBannerOnly: false,
+      primaryScrollNodeId: BEAT_NODE_ID,
+      actionLabel: 'AI 策划节拍中',
+      columnBadgeText: '策划中',
+    };
+  }
+
+  if (run.step === 2) {
+    return {
+      nodeIds: new Set([SCRIPT_QA_NODE_ID]),
+      columnIndex: 1,
+      columnBannerOnly: false,
+      primaryScrollNodeId: SCRIPT_QA_NODE_ID,
+      actionLabel: 'AI 撰写剧本中',
+      columnBadgeText: '撰稿中',
+    };
+  }
+
+  if (run.step === 3) {
+    return {
+      nodeIds: new Set([SCRIPT_QA_NODE_ID]),
+      columnIndex: 1,
+      columnBannerOnly: false,
+      primaryScrollNodeId: SCRIPT_QA_NODE_ID,
+      actionLabel: 'AI 独立质检中',
+      columnBadgeText: '质检中',
+    };
+  }
+
+  if (run.step === 4) {
+    if (run.taskKind === 'image_gen') {
+      const targetBase = run.targetAssetRelPath
+        ? run.targetAssetRelPath.split('/').at(-1)?.replace(/\.[^.]+$/, '') ?? ''
+        : '';
+      const matchedShotIds = new Set<string>();
+      for (const s of shots) {
+        const hit = targetBase
+          ? s.resolvedAssets.some((a) => {
+              const nameBase = (a.name ?? '').replace(/\.[^.]+$/, '');
+              return (
+                (nameBase && (nameBase === targetBase || nameBase.includes(targetBase))) ||
+                (a.url && decodeURIComponent(a.url).includes(targetBase))
+              );
+            })
+          : s.resolvedAssets.some((a) => !a.existsOnDisk);
+        if (hit) matchedShotIds.add(shotNodeId(s.shotNo));
+      }
+      const firstId = matchedShotIds.values().next().value ?? (shots.length === 0 ? EMPTY_SHOT_NODE_ID : null);
+      return {
+        nodeIds: matchedShotIds,
+        columnIndex: 2,
+        columnBannerOnly: matchedShotIds.size === 0,
+        primaryScrollNodeId: firstId,
+        actionLabel: targetBase ? `Codex 重绘 ${targetBase}` : 'Codex 补齐缺失资产中',
+        columnBadgeText: targetBase ? '重绘资产' : '补齐缺图',
+      };
+    }
+
+    if (shots.length === 0) {
+      return {
+        nodeIds: new Set([EMPTY_SHOT_NODE_ID]),
+        columnIndex: 2,
+        columnBannerOnly: false,
+        primaryScrollNodeId: EMPTY_SHOT_NODE_ID,
+        actionLabel: 'AI 拆解分镜中',
+        columnBadgeText: '拆镜中',
+      };
+    }
+
+    return {
+      nodeIds: new Set<string>(),
+      columnIndex: 2,
+      columnBannerOnly: true,
+      primaryScrollNodeId: shotNodeId(shots[0].shotNo),
+      actionLabel: 'AI 重新拆解分镜中',
+      columnBadgeText: '重拆中',
+    };
+  }
+
+  if (run.step === 5) {
+    if (run.taskKind === 'video_gen' && run.happywanTaskNo) {
+      const vId = videoNodeId(run.happywanTaskNo);
+      return {
+        nodeIds: new Set([vId]),
+        columnIndex: 4,
+        columnBannerOnly: false,
+        primaryScrollNodeId: vId,
+        actionLabel: `HappyWan 渲染任务 ${run.happywanTaskNo}`,
+        columnBadgeText: `任务${run.happywanTaskNo}`,
+      };
+    }
+
+    const promptTaskNo = run.happywanTaskNo || executingPromptTaskNo || null;
+    if (promptTaskNo && tasks.some((t) => t.taskNo === promptTaskNo)) {
+      const pId = promptNodeId(promptTaskNo);
+      return {
+        nodeIds: new Set([pId]),
+        columnIndex: 3,
+        columnBannerOnly: false,
+        primaryScrollNodeId: pId,
+        actionLabel: `AI 重编译任务 ${promptTaskNo}`,
+        columnBadgeText: `任务${promptTaskNo}`,
+      };
+    }
+
+    if (tasks.length === 0) {
+      return {
+        nodeIds: new Set([EMPTY_PROMPT_NODE_ID]),
+        columnIndex: 3,
+        columnBannerOnly: false,
+        primaryScrollNodeId: EMPTY_PROMPT_NODE_ID,
+        actionLabel: 'AI 编译视频提示词中',
+        columnBadgeText: '编译中',
+      };
+    }
+
+    return {
+      nodeIds: new Set<string>(),
+      columnIndex: 3,
+      columnBannerOnly: true,
+      primaryScrollNodeId: promptNodeId(tasks[0].taskNo),
+      actionLabel: 'AI 重新编译视频提示词中',
+      columnBadgeText: '重编译中',
+    };
+  }
+
+  return {
+    nodeIds: new Set([ARCHIVE_NODE_ID]),
+    columnIndex: 5,
+    columnBannerOnly: false,
+    primaryScrollNodeId: ARCHIVE_NODE_ID,
+    actionLabel: run.step === 6 ? 'AI 回写三文件账本中' : 'AI 核验确权归档中',
+    columnBadgeText: run.step === 6 ? '回写中' : '归档中',
+  };
 }

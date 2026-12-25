@@ -8,6 +8,7 @@ import {
   FileCheck2,
   Film,
   Layers,
+  Loader2,
   Minus,
   Play,
   Plus,
@@ -15,9 +16,12 @@ import {
   ShieldCheck,
   Sparkles,
   X,
+  XCircle,
 } from 'lucide-react';
 import { SCRIPT_SPEC_LABELS } from '@manju/shared';
 import type {
+  AgentProgressPayload,
+  AgentRunRecord,
   EpisodeDetail,
   HappyWanTaskItem,
   HappyWanValidationReport,
@@ -33,10 +37,12 @@ import {
   SCRIPT_QA_NODE_ID,
   buildGraphEdges,
   computeLineage,
+  getNodeColIndex,
   getNodeDisplayLabel,
   getShotPosterInfo,
   normalizeShotNo,
   promptNodeId,
+  resolveExecutingCanvasTarget,
   resolveTaskShots,
   shotNodeId,
   videoNodeId,
@@ -47,6 +53,7 @@ interface WirePath {
   d: string;
   color: string;
   active: boolean;
+  executing: boolean;
   dimmed: boolean;
 }
 
@@ -65,6 +72,10 @@ interface PipelineCanvasViewProps {
   mappingPreview?: { taskNo: string; shotNos: string[] } | null;
   agentRunning?: boolean;
   agentProgressText?: string;
+  aiActiveRun?: AgentRunRecord | null;
+  aiProgress?: AgentProgressPayload | null;
+  executingElapsedLabel?: string;
+  executingPromptTaskNo?: string | null;
   onOpenAiTab?: () => void;
 }
 
@@ -87,17 +98,29 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   mappingPreview,
   agentRunning,
   agentProgressText,
+  aiActiveRun = null,
+  aiProgress = null,
+  executingElapsedLabel = '',
+  executingPromptTaskNo = null,
   onOpenAiTab,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
   const nodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const colRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const lastAutoScrolledRunRef = useRef<string | null>(null);
+  const prevRunningRunRef = useRef<string | null>(null);
 
   const [zoom, setZoom] = useState(0.85);
   const [wires, setWires] = useState<WirePath[]>([]);
   const [svgSize, setSvgSize] = useState({ width: WORLD_WIDTH, height: 960 });
   const [brokenPosters, setBrokenPosters] = useState<Set<string>>(new Set());
+  const [recentOutcome, setRecentOutcome] = useState<{
+    runId: string;
+    status: 'completed' | 'failed';
+    nodeIds: Set<string>;
+    columnIndex: number;
+  } | null>(null);
 
   // Panning state
   const panRef = useRef<{ active: boolean; startX: number; startY: number; scrollLeft: number; scrollTop: number }>({
@@ -155,6 +178,89 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     []
   );
 
+  const executingTarget = useMemo(
+    () =>
+      agentRunning && aiActiveRun
+        ? resolveExecutingCanvasTarget(aiActiveRun, shots, tasks, executingPromptTaskNo)
+        : null,
+    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo]
+  );
+
+  const executingPercent = Math.max(4, Math.min(99, Math.round(aiProgress?.percent ?? 8)));
+
+  // Track completion/failure flash when an active run transitions to done
+  useEffect(() => {
+    if (agentRunning && aiActiveRun) {
+      prevRunningRunRef.current = aiActiveRun.runId;
+      setRecentOutcome(null);
+      return;
+    }
+    if (
+      !agentRunning &&
+      aiActiveRun &&
+      prevRunningRunRef.current === aiActiveRun.runId &&
+      (aiActiveRun.status === 'completed' || aiActiveRun.status === 'failed')
+    ) {
+      prevRunningRunRef.current = null;
+      const target = resolveExecutingCanvasTarget(aiActiveRun, shots, tasks, executingPromptTaskNo);
+      if (!target) return;
+      const runId = aiActiveRun.runId;
+      const status = aiActiveRun.status;
+      setRecentOutcome({
+        runId,
+        status,
+        nodeIds: target.nodeIds,
+        columnIndex: target.columnIndex,
+      });
+      if (status === 'completed') {
+        const timer = window.setTimeout(() => {
+          setRecentOutcome((cur) => (cur?.runId === runId ? null : cur));
+        }, 2500);
+        return () => window.clearTimeout(timer);
+      }
+    }
+  }, [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo]);
+
+  // Smoothly scroll viewport to center a specific canvas node (or fall back to its column)
+  const scrollToCanvasTarget = useCallback((nodeId: string | null, colIndex?: number) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const nodeEl = nodeId ? nodeRefs.current.get(nodeId) : undefined;
+    if (nodeEl) {
+      const vpRect = vp.getBoundingClientRect();
+      const nRect = nodeEl.getBoundingClientRect();
+      const targetLeft =
+        vp.scrollLeft + (nRect.left - vpRect.left) - Math.max(48, (vp.clientWidth - nRect.width) / 2);
+      const targetTop =
+        vp.scrollTop + (nRect.top - vpRect.top) - Math.max(48, (vp.clientHeight - nRect.height) / 2);
+      vp.scrollTo({
+        left: Math.max(0, targetLeft),
+        top: Math.max(0, targetTop),
+        behavior: 'smooth',
+      });
+      return;
+    }
+    if (colIndex !== undefined) {
+      const colEl = colRefs.current.get(colIndex);
+      if (!colEl) return;
+      const vpRect = vp.getBoundingClientRect();
+      const colRect = colEl.getBoundingClientRect();
+      const targetLeft = vp.scrollLeft + (colRect.left - vpRect.left) - 48;
+      vp.scrollTo({ left: Math.max(0, targetLeft), top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  // Auto-scroll smoothly into view when a new AI run starts
+  useEffect(() => {
+    if (!agentRunning || !aiActiveRun || !executingTarget) return;
+    if (lastAutoScrolledRunRef.current === aiActiveRun.runId) return;
+    lastAutoScrolledRunRef.current = aiActiveRun.runId;
+    const raf = requestAnimationFrame(() => {
+      scrollToCanvasTarget(executingTarget.primaryScrollNodeId, executingTarget.columnIndex);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [agentRunning, aiActiveRun, executingTarget, scrollToCanvasTarget]);
+
   // Measure node positions inside unscaled world coordinates to draw smooth cubic Bezier wires
   const recomputeWires = useCallback(() => {
     const worldEl = worldRef.current;
@@ -183,15 +289,22 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       const dx = Math.max(46, Math.abs(x2 - x1) * 0.48);
       const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
+      const executing = Boolean(
+        executingTarget &&
+          (executingTarget.nodeIds.has(edge.to) ||
+            (executingTarget.columnBannerOnly &&
+              getNodeColIndex(edge.to) === executingTarget.columnIndex))
+      );
       const hasSelection = Boolean(selectedNodeId);
       const active = hasSelection && lineage.relatedEdges.has(edge.id);
-      const dimmed = hasSelection && !active;
+      const dimmed = hasSelection && !active && !executing;
 
       nextWires.push({
         id: edge.id,
         d,
         color: edge.color,
         active,
+        executing,
         dimmed,
       });
     }
@@ -205,6 +318,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           a.d !== b.d ||
           a.color !== b.color ||
           a.active !== b.active ||
+          a.executing !== b.executing ||
           a.dimmed !== b.dimmed
         ) {
           return nextWires;
@@ -212,12 +326,12 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       }
       return prev;
     });
-  }, [edges, zoom, selectedNodeId, lineage.relatedEdges]);
+  }, [edges, zoom, selectedNodeId, lineage.relatedEdges, executingTarget]);
 
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(() => recomputeWires());
     return () => cancelAnimationFrame(raf);
-  }, [recomputeWires, shots.length, tasks.length, mappingPreview]);
+  }, [recomputeWires, shots.length, tasks.length, mappingPreview, agentRunning, recentOutcome]);
 
   useEffect(() => {
     const worldEl = worldRef.current;
@@ -295,10 +409,131 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     step1?.gateStatus === 'approved' || step1?.gateStatus === 'legacy_inferred';
 
   const nodeStateClass = (id: string) => {
-    if (!selectedNodeId) return '';
-    if (selectedNodeId === id) return 'is-selected';
-    if (lineage.relatedNodes.has(id)) return 'is-lineage';
-    return 'is-dimmed';
+    const classes: string[] = [];
+    const isExec = Boolean(executingTarget?.nodeIds.has(id));
+    const isCompletedFlash = Boolean(
+      recentOutcome?.status === 'completed' && recentOutcome.nodeIds.has(id)
+    );
+    const isFailedFlash = Boolean(
+      recentOutcome?.status === 'failed' && recentOutcome.nodeIds.has(id)
+    );
+
+    if (isExec) {
+      classes.push('is-executing');
+    } else if (isCompletedFlash) {
+      classes.push('is-just-completed');
+    } else if (isFailedFlash) {
+      classes.push('is-just-failed');
+    }
+
+    if (selectedNodeId) {
+      if (selectedNodeId === id) classes.push('is-selected');
+      else if (lineage.relatedNodes.has(id)) classes.push('is-lineage');
+      else if (!isExec && !isCompletedFlash && !isFailedFlash) classes.push('is-dimmed');
+    }
+    return classes.join(' ');
+  };
+
+  const renderNodeLiveBanner = (id: string) => {
+    if (executingTarget?.nodeIds.has(id)) {
+      return (
+        <div className="mb-3 overflow-hidden rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/10">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#f6dfa2]">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e2b354]" />
+              <span className="truncate">{executingTarget.actionLabel}</span>
+            </span>
+            <span className="shrink-0 font-mono tabular-nums text-[#edd08a]">
+              {executingPercent}%{executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}
+            </span>
+          </div>
+          <div className="h-[2px] w-full bg-white/[0.08]">
+            <div
+              className="executing-bar-shimmer h-full transition-all duration-300"
+              style={{ width: `${executingPercent}%` }}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (recentOutcome?.status === 'completed' && recentOutcome.nodeIds.has(id)) {
+      return (
+        <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-[#34D399]/35 bg-[#34D399]/10 px-2.5 py-1 text-xs font-medium text-[#6EE7B7]">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>AI 已生成完成</span>
+        </div>
+      );
+    }
+
+    if (recentOutcome?.status === 'failed' && recentOutcome.nodeIds.has(id)) {
+      return (
+        <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-xs font-medium text-[#FCA5A5]">
+          <span className="flex items-center gap-1.5">
+            <XCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>上次执行失败</span>
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenAiTab?.();
+            }}
+            className="underline hover:text-white"
+          >
+            看日志
+          </button>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const renderColumnExecutingPill = (colIndex: number) => {
+    if (!executingTarget || executingTarget.columnIndex !== colIndex) return null;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          scrollToCanvasTarget(executingTarget.primaryScrollNodeId, colIndex);
+          if (executingTarget.primaryScrollNodeId) {
+            onSelectNode(executingTarget.primaryScrollNodeId);
+          }
+        }}
+        title="点击居中定位正在执行的节点"
+        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/55 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-semibold text-[#f6dfa2] transition hover:bg-[#e2b354]/25"
+      >
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#e2b354]" />
+        <span>{executingTarget.columnBadgeText}</span>
+      </button>
+    );
+  };
+
+  const renderColumnWideProgress = (colIndex: number) => {
+    if (!executingTarget || !executingTarget.columnBannerOnly || executingTarget.columnIndex !== colIndex) {
+      return null;
+    }
+    return (
+      <div className="overflow-hidden rounded-xl border border-[#e2b354]/50 bg-[#e2b354]/10 shadow-[0_0_24px_-6px_rgba(226,179,84,0.35)]">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#f6dfa2]">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e2b354]" />
+            <span className="truncate">{executingTarget.actionLabel}</span>
+          </span>
+          <span className="shrink-0 font-mono tabular-nums text-[#edd08a]">
+            {executingPercent}%{executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}
+          </span>
+        </div>
+        <div className="h-[2px] w-full bg-white/[0.08]">
+          <div
+            className="executing-bar-shimmer h-full transition-all duration-300"
+            style={{ width: `${executingPercent}%` }}
+          />
+        </div>
+      </div>
+    );
   };
 
   const markBrokenPoster = (url: string) => {
@@ -385,11 +620,24 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           {agentRunning && (
             <button
               type="button"
-              onClick={onOpenAiTab}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/14 px-2.5 py-1 text-xs font-medium text-[#edd08a] transition hover:bg-[#e2b354]/22"
+              onClick={() => {
+                if (executingTarget) {
+                  scrollToCanvasTarget(
+                    executingTarget.primaryScrollNodeId,
+                    executingTarget.columnIndex
+                  );
+                }
+                onOpenAiTab?.();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/15 px-2.5 py-1 text-xs font-medium text-[#edd08a] transition hover:bg-[#e2b354]/25"
+              title="定位正在执行的画布框并查看 AI 进度"
             >
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
-              <span className="max-w-[160px] truncate">{agentProgressText || 'AI 运行中…'}</span>
+              <span className="max-w-[190px] truncate">
+                {executingTarget
+                  ? `${executingTarget.actionLabel}${executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}`
+                  : agentProgressText || 'AI 运行中…'}
+              </span>
             </button>
           )}
 
@@ -452,11 +700,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 key={w.id}
                 d={w.d}
                 fill="none"
-                stroke={w.active ? w.color : w.color}
-                strokeOpacity={w.active ? 0.95 : w.dimmed ? 0.1 : 0.34}
-                strokeWidth={w.active ? 2.6 : 1.7}
+                stroke={w.executing ? '#e2b354' : w.color}
+                strokeOpacity={w.executing ? 0.96 : w.active ? 0.95 : w.dimmed ? 0.1 : 0.34}
+                strokeWidth={w.executing ? 2.8 : w.active ? 2.6 : 1.7}
                 strokeLinecap="round"
-                className={w.active ? 'wire-active' : undefined}
+                className={w.executing ? 'wire-executing' : w.active ? 'wire-active' : undefined}
               />
             ))}
           </svg>
@@ -468,16 +716,18 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           >
             {/* Col 0: Beat */}
             <div ref={setColRef(0)} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-[#e2b354]/25 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-[#e2b354]/25 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[#e2b354]/20 font-mono text-xs font-bold text-[#e2b354]">
                     01
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">节拍策划</span>
                 </div>
-                <span className="rounded bg-[#e2b354]/15 px-1.5 py-0.5 text-xs text-[#e2b354]">
-                  AI生成+拍板
-                </span>
+                {renderColumnExecutingPill(0) ?? (
+                  <span className="rounded bg-[#e2b354]/15 px-1.5 py-0.5 text-xs text-[#e2b354]">
+                    AI生成+拍板
+                  </span>
+                )}
               </div>
 
               <div
@@ -486,6 +736,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 className={cn('flow-node p-4', nodeStateClass(BEAT_NODE_ID))}
               >
                 <div className="port-out" style={{ background: '#e2b354' }} />
+                {renderNodeLiveBanner(BEAT_NODE_ID)}
                 <div className="flex items-center justify-between gap-2">
                   <span className="rounded border border-[#e2b354]/30 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-medium text-[#e2b354]">
                     AI 自动节拍
@@ -523,16 +774,18 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 1: Script x QA Fusion */}
             <div ref={setColRef(1)} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-purple-500/25 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-purple-500/25 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-purple-500/20 font-mono text-xs font-bold text-purple-300">
                     02
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">剧本×独立质检</span>
                 </div>
-                <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-xs text-purple-300">
-                  编审分离
-                </span>
+                {renderColumnExecutingPill(1) ?? (
+                  <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-xs text-purple-300">
+                    编审分离
+                  </span>
+                )}
               </div>
 
               <div
@@ -542,6 +795,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               >
                 <div className="port-in" style={{ background: '#e2b354' }} />
                 <div className="port-out" style={{ background: '#a855f7' }} />
+                {renderNodeLiveBanner(SCRIPT_QA_NODE_ID)}
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/12 px-2 py-0.5 text-xs font-medium text-purple-300">
@@ -638,17 +892,21 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 2: Storyboard Shots */}
             <div ref={setColRef(2)} className="space-y-3.5">
-              <div className="flex items-center justify-between border-b border-sky-500/25 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-sky-500/25 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sky-500/20 font-mono text-xs font-bold text-sky-300">
                     03
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">AI 分镜拆解</span>
                 </div>
-                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-300">
-                  {shots.length} 镜
-                </span>
+                {renderColumnExecutingPill(2) ?? (
+                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-300">
+                    {shots.length} 镜
+                  </span>
+                )}
               </div>
+
+              {renderColumnWideProgress(2)}
 
               {shots.length === 0 ? (
                 <div
@@ -661,6 +919,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 >
                   <div className="port-in" style={{ background: '#a855f7' }} />
                   <div className="port-out" style={{ background: '#38bdf8' }} />
+                  {renderNodeLiveBanner(EMPTY_SHOT_NODE_ID)}
                   <Clapperboard className="mx-auto h-7 w-7 text-sky-300/70" />
                   <div className="mt-2.5 text-sm font-semibold text-zinc-100">尚未生成分镜</div>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-400">
@@ -685,6 +944,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                     >
                       <div className="port-in" style={{ background: '#a855f7' }} />
                       <div className="port-out" style={{ background: '#38bdf8' }} />
+                      {renderNodeLiveBanner(id)}
 
                       {/* Video frame poster OR refined dark-gold placeholder (NEVER static character image) */}
                       <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#0a0b0f]">
@@ -752,19 +1012,23 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 3: HappyWan Prompts */}
             <div ref={setColRef(3)} className="space-y-5">
-              <div className="flex items-center justify-between border-b border-amber-500/30 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-amber-500/20 font-mono text-xs font-bold text-amber-300">
                     04A
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">视频提示词编译</span>
                 </div>
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
-                  {happywanReport
-                    ? `${happywanReport.gates.filter((g) => g.status === 'pass').length}/8 门禁`
-                    : '8项门禁'}
-                </span>
+                {renderColumnExecutingPill(3) ?? (
+                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
+                    {happywanReport
+                      ? `${happywanReport.gates.filter((g) => g.status === 'pass').length}/8 门禁`
+                      : '8项门禁'}
+                  </span>
+                )}
               </div>
+
+              {renderColumnWideProgress(3)}
 
               {tasks.length === 0 ? (
                 <div
@@ -777,6 +1041,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 >
                   <div className="port-in" style={{ background: '#38bdf8' }} />
                   <div className="port-out" style={{ background: '#f59e0b' }} />
+                  {renderNodeLiveBanner(EMPTY_PROMPT_NODE_ID)}
                   <Sparkles className="mx-auto h-7 w-7 text-amber-300/70" />
                   <div className="mt-2.5 text-sm font-semibold text-zinc-100">尚未编译视频提示词</div>
                   <p className="mt-1 text-xs leading-relaxed text-zinc-400">
@@ -810,6 +1075,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                         className="port-out"
                         style={{ background: task.isSkip ? '#71717a' : '#f59e0b' }}
                       />
+                      {renderNodeLiveBanner(id)}
 
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-bold text-white">
@@ -871,16 +1137,18 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 4: AI Video Clips */}
             <div ref={setColRef(4)} className="space-y-5">
-              <div className="flex items-center justify-between border-b border-emerald-500/30 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-emerald-500/30 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/20 font-mono text-xs font-bold text-emerald-300">
                     04B
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">AI 视频成片</span>
                 </div>
-                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
-                  {videoTasks.filter((t) => Boolean(t.videoUrl)).length}/{videoTasks.length} 已生成
-                </span>
+                {renderColumnExecutingPill(4) ?? (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
+                    {videoTasks.filter((t) => Boolean(t.videoUrl)).length}/{videoTasks.length} 已生成
+                  </span>
+                )}
               </div>
 
               {videoTasks.length === 0 ? (
@@ -911,6 +1179,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                     >
                       <div className="port-in" style={{ background: '#f59e0b' }} />
                       <div className="port-out" style={{ background: '#34d399' }} />
+                      {renderNodeLiveBanner(id)}
 
                       <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-white/[0.1] bg-[#0a0b0f]">
                         {hasVideo && showPoster ? (
@@ -987,16 +1256,18 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 5: Ledger & Archive */}
             <div ref={setColRef(5)} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-teal-500/30 px-1 pb-2">
+              <div className="flex items-center justify-between gap-2 border-b border-teal-500/30 px-1 pb-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-md bg-teal-500/20 font-mono text-xs font-bold text-teal-300">
                     05
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">账本回写 &amp; 确权</span>
                 </div>
-                <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-xs text-teal-300">
-                  闭环归档
-                </span>
+                {renderColumnExecutingPill(5) ?? (
+                  <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-xs text-teal-300">
+                    闭环归档
+                  </span>
+                )}
               </div>
 
               <div
@@ -1005,6 +1276,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 className={cn('flow-node space-y-3 p-4', nodeStateClass(ARCHIVE_NODE_ID))}
               >
                 <div className="port-in" style={{ background: '#34d399' }} />
+                {renderNodeLiveBanner(ARCHIVE_NODE_ID)}
 
                 <div className="flex items-center gap-2 text-sm font-semibold text-white">
                   <Archive className="h-4 w-4 text-teal-300" />
