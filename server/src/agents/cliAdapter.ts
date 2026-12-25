@@ -49,7 +49,7 @@ export function buildAutoProfiles():AgentProfile[] {
   return [
     {id:'ai-neon-high',name:'Gemini Neon (High)',runnerType:'agy',role:'primary',modelLabel:'Gemini Neon (High)',
       autoConfigured:true,resolvedPath:agyPath,enabled:Boolean(agyPath),promptMode:'arg',timeoutSec:900,
-      argsTemplate:['-p','{{prompt}}','--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
+      argsTemplate:['-p','{{prompt}}','--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
       argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
@@ -128,6 +128,9 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
     '{{outputFile}}':resolveSafeProjectPath(ep.root,ep.files[step-1].relPath,{forWrite:true})
   };
   const args = checked.argsTemplate.map(a=>a.replace(/\{\{\w+\}\}/g,key=>values[key as keyof typeof values]));
+  if (checked.runnerType==='agy' && !args.includes('--disable-slash-commands')) {
+    args.push('--disable-slash-commands');
+  }
   if (checked.runnerType==='agy' && checked.promptMode==='file' && !args.includes('--add-dir')) {
     args.push('--add-dir',DATA_ROOT);
   }

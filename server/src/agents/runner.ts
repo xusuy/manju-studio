@@ -155,7 +155,7 @@ export class Runner {
       userInstruction] : [stage.role,...(step <= 2 ? [] : [stage.description]),
       `工作目录：${projectAbs}`,
       '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
-      '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等，无交互模式下终端命令会被直接拦截导致任务失败）；严禁改写规则库与 AGENTS.md。',
+      '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
       ...files,...plan.extraNotes,step2FormatNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};

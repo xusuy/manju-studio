@@ -194,7 +194,7 @@ it('重新自动检测持久化 Neon High 与本机 Codex，手动保存保留�
   expect(data).toMatchObject([
     {id:'ai-neon-high',runnerType:'agy',role:'primary',name:'Gemini Neon (High)',modelLabel:'Gemini Neon (High)',
       promptMode:'arg',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','{{prompt}}',
-        '--model','gemini-4-neon-high','--mode','accept-edits','--print-timeout','15m']},
+        '--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
       promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ]);
