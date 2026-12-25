@@ -97,7 +97,11 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       const line = expected[dialogueIndex++];
       chars += countChars(quote[1]);
       if (!line || line.text !== quote[1]) fail(7,prefix+'与定稿台词不一致：'+quote[1]);
-      if (line && !voices.some(a => a.fileName.includes(line.speaker))) fail(5,prefix+'缺少说话人音色绑定');
+      if (line && !voices.some(a => a.fileName.includes(line.speaker))) {
+        const voiceOnDisk = assets.some(a => a.category === 'voice' && a.name.includes(line.speaker));
+        if (voiceOnDisk) fail(5,prefix+'已有音色母带但缺少说话人音色绑定：'+line.speaker);
+        else if (!audioOn) fail(5,prefix+'首次开声直出音色时必须开启音轨：'+line.speaker);
+      }
       const before = design.slice(0,quote.index).split('\n').at(-1)!;
       const span = before.match(/([\d.]+)\s*[–—-]\s*([\d.]+)秒/);
       if (span && countChars(quote[1]) > 10*(+span[2]- +span[1])) fail(7,prefix+'单句超出发声窗口');

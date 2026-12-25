@@ -110,3 +110,14 @@ it('缺图独立判错，明确开启混响与零混响区别处理',()=>{
   for (const phrase of ['零混响','无混响','切断混响','关闭混响']) expect(result(phrase).gates[4].status).toBe('pass');
   expect(result('开启宏大殿堂混响').gates[4].status).toBe('fail');
 });
+
+it('人物首次开声无磁盘音色母带时免传参考音频通过，已有母带漏绑则拦截',()=>{
+  const task = '### 任务 06｜对应镜号：[镜06]\n自定义时长 5 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png\n'+
+    '```text\n【概要】\n【参考素材绑定】\n@图片1\n【整体设定】\n3D非真人，保留环境声。\n【分镜设计】\n青年男声零混响说出：「核实身份。」\n```';
+  const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
+  const scene = {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'};
+  const voice = {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,mtime:'',ext:'.wav'};
+  expect(validateHappywan(task,[scene],lines,[],[]).gates[4].status).toBe('pass');
+  expect(validateHappywan(task.replace('音轨 开启','音轨 关闭'),[scene],lines,[],[]).gates[4].status).toBe('fail');
+  expect(validateHappywan(task,[scene,voice],lines,[],[]).gates[4].status).toBe('fail');
+});

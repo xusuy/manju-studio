@@ -54,7 +54,11 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
       '，注意每 2–'+mode.maxConsecutiveDialogueWarn+' 句穿插 △ 3D 动作/微表情防站桩';
     extraNotes.push(`当前剧作规格：${specShort} · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
   }
-  if (step === 5) extraNotes.push('磁盘资产与音色清单',...ep.assets.map(a=>a.relPath));
+  if (step === 5) extraNotes.push(
+    '音色规则：仅对磁盘「共享资产库/04_角色音色母带/」中已存在的音色母带挂载 @音频N；若人物首次开声且磁盘尚无对应音色母带，不上传参考音频、不写 @音频N，保持音轨开启并在分镜中用文字声线画像由视频模型直出零混响干声。',
+    '磁盘资产与音色清单',
+    ...ep.assets.map(a=>a.relPath)
+  );
   return {...context,title:step === 1 && rhythmMode !== 'four_beat' ? '选单元与本集节拍' : title,
     role,outputRelPath:ep.files[step-1].relPath,extraNotes};
 }

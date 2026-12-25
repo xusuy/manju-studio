@@ -78,8 +78,8 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     expect(data.gates.map((g:{status:string})=>g.status)).toEqual(['pass','warn','pass','pass','pass','pass','pass','pass']);
     expect(data.structureChecks).toHaveLength(18);
     expect(data.assetReadiness).toEqual({status:'partial',missingImages:[],missingVoices:[
-      {fileName:'音色_陈长生.wav',affectedTasks:['06','08','11','17','18']},
-      {fileName:'音色_顾剑心.wav',affectedTasks:['16','18']}]});
+      {fileName:'音色_陈长生.wav',affectedTasks:['08','11','17','18']},
+      {fileName:'音色_顾剑心.wav',affectedTasks:['18']}]});
     expect(data.tasks[2].videoUrl).toBeTruthy();
     expect(data.tasks[4].videoUrl).toBeTruthy();
   });
