@@ -1,4 +1,5 @@
 import type {
+  AgentProgressPayload,
   AgentRunRecord,
   EpisodeDetail,
   HappyWanTaskItem,
@@ -6,6 +7,11 @@ import type {
   ProjectAssetsPayload,
   StoryboardShotItem,
 } from '@manju/shared';
+
+export interface LiveRunEntry {
+  run: AgentRunRecord;
+  progress: AgentProgressPayload | null;
+}
 
 export type MainViewMode = 'canvas' | 'script-qa';
 

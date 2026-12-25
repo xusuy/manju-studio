@@ -43,6 +43,7 @@ import {
   resolveDefaultFocusNodeId,
   shotNodeId,
   type InspectorTab,
+  type LiveRunEntry,
   type MainViewMode,
   type ScriptQaChainStage,
   type StoryboardChainStage,
@@ -114,6 +115,7 @@ export const EpisodeStudioPage: React.FC = () => {
   const [dryRunPreview, setDryRunPreview] = useState(false);
   const [aiRuns, setAiRuns] = useState<AgentRunRecord[]>([]);
   const [aiActiveRun, setAiActiveRun] = useState<AgentRunRecord | null>(null);
+  const [liveRunsMap, setLiveRunsMap] = useState<Record<string, LiveRunEntry>>({});
   const [executingPromptTaskNo, setExecutingPromptTaskNo] = useState<string | null>(null);
   const [scriptQaChain, setScriptQaChain] = useState<{
     routeKey: string;
@@ -164,10 +166,18 @@ export const EpisodeStudioPage: React.FC = () => {
   const [aiStreaming, setAiStreaming] = useState(false);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const unsubRef = useRef<(() => void) | null>(null);
+  const liveUnsubsRef = useRef<Map<string, () => void>>(new Map());
   const aiProgressRef = useRef<AgentProgressPayload | null>(null);
   aiProgressRef.current = aiProgress;
   const aiActiveRunRef = useRef<AgentRunRecord | null>(null);
   aiActiveRunRef.current = aiActiveRun;
+  const liveRunsMapRef = useRef<Record<string, LiveRunEntry>>({});
+  liveRunsMapRef.current = liveRunsMap;
+  const liveRuns = useMemo(
+    () => Object.values(liveRunsMap).filter((x) => x.run.status === 'running'),
+    [liveRunsMap]
+  );
+  const anyLiveStreaming = aiStreaming || liveRuns.length > 0;
 
   const loadReqIdRef = useRef(0);
   const routeKey = `${projectId}/${seasonId}/${episodeId}`;
@@ -176,11 +186,11 @@ export const EpisodeStudioPage: React.FC = () => {
 
   // Clock ticker for running AI
   useEffect(() => {
-    if (!aiStreaming) return;
+    if (!anyLiveStreaming) return;
     setClockTick(Date.now());
     const id = window.setInterval(() => setClockTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [aiStreaming]);
+  }, [anyLiveStreaming]);
 
   const runningElapsedLabel = useMemo(() => {
     if (!aiActiveRun?.startedAt) return '';
@@ -543,6 +553,9 @@ export const EpisodeStudioPage: React.FC = () => {
   useEffect(() => {
     unsubRef.current?.();
     unsubRef.current = null;
+    for (const fn of liveUnsubsRef.current.values()) fn();
+    liveUnsubsRef.current.clear();
+    setLiveRunsMap({});
     setAiStreaming(false);
     setAiActiveRun(null);
     setAiEvents([]);
@@ -564,6 +577,8 @@ export const EpisodeStudioPage: React.FC = () => {
     return () => {
       unsubRef.current?.();
       unsubRef.current = null;
+      for (const fn of liveUnsubsRef.current.values()) fn();
+      liveUnsubsRef.current.clear();
     };
   }, []);
 
@@ -637,73 +652,126 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   };
 
-  // Unified AI runner
+  // Unified AI runner (supports multiple parallel video_gen streams simultaneously)
   const attachRunStream = useCallback(
-    (runId: string, initialRun: AgentRunRecord) => {
-      unsubRef.current?.();
-      setAiStreaming(true);
-      setAiEvents([]);
-      setAiProgress(null);
-      setAiActiveRun(initialRun);
+    (runId: string, initialRun: AgentRunRecord, focusThisRun = true) => {
+      // Unsubscribe any prior listener for the SAME runId only (never interrupt sibling parallel runs!)
+      liveUnsubsRef.current.get(runId)?.();
+      liveUnsubsRef.current.delete(runId);
+
+      setLiveRunsMap((prev) => ({
+        ...prev,
+        [runId]: { run: initialRun, progress: null },
+      }));
+
+      if (focusThisRun) {
+        unsubRef.current?.();
+        unsubRef.current = null;
+        setAiStreaming(true);
+        setAiEvents([]);
+        setAiProgress(null);
+        setAiActiveRun(initialRun);
+      }
 
       let lastErr = '';
 
-      unsubRef.current = subscribeAgentRunStream(runId, {
+      const unsub = subscribeAgentRunStream(runId, {
         onEvent: (ev) => {
-          setAiEvents((prev) => [...prev.slice(-1500), ev]);
+          const isFocused = aiActiveRunRef.current?.runId === runId;
+          if (isFocused) {
+            setAiEvents((prev) => [...prev.slice(-1500), ev]);
+          }
           if (ev.type === 'error') {
             lastErr = ev.data.message.replace(/^Error:\s*/i, '');
           }
           if (ev.type === 'meta') {
-            setAiActiveRun((prev) =>
-              prev && prev.runId === runId
-                ? {
-                    ...prev,
-                    engineLabel: ev.data.engineLabel || prev.engineLabel,
-                    taskKind: ev.data.taskKind || prev.taskKind,
-                    startedAt: ev.data.startedAt || prev.startedAt,
-                  }
-                : prev
-            );
+            setLiveRunsMap((prev) => {
+              const cur = prev[runId];
+              if (!cur) return prev;
+              return {
+                ...prev,
+                [runId]: {
+                  ...cur,
+                  run: {
+                    ...cur.run,
+                    engineLabel: ev.data.engineLabel || cur.run.engineLabel,
+                    taskKind: ev.data.taskKind || cur.run.taskKind,
+                    startedAt: ev.data.startedAt || cur.run.startedAt,
+                  },
+                },
+              };
+            });
+            if (isFocused) {
+              setAiActiveRun((prev) =>
+                prev && prev.runId === runId
+                  ? {
+                      ...prev,
+                      engineLabel: ev.data.engineLabel || prev.engineLabel,
+                      taskKind: ev.data.taskKind || prev.taskKind,
+                      startedAt: ev.data.startedAt || prev.startedAt,
+                    }
+                  : prev
+              );
+            }
           }
           if (ev.type === 'progress') {
-            setAiProgress(ev.data);
+            setLiveRunsMap((prev) => {
+              const cur = prev[runId];
+              if (!cur) return prev;
+              return { ...prev, [runId]: { ...cur, progress: ev.data } };
+            });
+            if (isFocused) {
+              setAiProgress(ev.data);
+            }
           }
           if (ev.type === 'done') {
-            setAiStreaming(false);
+            liveUnsubsRef.current.delete(runId);
             const finalStatus = ev.data.status;
 
-            setAiProgress({
-              phase: 'finalizing',
-              percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
-              headline:
-                finalStatus === 'completed'
-                  ? 'AI 已完成'
-                  : finalStatus === 'cancelled'
-                  ? '已手动停止'
-                  : '执行未成功',
-              detail:
-                finalStatus === 'completed'
-                  ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
-                  : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
-              engineLabel: 'AI',
-              ts: new Date().toISOString(),
+            setLiveRunsMap((prev) => {
+              const next = { ...prev };
+              delete next[runId];
+              return next;
             });
 
-            setAiActiveRun((prev) =>
-              prev && prev.runId === runId
-                ? {
-                    ...prev,
-                    status: finalStatus,
-                    durationMs: ev.data.durationMs,
-                    exitCode: ev.data.exitCode,
-                    errorMessage: lastErr || prev.errorMessage,
-                  }
-                : prev
+            const remainingRunning = Object.values(liveRunsMapRef.current).filter(
+              (x) => x.run.runId !== runId && x.run.status === 'running'
             );
 
-            const finishedStep = aiActiveRunRef.current?.step ?? initialRun.step;
-            const finishedKind = aiActiveRunRef.current?.taskKind ?? initialRun.taskKind ?? 'general';
+            if (isFocused) {
+              setAiStreaming(remainingRunning.length > 0);
+              setAiProgress({
+                phase: 'finalizing',
+                percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
+                headline:
+                  finalStatus === 'completed'
+                    ? 'AI 已完成'
+                    : finalStatus === 'cancelled'
+                    ? '已手动停止'
+                    : '执行未成功',
+                detail:
+                  finalStatus === 'completed'
+                    ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
+                    : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                engineLabel: 'AI',
+                ts: new Date().toISOString(),
+              });
+
+              setAiActiveRun((prev) =>
+                prev && prev.runId === runId
+                  ? {
+                      ...prev,
+                      status: finalStatus,
+                      durationMs: ev.data.durationMs,
+                      exitCode: ev.data.exitCode,
+                      errorMessage: lastErr || prev.errorMessage,
+                    }
+                  : prev
+              );
+            }
+
+            const finishedStep = initialRun.step;
+            const finishedKind = initialRun.taskKind ?? 'general';
             const activeChain = scriptQaChainRef.current;
             const sameRouteChain =
               activeChain && activeChain.routeKey === routeKeyRef.current ? activeChain : null;
@@ -924,6 +992,15 @@ export const EpisodeStudioPage: React.FC = () => {
               return;
             }
 
+            if (finishedKind === 'video_gen' && initialRun.happywanTaskNo) {
+              pushToast({
+                tone: 'success',
+                title: `任务 ${initialRun.happywanTaskNo} 视频已出片`,
+                description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+              });
+              return;
+            }
+
             pushToast({
               tone: 'success',
               title: 'AI 生成完成',
@@ -932,11 +1009,20 @@ export const EpisodeStudioPage: React.FC = () => {
           }
         },
         onError: () => {
-          setAiStreaming(false);
+          liveUnsubsRef.current.delete(runId);
+          setLiveRunsMap((prev) => {
+            const next = { ...prev };
+            delete next[runId];
+            return next;
+          });
+          if (aiActiveRunRef.current?.runId === runId) {
+            setAiStreaming(false);
+          }
         },
       });
+      liveUnsubsRef.current.set(runId, unsub);
     },
-    [pushToast, refreshAllData, loadRuns]
+    [projectId, seasonId, episodeId, pushToast, refreshAllData, loadRuns]
   );
 
   const handleStartAiRun = useCallback(
@@ -1021,14 +1107,20 @@ export const EpisodeStudioPage: React.FC = () => {
   );
   startAiRunRef.current = handleStartAiRun;
 
-  const handleCancelAiRun = useCallback(async () => {
-    setScriptQaChain(null);
-    setStoryboardChain(null);
-    const run = aiActiveRunRef.current;
-    if (!run) return;
+  const handleCancelAiRun = useCallback(async (targetRunId?: string) => {
+    const id = targetRunId ?? aiActiveRunRef.current?.runId ?? Object.keys(liveRunsMapRef.current)[0];
+    if (!id) return;
+    const entry = liveRunsMapRef.current[id];
+    if (!entry || entry.run.taskKind !== 'video_gen') {
+      setScriptQaChain(null);
+      setStoryboardChain(null);
+    }
     try {
-      await api.cancelAgentRun(run.runId);
-      pushToast({ tone: 'info', title: '已发送停止指令' });
+      await api.cancelAgentRun(id);
+      pushToast({
+        tone: 'info',
+        title: entry?.run.happywanTaskNo ? `已停止任务 ${entry.run.happywanTaskNo}` : '已发送停止指令',
+      });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -1206,17 +1298,20 @@ export const EpisodeStudioPage: React.FC = () => {
 
   const handleSelectHistoryRun = useCallback(
     (run: AgentRunRecord) => {
+      if (run.status === 'running') {
+        attachRunStream(run.runId, run, true);
+        return;
+      }
       unsubRef.current?.();
       setAiActiveRun(run);
       setAiEvents([]);
       setAiProgress(null);
-      setAiStreaming(run.status === 'running');
+      setAiStreaming(Object.keys(liveRunsMapRef.current).length > 0);
       unsubRef.current = subscribeAgentRunStream(run.runId, {
         onEvent: (ev) => {
           setAiEvents((prev) => [...prev.slice(-1500), ev]);
           if (ev.type === 'progress') setAiProgress(ev.data);
           if (ev.type === 'done') {
-            setAiStreaming(false);
             setAiActiveRun((prev) =>
               prev && prev.runId === run.runId
                 ? { ...prev, status: ev.data.status, durationMs: ev.data.durationMs }
@@ -1224,26 +1319,28 @@ export const EpisodeStudioPage: React.FC = () => {
             );
           }
         },
-        onError: () => setAiStreaming(false),
+        onError: () => {},
       });
     },
-    []
+    [attachRunStream]
   );
 
-  // Auto-restore SSE subscription if episode.activeRunId exists after load
+  // Auto-restore ALL running SSE subscriptions if active runs exist on the server after reload
   useEffect(() => {
     const activeRunId = episode?.activeRunId;
-    if (!activeRunId || aiStreaming || aiActiveRun?.runId === activeRunId) return;
+    if (!activeRunId || !episode?.episodeKey) return;
     let cancelled = false;
     void (async () => {
       try {
-        const list = await api.listAgentRuns({ projectId, episodeKey: episode?.episodeKey });
+        const list = await api.listAgentRuns({ projectId, episodeKey: episode.episodeKey });
         if (cancelled) return;
         setAiRuns(list);
-        const found = list.find((r) => r.runId === activeRunId);
-        if (found) {
-          handleSelectHistoryRun(found);
-        }
+        const runningList = list.filter((r) => r.status === 'running');
+        runningList.forEach((r, idx) => {
+          if (!liveUnsubsRef.current.has(r.runId)) {
+            attachRunStream(r.runId, r, idx === 0 && !aiActiveRunRef.current);
+          }
+        });
       } catch {
         // ignore restore error
       }
@@ -1251,7 +1348,7 @@ export const EpisodeStudioPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [episode?.activeRunId, episode?.episodeKey, projectId, aiStreaming, aiActiveRun?.runId, handleSelectHistoryRun]);
+  }, [episode?.activeRunId, episode?.episodeKey, projectId, attachRunStream]);
 
   const qaVerdict = useMemo<'pass' | 'fail' | 'pending'>(() => {
     const step3 = episode?.steps.find((s) => s.step === 3);
@@ -1542,12 +1639,16 @@ export const EpisodeStudioPage: React.FC = () => {
             }}
             onOpenScriptQaView={() => setViewMode('script-qa')}
             mappingPreview={mappingPreview}
-            agentRunning={aiStreaming}
+            agentRunning={anyLiveStreaming}
             agentProgressText={
-              aiStreaming && aiProgress?.headline
+              liveRuns.length > 1
+                ? `并行生成中（${liveRuns.length} 路）`
+                : anyLiveStreaming && aiProgress?.headline
                 ? `${aiProgress.headline} · ${runningElapsedLabel}`
                 : undefined
             }
+            liveRuns={liveRuns}
+            clockTick={clockTick}
             aiActiveRun={aiActiveRun}
             aiProgress={aiProgress}
             executingElapsedLabel={runningElapsedLabel}
@@ -1597,7 +1698,9 @@ export const EpisodeStudioPage: React.FC = () => {
             onMappingPreviewChange={setMappingPreview}
             dryRunPreview={dryRunPreview}
             onDryRunPreviewChange={setDryRunPreview}
-            aiStreaming={aiStreaming}
+            aiStreaming={anyLiveStreaming}
+            liveRuns={liveRuns}
+            clockTick={clockTick}
             aiActiveRun={aiActiveRun}
             aiProgress={aiProgress}
             aiEvents={aiEvents}
@@ -1607,7 +1710,7 @@ export const EpisodeStudioPage: React.FC = () => {
             newlyGeneratedAssets={newlyGeneratedAssets?.assets ?? null}
             onDismissGeneratedAssets={() => setNewlyGeneratedAssets(null)}
             onStartAiRun={handleStartAiRun}
-            onCancelAiRun={() => void handleCancelAiRun()}
+            onCancelAiRun={(id) => void handleCancelAiRun(id)}
             onLoadRuns={loadRuns}
             onSelectHistoryRun={handleSelectHistoryRun}
             mediaRefreshKey={mediaRefreshKey}

@@ -529,3 +529,66 @@ it('批量补图提示词列出缺失资产编号，结束后通过差集回传�
     fs.rmSync(file(propRel),{force:true});
   }
 });
+
+it('允许同集多个不同视频任务并行生成，但阻止同任务重复提交及主流程并发',async()=>{
+  const hwRel=episodeDir+'/第01集_HappyWan提示词.md';
+  const origHw=read(hwRel);
+  const twoTasks=origHw+'\n\n### 任务 05｜对应镜号：[镜01]\n自定义时长 4 秒 分辨率 720P 音轨 关闭\n- @图片1：桥.png\n```text\n【概要】\n第二段。\n【参考素材绑定】\n@图片1\n【整体设定】\n3D非真人，保留画面。\n【分镜设计】\n推镜。\n```\n';
+  write(hwRel,twoTasks);
+  write(script,'# HappyWan metaso.cn');
+  const pending:Array<{taskNo:string;finish:()=>void}>=[];
+  try {
+    mockSpawn((proc,args)=>{
+      if (args.includes('--dry-run')) {
+        proc.stdout.write('请求体 1.0 MiB\n');
+        proc.emit('close',0);
+        return;
+      }
+      if (args[1]==='estimate') {
+        proc.stdout.write('预估积分: 10\n');
+        proc.emit('close',0);
+        return;
+      }
+      if (args[1]==='run') {
+        const outDir=args[args.indexOf('--output-dir')+1];
+        const tNo=args[args.indexOf('--tasks')+1];
+        proc.stdout.write(`task_id = parallel-${tNo}\n`);
+        pending.push({
+          taskNo:tNo,
+          finish:()=>{
+            const outFile=`任务${tNo}_镜01_720p.mp4`;
+            fs.mkdirSync(outDir,{recursive:true});
+            fs.writeFileSync(path.join(outDir,outFile),mp4);
+            fs.writeFileSync(path.join(outDir,'HappyWan任务记录.json'),JSON.stringify({
+              [`任务${tNo}_720p`]:{task_id:`parallel-${tNo}`,output_file:outFile,duration:4,resolution:'720p'}
+            }));
+            proc.emit('close',0);
+          }
+        });
+      }
+    });
+    const est03=(await api.post(episode+'/happywan/estimate').send({taskNo:'03',resolution:'720p',seed:11}).expect(200)).body.data;
+    const est05=(await api.post(episode+'/happywan/estimate').send({taskNo:'05',resolution:'720p',seed:22}).expect(200)).body.data;
+    const est03Dup=(await api.post(episode+'/happywan/estimate').send({taskNo:'03',resolution:'720p',seed:33}).expect(200)).body.data;
+
+    const r03=(await run({happywanTaskNo:'03',happywanResolution:'720p',happywanSeed:11,confirmToken:est03.confirmToken}).expect(200)).body.data;
+    const r05=(await run({happywanTaskNo:'05',happywanResolution:'720p',happywanSeed:22,confirmToken:est05.confirmToken}).expect(200)).body.data;
+
+    // 同一视频任务不可重复并行提交
+    await run({happywanTaskNo:'03',happywanResolution:'720p',happywanSeed:33,confirmToken:est03Dup.confirmToken}).expect(409);
+    // 视频生成期间不可并行改写主流程
+    await run({step:1,taskKind:'general',mode:'dry-run',happywanTaskNo:undefined}).expect(409);
+
+    await vi.waitFor(()=>expect(pending).toHaveLength(2));
+    for (const p of pending) p.finish();
+    const [s03,s05]=await Promise.all([stream(r03.runId),stream(r05.runId)]);
+    expect(s03.text).toContain('"status":"completed"');
+    expect(s05.text).toContain('"status":"completed"');
+    expect(fs.existsSync(file(videoDir+'/任务03_镜01_720p.mp4'))).toBe(true);
+    expect(fs.existsSync(file(videoDir+'/任务05_镜01_720p.mp4'))).toBe(true);
+  } finally {
+    write(hwRel,origHw);
+    fs.rmSync(file(videoDir+'/任务05_镜01_720p.mp4'),{force:true});
+    fs.rmSync(file(videoDir+'/.versions/任务05'),{recursive:true,force:true});
+  }
+});

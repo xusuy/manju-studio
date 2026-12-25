@@ -463,27 +463,70 @@ body {
   filter: drop-shadow(0 0 5px rgba(226, 179, 84, 0.55));
 }
 
+@property --exec-border-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes execBorderSpin {
+  to {
+    --exec-border-angle: 360deg;
+  }
+}
+
 @keyframes nodeExecutingPulse {
   0%,
   100% {
-    border-color: rgba(226, 179, 84, 0.85);
     box-shadow:
-      0 0 0 1px rgba(226, 179, 84, 0.45),
-      0 0 24px -4px rgba(226, 179, 84, 0.38),
+      0 0 0 1px rgba(226, 179, 84, 0.28),
+      0 0 24px -4px rgba(226, 179, 84, 0.32),
       0 14px 36px rgba(0, 0, 0, 0.55);
   }
   50% {
-    border-color: rgba(246, 223, 162, 1);
     box-shadow:
-      0 0 0 2px rgba(226, 179, 84, 0.65),
-      0 0 36px -2px rgba(226, 179, 84, 0.55),
+      0 0 0 1px rgba(246, 223, 162, 0.45),
+      0 0 36px -2px rgba(226, 179, 84, 0.5),
       0 14px 40px rgba(0, 0, 0, 0.62);
   }
 }
 
 .flow-node.is-executing {
-  animation: nodeExecutingPulse 2.1s ease-in-out infinite;
+  border-color: rgba(226, 179, 84, 0.35);
+  animation: nodeExecutingPulse 2.4s ease-in-out infinite;
   z-index: 22;
+}
+
+.flow-node.is-executing::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  z-index: 30;
+  background: conic-gradient(
+    from var(--exec-border-angle),
+    transparent 0deg,
+    transparent 52deg,
+    rgba(226, 179, 84, 0.25) 78deg,
+    #e2b354 112deg,
+    #fff4cc 134deg,
+    rgba(226, 179, 84, 0.2) 152deg,
+    transparent 176deg,
+    transparent 236deg,
+    rgba(56, 189, 248, 0.25) 268deg,
+    #38bdf8 302deg,
+    #bae6fd 320deg,
+    rgba(56, 189, 248, 0.15) 338deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: execBorderSpin 2.5s linear infinite;
 }
 
 @keyframes nodeCompleteFlash {

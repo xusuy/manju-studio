@@ -67,6 +67,7 @@ import {
   shotNodeId,
   videoNodeId,
   type InspectorTab,
+  type LiveRunEntry,
   type ScriptQaChainStage,
   type StoryboardChainStage,
 } from './canvasTypes';
@@ -161,6 +162,8 @@ interface NodeInspectorDrawerProps {
   dryRunPreview: boolean;
   onDryRunPreviewChange: (val: boolean) => void;
   aiStreaming: boolean;
+  liveRuns?: LiveRunEntry[];
+  clockTick?: number;
   aiActiveRun: AgentRunRecord | null;
   aiProgress: AgentProgressPayload | null;
   aiEvents: AgentStreamEvent[];
@@ -176,7 +179,7 @@ interface NodeInspectorDrawerProps {
     userInstruction?: string;
     targetAssetRelPath?: string;
   }) => void;
-  onCancelAiRun: () => void;
+  onCancelAiRun: (runId?: string) => void;
   onLoadRuns: () => void;
   onSelectHistoryRun: (run: AgentRunRecord) => void;
   mediaRefreshKey: number;
@@ -215,6 +218,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   dryRunPreview,
   onDryRunPreviewChange,
   aiStreaming,
+  liveRuns = [],
+  clockTick = 0,
   aiActiveRun,
   aiProgress,
   aiEvents,
@@ -1908,10 +1913,21 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     // 7. Real Video Node
     if (selectedVideoTask) {
       const assignedShots = selectedVideoTask.shotNos.map(normalizeShotNo);
-      const isGeneratingThis =
-        aiStreaming &&
-        aiActiveRun?.taskKind === 'video_gen' &&
-        aiActiveRun?.happywanTaskNo === selectedVideoTask.taskNo;
+      const runningVideos = liveRuns.filter((x) => x.run.taskKind === 'video_gen');
+      const thisVideoLive = runningVideos.find(
+        (x) => x.run.happywanTaskNo === selectedVideoTask.taskNo
+      );
+      const isGeneratingThis = Boolean(thisVideoLive);
+      const runningVideoSet = new Set(
+        runningVideos.map((x) => x.run.happywanTaskNo).filter(Boolean)
+      );
+      const nextParallelTask = tasks.find(
+        (t) =>
+          !t.isSkip &&
+          t.taskNo !== selectedVideoTask.taskNo &&
+          !t.videoUrl &&
+          !runningVideoSet.has(t.taskNo)
+      );
 
       return (
         <div className="space-y-4">
@@ -2033,7 +2049,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             taskNo={selectedVideoTask.taskNo}
             refreshKey={mediaRefreshKey}
             isGenerating={isGeneratingThis}
-            generationHeadline={aiProgress?.headline}
+            generationHeadline={thisVideoLive?.progress?.headline ?? aiProgress?.headline}
             onChanged={() => {
               onBumpMediaRefresh();
               void onRefreshEpisode();
@@ -2044,6 +2060,27 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               onOpenHappyWanModal(selectedVideoTask.taskNo, selectedVideoTask.resolution)
             }
           />
+
+          {/* Parallel Video Generation Quick Helper */}
+          {nextParallelTask && (
+            <button
+              type="button"
+              onClick={() => onSelectNode(videoNodeId(nextParallelTask.taskNo))}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e2b354]/30 bg-[#e2b354]/[0.07] px-3.5 py-2.5 text-left text-xs transition hover:border-[#e2b354]/55 hover:bg-[#e2b354]/15"
+            >
+              <div className="min-w-0">
+                <div className="font-semibold text-[#f6dfa2]">
+                  {runningVideos.length > 0
+                    ? `正在并行生片（${runningVideos.length}/5 路）· 继续提交任务 ${nextParallelTask.taskNo}`
+                    : `支持多任务并行生片 · 下一待生任务：任务 ${nextParallelTask.taskNo}`}
+                </div>
+                <div className="mt-0.5 text-xs text-zinc-400">
+                  无需等待当前出片，点击即可切换并并行提交其他任务
+                </div>
+              </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-[#e2b354]" />
+            </button>
+          )}
 
           {/* Loose unlinked video clips */}
           {looseVideoClips.length > 0 && (
@@ -2389,8 +2426,70 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
         </button>
       </div>
 
-      {/* Pinned Compact Live Progress Card whenever AI is running */}
-      {aiStreaming && aiActiveRun && (
+      {/* Pinned Compact Live Progress Card (supports single run OR multi-video parallel queue) */}
+      {liveRuns.length > 1 ? (
+        <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.07] px-4 py-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#f6dfa2]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e2b354]" />
+              并行生成中（{liveRuns.length}/5 路）
+            </span>
+            <span className="text-xs text-zinc-400">可点击任务切换 / 单独停止</span>
+          </div>
+          <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5 scrollbar-thin">
+            {liveRuns.map((entry) => {
+              const r = entry.run;
+              const pct = Math.max(4, Math.min(99, Math.round(entry.progress?.percent ?? 8)));
+              const started = Date.parse(r.startedAt);
+              const clock = Number.isNaN(started)
+                ? ''
+                : formatElapsedClock(Math.max(0, (clockTick || nowTs) - started));
+              const title =
+                r.taskKind === 'video_gen' && r.happywanTaskNo
+                  ? `视频 · 任务 ${r.happywanTaskNo}`
+                  : `Step ${r.step}`;
+              return (
+                <div
+                  key={r.runId}
+                  className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0c10]"
+                >
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (r.taskKind === 'video_gen' && r.happywanTaskNo) {
+                          onSelectNode(videoNodeId(r.happywanTaskNo));
+                        }
+                        onSelectHistoryRun(r);
+                      }}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left hover:text-white"
+                    >
+                      <span className="truncate font-medium text-zinc-100">{title}</span>
+                      <span className="shrink-0 font-mono tabular-nums text-[#edd08a]">
+                        {pct}%{clock ? ` · ${clock}` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCancelAiRun(r.runId)}
+                      className="shrink-0 rounded border border-[#EF4444]/40 bg-[#EF4444]/15 px-1.5 py-0.5 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/25"
+                      title="仅停止该任务"
+                    >
+                      停止
+                    </button>
+                  </div>
+                  <div className="h-[2px] w-full bg-white/[0.08]">
+                    <div
+                      className="executing-bar-shimmer h-full transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : aiStreaming && aiActiveRun ? (
         <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.08] px-4 py-3">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#edd08a]">
@@ -2403,7 +2502,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#e2b354] to-[#38bdf8] transition-all duration-300"
+              className="executing-bar-shimmer h-full rounded-full transition-all duration-300"
               style={{ width: `${percent}%` }}
             />
           </div>
@@ -2417,7 +2516,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </span>
             <button
               type="button"
-              onClick={onCancelAiRun}
+              onClick={() => onCancelAiRun(aiActiveRun.runId)}
               className="inline-flex shrink-0 items-center gap-1 rounded border border-[#EF4444]/40 bg-[#EF4444]/15 px-2 py-0.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/25"
             >
               <Square className="h-3 w-3" />
@@ -2425,7 +2524,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </button>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Pinned Result / Error Banner when latest AI run finished while viewing Node/Assets tab */}
       {!aiStreaming &&

@@ -83,8 +83,15 @@ export class Runner {
     requireInput(stage && (mode==='dry-run' || mode==='cli') && (userInstruction===undefined || typeof userInstruction==='string'));
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
-    if (this.active().some(r=>r.projectId===projectId && r.episodeKey===episodeKey))
+    const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
+    if (video) {
+      if (epActive.some(r=>r.taskKind!=='video_gen'))
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集主流程任务运行中，请等待完成后再生成视频');
+      if (epActive.length >= 5)
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','当前已有 5 个视频任务并行生成中，请等待任一完成后再提交');
+    } else if (epActive.length) {
       throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
+    }
     if (step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
     if ((step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
     if (steps[step-1].status==='locked') throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');

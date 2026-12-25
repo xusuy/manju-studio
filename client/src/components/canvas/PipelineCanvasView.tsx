@@ -29,7 +29,7 @@ import type {
   StoryboardShotItem,
   StoryboardValidationReport,
 } from '@manju/shared';
-import { cn } from '../../utils/format';
+import { cn, formatElapsedClock } from '../../utils/format';
 import {
   ARCHIVE_NODE_ID,
   BEAT_NODE_ID,
@@ -47,6 +47,7 @@ import {
   resolveTaskShots,
   shotNodeId,
   videoNodeId,
+  type LiveRunEntry,
   type ScriptQaChainStage,
   type StoryboardChainStage,
 } from './canvasTypes';
@@ -75,6 +76,8 @@ interface PipelineCanvasViewProps {
   mappingPreview?: { taskNo: string; shotNos: string[] } | null;
   agentRunning?: boolean;
   agentProgressText?: string;
+  liveRuns?: LiveRunEntry[];
+  clockTick?: number;
   aiActiveRun?: AgentRunRecord | null;
   aiProgress?: AgentProgressPayload | null;
   executingElapsedLabel?: string;
@@ -105,6 +108,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   mappingPreview,
   agentRunning,
   agentProgressText,
+  liveRuns = [],
+  clockTick = 0,
   aiActiveRun = null,
   aiProgress = null,
   executingElapsedLabel = '',
@@ -189,20 +194,71 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     []
   );
 
-  const executingTarget = useMemo(
-    () =>
-      agentRunning && aiActiveRun
-        ? resolveExecutingCanvasTarget(
-            aiActiveRun,
-            shots,
-            tasks,
-            executingPromptTaskNo,
-            scriptQaChainStage,
-            storyboardChainStage
-          )
-        : null,
-    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo, scriptQaChainStage, storyboardChainStage]
-  );
+  const effectiveLiveRuns = useMemo<LiveRunEntry[]>(() => {
+    if (liveRuns.length > 0) return liveRuns;
+    if (agentRunning && aiActiveRun) return [{ run: aiActiveRun, progress: aiProgress }];
+    return [];
+  }, [liveRuns, agentRunning, aiActiveRun, aiProgress]);
+
+  const executingEntries = useMemo(() => {
+    return effectiveLiveRuns
+      .map((entry) => {
+        const target = resolveExecutingCanvasTarget(
+          entry.run,
+          shots,
+          tasks,
+          executingPromptTaskNo,
+          scriptQaChainStage,
+          storyboardChainStage
+        );
+        if (!target) return null;
+        const pct = Math.max(4, Math.min(99, Math.round(entry.progress?.percent ?? 8)));
+        const started = Date.parse(entry.run.startedAt);
+        const elapsed = Number.isNaN(started)
+          ? executingElapsedLabel
+          : formatElapsedClock(Math.max(0, (clockTick || Date.now()) - started));
+        return { entry, target, percent: pct, elapsed };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [
+    effectiveLiveRuns,
+    shots,
+    tasks,
+    executingPromptTaskNo,
+    scriptQaChainStage,
+    storyboardChainStage,
+    clockTick,
+    executingElapsedLabel,
+  ]);
+
+  const executingNodeMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        runId: string;
+        actionLabel: string;
+        percent: number;
+        elapsed: string;
+        columnIndex: number;
+        columnBadgeText: string;
+      }
+    >();
+    for (const item of executingEntries) {
+      for (const nid of item.target.nodeIds) {
+        map.set(nid, {
+          runId: item.entry.run.runId,
+          actionLabel: item.target.actionLabel,
+          percent: item.percent,
+          elapsed: item.elapsed,
+          columnIndex: item.target.columnIndex,
+          columnBadgeText: item.target.columnBadgeText,
+        });
+      }
+    }
+    return map;
+  }, [executingEntries]);
+
+  const executingTarget = executingEntries[0]?.target ?? null;
 
   const missingAssetCount = useMemo(() => {
     const missing = new Set<string>();
@@ -343,10 +399,12 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
       const executing = Boolean(
-        executingTarget &&
-          (executingTarget.nodeIds.has(edge.to) ||
-            (executingTarget.columnBannerOnly &&
-              getNodeColIndex(edge.to) === executingTarget.columnIndex))
+        executingNodeMap.has(edge.to) ||
+          executingEntries.some(
+            (item) =>
+              item.target.columnBannerOnly &&
+              getNodeColIndex(edge.to) === item.target.columnIndex
+          )
       );
       const hasSelection = Boolean(selectedNodeId);
       const active = hasSelection && lineage.relatedEdges.has(edge.id);
@@ -379,12 +437,12 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       }
       return prev;
     });
-  }, [edges, zoom, selectedNodeId, lineage.relatedEdges, executingTarget]);
+  }, [edges, zoom, selectedNodeId, lineage.relatedEdges, executingNodeMap, executingEntries]);
 
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(() => recomputeWires());
     return () => cancelAnimationFrame(raf);
-  }, [recomputeWires, shots.length, tasks.length, mappingPreview, agentRunning, recentOutcome]);
+  }, [recomputeWires, shots.length, tasks.length, mappingPreview, effectiveLiveRuns.length, recentOutcome]);
 
   useEffect(() => {
     const worldEl = worldRef.current;
@@ -463,7 +521,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
   const nodeStateClass = (id: string) => {
     const classes: string[] = [];
-    const isExec = Boolean(executingTarget?.nodeIds.has(id));
+    const isExec = executingNodeMap.has(id);
     const isCompletedFlash = Boolean(
       recentOutcome?.status === 'completed' && recentOutcome.nodeIds.has(id)
     );
@@ -488,22 +546,23 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   };
 
   const renderNodeLiveBanner = (id: string) => {
-    if (executingTarget?.nodeIds.has(id)) {
+    const execInfo = executingNodeMap.get(id);
+    if (execInfo) {
       return (
         <div className="mb-3 overflow-hidden rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/10">
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
             <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#f6dfa2]">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e2b354]" />
-              <span className="truncate">{executingTarget.actionLabel}</span>
+              <span className="truncate">{execInfo.actionLabel}</span>
             </span>
             <span className="shrink-0 font-mono tabular-nums text-[#edd08a]">
-              {executingPercent}%{executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}
+              {execInfo.percent}%{execInfo.elapsed ? ` · ${execInfo.elapsed}` : ''}
             </span>
           </div>
           <div className="h-[2px] w-full bg-white/[0.08]">
             <div
               className="executing-bar-shimmer h-full transition-all duration-300"
-              style={{ width: `${executingPercent}%` }}
+              style={{ width: `${execInfo.percent}%` }}
             />
           </div>
         </div>
@@ -544,45 +603,50 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   };
 
   const renderColumnExecutingPill = (colIndex: number) => {
-    if (!executingTarget || executingTarget.columnIndex !== colIndex) return null;
+    const colItems = executingEntries.filter((x) => x.target.columnIndex === colIndex);
+    if (colItems.length === 0) return null;
+    const first = colItems[0];
+    const label =
+      colItems.length > 1 ? `并行 ${colItems.length} 路` : first.target.columnBadgeText;
     return (
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          scrollToCanvasTarget(executingTarget.primaryScrollNodeId, colIndex);
-          if (executingTarget.primaryScrollNodeId) {
-            onSelectNode(executingTarget.primaryScrollNodeId);
+          scrollToCanvasTarget(first.target.primaryScrollNodeId, colIndex);
+          if (first.target.primaryScrollNodeId) {
+            onSelectNode(first.target.primaryScrollNodeId);
           }
         }}
         title="点击居中定位正在执行的节点"
         className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/55 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-semibold text-[#f6dfa2] transition hover:bg-[#e2b354]/25"
       >
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#e2b354]" />
-        <span>{executingTarget.columnBadgeText}</span>
+        <span>{label}</span>
       </button>
     );
   };
 
   const renderColumnWideProgress = (colIndex: number) => {
-    if (!executingTarget || !executingTarget.columnBannerOnly || executingTarget.columnIndex !== colIndex) {
-      return null;
-    }
+    const colWide = executingEntries.find(
+      (x) => x.target.columnBannerOnly && x.target.columnIndex === colIndex
+    );
+    if (!colWide) return null;
     return (
       <div className="overflow-hidden rounded-xl border border-[#e2b354]/50 bg-[#e2b354]/10 shadow-[0_0_24px_-6px_rgba(226,179,84,0.35)]">
         <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
           <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#f6dfa2]">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e2b354]" />
-            <span className="truncate">{executingTarget.actionLabel}</span>
+            <span className="truncate">{colWide.target.actionLabel}</span>
           </span>
           <span className="shrink-0 font-mono tabular-nums text-[#edd08a]">
-            {executingPercent}%{executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}
+            {colWide.percent}%{colWide.elapsed ? ` · ${colWide.elapsed}` : ''}
           </span>
         </div>
         <div className="h-[2px] w-full bg-white/[0.08]">
           <div
             className="executing-bar-shimmer h-full transition-all duration-300"
-            style={{ width: `${executingPercent}%` }}
+            style={{ width: `${colWide.percent}%` }}
           />
         </div>
       </div>
@@ -670,7 +734,31 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
             </button>
           )}
 
-          {agentRunning && (
+          {executingEntries.length > 1 ? (
+            <div className="flex items-center gap-1.5">
+              {executingEntries.slice(0, 5).map((item) => (
+                <button
+                  key={item.entry.run.runId}
+                  type="button"
+                  onClick={() => {
+                    scrollToCanvasTarget(
+                      item.target.primaryScrollNodeId,
+                      item.target.columnIndex
+                    );
+                    if (item.target.primaryScrollNodeId) {
+                      onSelectNode(item.target.primaryScrollNodeId);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/15 px-2 py-1 text-xs font-medium text-[#edd08a] transition hover:bg-[#e2b354]/25"
+                  title={`定位到 ${item.target.actionLabel}`}
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#e2b354]" />
+                  <span>{item.target.columnBadgeText}</span>
+                  <span className="font-mono tabular-nums opacity-85">{item.percent}%</span>
+                </button>
+              ))}
+            </div>
+          ) : agentRunning ? (
             <button
               type="button"
               onClick={() => {
@@ -688,11 +776,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
               <span className="max-w-[190px] truncate">
                 {executingTarget
-                  ? `${executingTarget.actionLabel}${executingElapsedLabel ? ` · ${executingElapsedLabel}` : ''}`
+                  ? `${executingTarget.actionLabel}${executingEntries[0]?.elapsed ? ` · ${executingEntries[0].elapsed}` : ''}`
                   : agentProgressText || 'AI 运行中…'}
               </span>
             </button>
-          )}
+          ) : null}
 
           <div className="flex items-center rounded-lg border border-white/[0.08] bg-[#13151c] p-0.5">
             <button
