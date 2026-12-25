@@ -4,6 +4,20 @@ import { countChars } from './scriptValidator.js';
 export const normalizeShot = (shot:string) => '镜'+shot.replace(/^镜\s*/,'').replace(/^0+(?=\d)/,'').padStart(2,'0');
 export const taskHeadings = (content:string) => [...content.matchAll(/^###[ \t]*(?:任务[ \t]*(\d+)|SKIP)(.*)$/gm)];
 
+function parseShotNos(shotText:string) {
+  const result:string[] = [];
+  const expanded = shotText.replace(/(?:镜\s*)?(\d+)\s*[—–\-~～至到]\s*(?:镜\s*)?(\d+)/g, (_, a, b) => {
+    const start = Number(a), end = Number(b);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || end < start || end - start > 30) return _;
+    return Array.from({length: end - start + 1}, (_, idx) => '镜' + (start + idx)).join('+');
+  });
+  for (const m of expanded.matchAll(/(?:镜\s*)?(\d+)/g)) {
+    const n = normalizeShot(m[1]);
+    if (!result.includes(n)) result.push(n);
+  }
+  return result;
+}
+
 const names = ['规格零泄漏','时长与剔除','路线 A 防火墙','编号严丝合缝','音色参考句式','空间与隐含资产','台词与节拍','排除成对闭环'];
 const sections = ['概要','参考素材绑定','整体设定','分镜设计'];
 
@@ -36,7 +50,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     const resolution = isSkip ? 'SKIP' : setup.match(/分辨率\s*(1080P|720P|480P)/i)?.[1].toUpperCase() ?? '';
     const audioOn = /音轨\s*开启/.test(setup);
     const shotText = match[2].match(/\[(.*?)\]/)?.[1] ?? match[2];
-    const shotNos = [...new Set((shotText.match(/(?:镜\s*)?\d+/g) ?? []).map(normalizeShot))];
+    const shotNos = parseShotNos(shotText);
     const referenced = shots.filter(s => shotNos.includes(normalizeShot(s.shotNo)));
     const matching = clips.filter(c=>c.name.startsWith('任务'+taskNo+'_'));
     const video = matching.find(c=>c.meta) ?? matching[0];
@@ -107,7 +121,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       if (span && countChars(quote[1]) > 10*(+span[2]- +span[1])) fail(7,prefix+'单句超出发声窗口');
     }
     if (chars > durationSec*10 || (voices.length && !chars) ||
-        (/\d+(?:\.\d+)?秒/.test(design) && !/硬切|快切|卡点|唱片急停|对轨|路线\s*A/.test(block)))
+        (shotNos.length <= 1 && /\d+(?:\.\d+)?秒/.test(design) && !/硬切|快切|切镜|合并|多镜|场段|卡点|唱片急停|对轨|路线\s*A/.test(block)))
       fail(7,prefix+'核对台词窗口及精确标秒条件');
     if (/负面提示词|negative prompt/i.test(prompt) || !/3D|国漫|CG/.test(prompt) ||
         !/非真人|非2D/.test(prompt) || !/保留|保持/.test(prompt) ||

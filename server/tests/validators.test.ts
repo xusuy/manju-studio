@@ -121,3 +121,14 @@ it('人物首次开声无磁盘音色母带时免传参考音频通过，已有�
   expect(validateHappywan(task.replace('音轨 开启','音轨 关闭'),[scene],lines,[],[]).gates[4].status).toBe('fail');
   expect(validateHappywan(task,[scene,voice],lines,[],[]).gates[4].status).toBe('fail');
 });
+
+it('全 720P 多镜场段合并任务支持镜号区间展开与镜内标秒',()=>{
+  const task = '### 任务 01｜对应镜号：[镜01—镜03]（场段合并）\n自定义时长 12 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png\n'+
+    '```text\n【概要】\n【参考素材绑定】\n@图片1\n【整体设定】\n3D非真人，保留风声。\n【分镜设计】\n0–4秒远景推进。\n4–12秒人物零混响说出：「核实身份。」\n```';
+  const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
+  const scene = {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'};
+  const report = validateHappywan(task,[scene],lines,[],[]);
+  expect(report.passed).toBe(true);
+  expect(report.tasks[0].shotNos).toEqual(['镜01','镜02','镜03']);
+  expect(report.resolutionSummary).toMatchObject({res720Sec:12,res1080Sec:0});
+});

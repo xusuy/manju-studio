@@ -36,10 +36,8 @@ interface HappyWanGenModalProps {
   onConfirm: (payload: HappyWanConfirmPayload) => void;
 }
 
-function normalizeRes(raw?: string): '480p' | '720p' | '1080p' {
-  const s = (raw ?? '').toLowerCase();
-  if (s.includes('1080')) return '1080p';
-  if (s.includes('480')) return '480p';
+function normalizeRes(_raw?: string): '480p' | '720p' | '1080p' {
+  // 全剧视频底片默认一律 720p（用户仍可在弹窗内手动切换 480p / 1080p）
   return '720p';
 }
 
