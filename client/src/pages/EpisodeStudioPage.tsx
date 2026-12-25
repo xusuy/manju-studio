@@ -163,7 +163,6 @@ export const EpisodeStudioPage: React.FC = () => {
   >(null);
   const [aiEvents, setAiEvents] = useState<AgentStreamEvent[]>([]);
   const [aiProgress, setAiProgress] = useState<AgentProgressPayload | null>(null);
-  const [aiStreaming, setAiStreaming] = useState(false);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const unsubRef = useRef<(() => void) | null>(null);
   const liveUnsubsRef = useRef<Map<string, () => void>>(new Map());
@@ -177,14 +176,21 @@ export const EpisodeStudioPage: React.FC = () => {
     () => Object.values(liveRunsMap).filter((x) => x.run.status === 'running'),
     [liveRunsMap]
   );
-  const anyLiveStreaming = aiStreaming || liveRuns.length > 0;
+  const anyLiveStreaming = liveRuns.length > 0;
+  const primaryLiveRun = useMemo(() => {
+    if (liveRuns.length === 0) return null;
+    const focused = aiActiveRun
+      ? liveRuns.find((x) => x.run.runId === aiActiveRun.runId)
+      : undefined;
+    return focused ?? liveRuns[0];
+  }, [liveRuns, aiActiveRun]);
 
   const loadReqIdRef = useRef(0);
   const routeKey = `${projectId}/${seasonId}/${episodeId}`;
   const routeKeyRef = useRef(routeKey);
   routeKeyRef.current = routeKey;
 
-  // Clock ticker for running AI
+  // Clock ticker for running AI (strictly tied to liveRuns.length > 0)
   useEffect(() => {
     if (!anyLiveStreaming) return;
     setClockTick(Date.now());
@@ -193,11 +199,11 @@ export const EpisodeStudioPage: React.FC = () => {
   }, [anyLiveStreaming]);
 
   const runningElapsedLabel = useMemo(() => {
-    if (!aiActiveRun?.startedAt) return '';
-    const started = Date.parse(aiActiveRun.startedAt);
+    if (!primaryLiveRun?.run.startedAt) return '';
+    const started = Date.parse(primaryLiveRun.run.startedAt);
     if (Number.isNaN(started)) return '';
     return formatElapsedClock(Math.max(0, clockTick - started));
-  }, [aiActiveRun?.startedAt, clockTick]);
+  }, [primaryLiveRun?.run.startedAt, clockTick]);
 
   // Unsaved draft protection
   const dirtyPaths = useMemo(
@@ -556,7 +562,6 @@ export const EpisodeStudioPage: React.FC = () => {
     for (const fn of liveUnsubsRef.current.values()) fn();
     liveUnsubsRef.current.clear();
     setLiveRunsMap({});
-    setAiStreaming(false);
     setAiActiveRun(null);
     setAiEvents([]);
     setAiProgress(null);
@@ -607,6 +612,23 @@ export const EpisodeStudioPage: React.FC = () => {
     try {
       const list = await api.listAgentRuns({ projectId, episodeKey: episode?.episodeKey });
       setAiRuns(list);
+      // Reconcile any stale liveRunsMap entries that have already finished on the server
+      const statusById = new Map(list.map((r) => [r.runId, r]));
+      const staleIds = Object.keys(liveRunsMapRef.current).filter((id) => {
+        const srv = statusById.get(id);
+        return srv && srv.status !== 'running';
+      });
+      if (staleIds.length > 0) {
+        for (const id of staleIds) {
+          liveUnsubsRef.current.get(id)?.();
+          liveUnsubsRef.current.delete(id);
+        }
+        setLiveRunsMap((prev) => {
+          const next = { ...prev };
+          for (const id of staleIds) delete next[id];
+          return next;
+        });
+      }
     } catch {
       // ignore
     }
@@ -667,7 +689,6 @@ export const EpisodeStudioPage: React.FC = () => {
       if (focusThisRun) {
         unsubRef.current?.();
         unsubRef.current = null;
-        setAiStreaming(true);
         setAiEvents([]);
         setAiProgress(null);
         setAiActiveRun(initialRun);
@@ -738,36 +759,44 @@ export const EpisodeStudioPage: React.FC = () => {
               (x) => x.run.runId !== runId && x.run.status === 'running'
             );
 
-            if (isFocused) {
-              setAiStreaming(remainingRunning.length > 0);
-              setAiProgress({
-                phase: 'finalizing',
-                percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
-                headline:
-                  finalStatus === 'completed'
-                    ? 'AI 已完成'
-                    : finalStatus === 'cancelled'
-                    ? '已手动停止'
-                    : '执行未成功',
-                detail:
-                  finalStatus === 'completed'
-                    ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
-                    : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
-                engineLabel: 'AI',
-                ts: new Date().toISOString(),
-              });
+            const finishedProgress: AgentProgressPayload = {
+              phase: 'finalizing',
+              percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
+              headline:
+                finalStatus === 'completed'
+                  ? 'AI 已完成'
+                  : finalStatus === 'cancelled'
+                  ? '已手动停止'
+                  : '执行未成功',
+              detail:
+                finalStatus === 'completed'
+                  ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
+                  : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+              engineLabel: 'AI',
+              ts: new Date().toISOString(),
+            };
 
-              setAiActiveRun((prev) =>
-                prev && prev.runId === runId
-                  ? {
-                      ...prev,
-                      status: finalStatus,
-                      durationMs: ev.data.durationMs,
-                      exitCode: ev.data.exitCode,
-                      errorMessage: lastErr || prev.errorMessage,
-                    }
-                  : prev
-              );
+            if (remainingRunning.length > 0) {
+              // If the focused run just finished while sibling parallel run(s) are still active,
+              // promote the next active sibling so single-run indicators stay accurate.
+              if (isFocused) {
+                const nextActive = remainingRunning[0];
+                setAiActiveRun(nextActive.run);
+                setAiProgress(nextActive.progress);
+              }
+            } else {
+              // All live runs have finished: settle active run to the final completed record
+              setAiProgress(finishedProgress);
+              setAiActiveRun((prev) => {
+                const base = prev && prev.runId === runId ? prev : initialRun;
+                return {
+                  ...base,
+                  status: finalStatus,
+                  durationMs: ev.data.durationMs,
+                  exitCode: ev.data.exitCode,
+                  errorMessage: lastErr || base.errorMessage,
+                };
+              });
             }
 
             const finishedStep = initialRun.step;
@@ -1015,9 +1044,7 @@ export const EpisodeStudioPage: React.FC = () => {
             delete next[runId];
             return next;
           });
-          if (aiActiveRunRef.current?.runId === runId) {
-            setAiStreaming(false);
-          }
+          void loadRuns();
         },
       });
       liveUnsubsRef.current.set(runId, unsub);
@@ -1306,7 +1333,6 @@ export const EpisodeStudioPage: React.FC = () => {
       setAiActiveRun(run);
       setAiEvents([]);
       setAiProgress(null);
-      setAiStreaming(Object.keys(liveRunsMapRef.current).length > 0);
       unsubRef.current = subscribeAgentRunStream(run.runId, {
         onEvent: (ev) => {
           setAiEvents((prev) => [...prev.slice(-1500), ev]);
@@ -1571,18 +1597,22 @@ export const EpisodeStudioPage: React.FC = () => {
             onClick={() => setInspectorOpen((v) => !v)}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition',
-              aiStreaming
-                ? 'border-[#e2b354]/55 bg-[#e2b354]/14 text-[#edd08a]'
+              anyLiveStreaming
+                ? 'border-[#e2b354]/55 bg-[#e2b354]/15 text-[#edd08a]'
                 : inspectorOpen
-                ? 'border-[#e2b354]/45 bg-[#e2b354]/12 text-[#edd08a]'
+                ? 'border-[#e2b354]/45 bg-[#e2b354]/10 text-[#edd08a]'
                 : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}
           >
             <PanelRight className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">
-              {aiStreaming && runningElapsedLabel ? `检视 · ${runningElapsedLabel}` : '检视面板'}
+              {anyLiveStreaming && runningElapsedLabel
+                ? liveRuns.length > 1
+                  ? `检视 · ${liveRuns.length}路 ${runningElapsedLabel}`
+                  : `检视 · ${runningElapsedLabel}`
+                : '检视面板'}
             </span>
-            {aiStreaming && (
+            {anyLiveStreaming && (
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
             )}
           </button>
@@ -1643,8 +1673,10 @@ export const EpisodeStudioPage: React.FC = () => {
             agentProgressText={
               liveRuns.length > 1
                 ? `并行生成中（${liveRuns.length} 路）`
-                : anyLiveStreaming && aiProgress?.headline
-                ? `${aiProgress.headline} · ${runningElapsedLabel}`
+                : primaryLiveRun?.progress?.headline
+                ? `${primaryLiveRun.progress.headline} · ${runningElapsedLabel}`
+                : anyLiveStreaming && runningElapsedLabel
+                ? `AI 正在生成中… · ${runningElapsedLabel}`
                 : undefined
             }
             liveRuns={liveRuns}
@@ -1761,16 +1793,18 @@ export const EpisodeStudioPage: React.FC = () => {
       )}
 
       {/* Floating Mini Progress Capsule when drawer is collapsed and AI is running */}
-      {aiStreaming && (!inspectorOpen || viewMode === 'script-qa') && (
+      {anyLiveStreaming && (!inspectorOpen || viewMode === 'script-qa') && (
         <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
           <div className="pointer-events-auto flex w-full max-w-lg items-center justify-between gap-3 rounded-2xl border border-[#e2b354]/45 bg-[#13151c]/95 px-4 py-2.5 shadow-2xl backdrop-blur-xl">
             <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#e2b354]" />
               <span className="truncate font-medium text-white">
-                {aiProgress?.headline || 'AI 正在生成中…'}
+                {liveRuns.length > 1
+                  ? `并行生成中（${liveRuns.length}/5 路）`
+                  : primaryLiveRun?.progress?.headline || 'AI 正在生成中…'}
               </span>
               <span className="shrink-0 font-mono text-[#edd08a]">
-                {Math.round(aiProgress?.percent ?? 4)}% · {runningElapsedLabel}
+                {Math.round(primaryLiveRun?.progress?.percent ?? 4)}% · {runningElapsedLabel}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1787,7 +1821,7 @@ export const EpisodeStudioPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => void handleCancelAiRun()}
+                onClick={() => void handleCancelAiRun(primaryLiveRun?.run.runId)}
                 className="rounded-full border border-[#EF4444]/40 bg-[#EF4444]/15 px-2.5 py-1 text-xs text-[#FCA5A5] hover:bg-[#EF4444]/25"
               >
                 停止

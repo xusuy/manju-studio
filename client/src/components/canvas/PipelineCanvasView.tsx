@@ -195,8 +195,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   );
 
   const effectiveLiveRuns = useMemo<LiveRunEntry[]>(() => {
-    if (liveRuns.length > 0) return liveRuns;
-    if (agentRunning && aiActiveRun) return [{ run: aiActiveRun, progress: aiProgress }];
+    const running = liveRuns.filter((x) => x.run.status === 'running');
+    if (running.length > 0) return running;
+    if (agentRunning && aiActiveRun && aiActiveRun.status === 'running') {
+      return [{ run: aiActiveRun, progress: aiProgress }];
+    }
     return [];
   }, [liveRuns, agentRunning, aiActiveRun, aiProgress]);
 

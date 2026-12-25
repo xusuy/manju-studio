@@ -260,12 +260,18 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
+  const activeLiveRuns = useMemo(
+    () => liveRuns.filter((x) => x.run.status === 'running'),
+    [liveRuns]
+  );
+  const effectiveStreaming = activeLiveRuns.length > 0;
+
   useEffect(() => {
-    if (!aiStreaming) return;
+    if (!effectiveStreaming) return;
     setNowTs(Date.now());
     const id = window.setInterval(() => setNowTs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [aiStreaming]);
+  }, [effectiveStreaming]);
 
   useEffect(() => {
     if (selectedNodeId === BEAT_NODE_ID) setAiStep(1);
@@ -308,16 +314,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       (a) => a.name.toLowerCase().includes(q) || a.relPath.toLowerCase().includes(q)
     );
   }, [allImages, assetQuery]);
-
-  const elapsedLabel = useMemo(() => {
-    if (!aiActiveRun) return '';
-    if (!aiStreaming && aiActiveRun.durationMs !== undefined) {
-      return formatDurationMs(aiActiveRun.durationMs);
-    }
-    const started = Date.parse(aiActiveRun.startedAt);
-    if (Number.isNaN(started)) return '';
-    return formatElapsedClock(Math.max(0, nowTs - started));
-  }, [aiActiveRun, aiStreaming, nowTs]);
 
   const shots = storyboardReport?.shots ?? [];
   const tasks = happywanReport?.tasks ?? [];
@@ -686,10 +682,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
   if (!open) return null;
 
-  const isCompleted = !aiStreaming && aiActiveRun?.status === 'completed';
-  const percent = isCompleted
-    ? 100
-    : Math.max(4, Math.min(100, Math.round(aiProgress?.percent ?? 4)));
+  const isCompleted = aiActiveRun?.status === 'completed';
   const timelineIdx = phaseToTimelineIndex(aiProgress?.phase ?? null, isCompleted);
 
   const selectedShot =
@@ -2410,7 +2403,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             >
               <Icon className="h-3.5 w-3.5" />
               <span>{label}</span>
-              {id === 'ai' && aiStreaming && (
+              {id === 'ai' && effectiveStreaming && (
                 <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
               )}
             </button>
@@ -2428,17 +2421,17 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       </div>
 
       {/* Pinned Compact Live Progress Card (supports single run OR multi-video parallel queue) */}
-      {liveRuns.length > 1 ? (
+      {activeLiveRuns.length > 1 ? (
         <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.07] px-4 py-3">
           <div className="flex items-center justify-between text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#f6dfa2]">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e2b354]" />
-              并行生成中（{liveRuns.length}/5 路）
+              并行生成中（{activeLiveRuns.length}/5 路）
             </span>
             <span className="text-xs text-zinc-400">点击跳转对应画布</span>
           </div>
           <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5 scrollbar-thin">
-            {liveRuns.map((entry) => {
+            {activeLiveRuns.map((entry) => {
               const r = entry.run;
               const pct = Math.max(4, Math.min(99, Math.round(entry.progress?.percent ?? 8)));
               const started = Date.parse(r.startedAt);
@@ -2500,55 +2493,75 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             })}
           </div>
         </div>
-      ) : aiStreaming && aiActiveRun ? (
-        <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.08] px-4 py-3">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                const targetId =
-                  resolveExecutingCanvasTarget(aiActiveRun, shots, tasks)?.primaryScrollNodeId ??
-                  null;
-                if (targetId) onSelectNode(targetId);
-              }}
-              title="点击跳转并居中定位到左侧画布对应卡片"
-              className="flex min-w-0 items-center gap-1.5 text-left font-semibold text-[#edd08a] hover:text-[#f6dfa2]"
-            >
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-              <span className="truncate">{aiProgress?.headline || 'AI 正在生成中…'}</span>
-            </button>
-            <span className="shrink-0 font-mono text-zinc-200">
-              {percent}% · {elapsedLabel}
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
-            <div
-              className="executing-bar-shimmer h-full rounded-full transition-all duration-300"
-              style={{ width: `${percent}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs text-zinc-300">
-              {aiActiveRun.taskKind === 'image_gen'
-                ? 'AI 视觉生图'
-                : aiActiveRun.taskKind === 'video_gen'
-                ? 'AI 视频生成'
-                : 'AI 创作引擎'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onCancelAiRun(aiActiveRun.runId)}
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-[#EF4444]/40 bg-[#EF4444]/15 px-2 py-0.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/25"
-            >
-              <Square className="h-3 w-3" />
-              停止
-            </button>
-          </div>
-        </div>
+      ) : activeLiveRuns.length === 1 ? (
+        (() => {
+          const single = activeLiveRuns[0];
+          const singleRun = single.run;
+          const singlePct = Math.max(4, Math.min(99, Math.round(single.progress?.percent ?? 8)));
+          const singleStarted = Date.parse(singleRun.startedAt);
+          const singleClock = Number.isNaN(singleStarted)
+            ? ''
+            : formatElapsedClock(Math.max(0, (clockTick || nowTs) - singleStarted));
+          return (
+            <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.08] px-4 py-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId =
+                      singleRun.taskKind === 'video_gen' && singleRun.happywanTaskNo
+                        ? videoNodeId(singleRun.happywanTaskNo)
+                        : resolveExecutingCanvasTarget(singleRun, shots, tasks)?.primaryScrollNodeId ??
+                          null;
+                    if (targetId) onSelectNode(targetId);
+                  }}
+                  title="点击跳转并居中定位到左侧画布对应卡片"
+                  className="flex min-w-0 items-center gap-1.5 text-left font-semibold text-[#edd08a] hover:text-[#f6dfa2]"
+                >
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  <span className="truncate">
+                    {single.progress?.headline ||
+                      (singleRun.taskKind === 'video_gen' && singleRun.happywanTaskNo
+                        ? `视频 · 任务 ${singleRun.happywanTaskNo} 生成中…`
+                        : 'AI 正在生成中…')}
+                  </span>
+                </button>
+                <span className="shrink-0 font-mono tabular-nums text-zinc-200">
+                  {singlePct}%{singleClock ? ` · ${singleClock}` : ''}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
+                <div
+                  className="executing-bar-shimmer h-full rounded-full transition-all duration-300"
+                  style={{ width: `${singlePct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs text-zinc-300">
+                  {singleRun.taskKind === 'image_gen'
+                    ? 'AI 视觉生图'
+                    : singleRun.taskKind === 'video_gen'
+                    ? singleRun.happywanTaskNo
+                      ? `AI 视频生成 · 任务 ${singleRun.happywanTaskNo}`
+                      : 'AI 视频生成'
+                    : 'AI 创作引擎'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onCancelAiRun(singleRun.runId)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#EF4444]/40 bg-[#EF4444]/15 px-2 py-0.5 text-xs font-medium text-[#FCA5A5] hover:bg-[#EF4444]/25"
+                >
+                  <Square className="h-3 w-3" />
+                  停止
+                </button>
+              </div>
+            </div>
+          );
+        })()
       ) : null}
 
       {/* Pinned Result / Error Banner when latest AI run finished while viewing Node/Assets tab */}
-      {!aiStreaming &&
+      {!effectiveStreaming &&
         aiActiveRun &&
         tab !== 'ai' &&
         dismissedRunId !== aiActiveRun.runId &&
