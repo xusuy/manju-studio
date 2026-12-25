@@ -20,6 +20,7 @@ import type {
   AgentTaskKind,
   EpisodeDetail,
   EpisodeSettingsReq,
+  GeneratedAssetItem,
   HappyWanValidationReport,
   ProjectAssetsPayload,
   ProjectDetail,
@@ -37,9 +38,11 @@ import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
   BEAT_NODE_ID,
+  shotNodeId,
   type InspectorTab,
   type MainViewMode,
   type ScriptQaChainStage,
+  type StoryboardChainStage,
 } from '../components/canvas/canvasTypes';
 import {
   HappyWanGenModal,
@@ -120,6 +123,21 @@ export const EpisodeStudioPage: React.FC = () => {
     stage: ScriptQaChainStage;
   } | null>(null);
   scriptQaChainRef.current = scriptQaChain;
+  const [storyboardChain, setStoryboardChain] = useState<{
+    routeKey: string;
+    dryRun: boolean;
+    stage: StoryboardChainStage;
+  } | null>(null);
+  const storyboardChainRef = useRef<{
+    routeKey: string;
+    dryRun: boolean;
+    stage: StoryboardChainStage;
+  } | null>(null);
+  storyboardChainRef.current = storyboardChain;
+  const [newlyGeneratedAssets, setNewlyGeneratedAssets] = useState<{
+    runId: string;
+    assets: GeneratedAssetItem[];
+  } | null>(null);
   const startAiRunRef = useRef<
     ((params: {
       step: StepNumber;
@@ -132,6 +150,7 @@ export const EpisodeStudioPage: React.FC = () => {
       happywanSeed?: number;
       confirmToken?: string;
       autoChainQa?: boolean;
+      autoChainImages?: boolean;
       keepChain?: boolean;
     }) => Promise<void>) | null
   >(null);
@@ -470,6 +489,8 @@ export const EpisodeStudioPage: React.FC = () => {
     setAiEvents([]);
     setAiProgress(null);
     setScriptQaChain(null);
+    setStoryboardChain(null);
+    setNewlyGeneratedAssets(null);
     setExecutingPromptTaskNo(null);
     setMappingPreview(null);
     setFiles({});
@@ -608,6 +629,9 @@ export const EpisodeStudioPage: React.FC = () => {
             const activeChain = scriptQaChainRef.current;
             const sameRouteChain =
               activeChain && activeChain.routeKey === routeKeyRef.current ? activeChain : null;
+            const activeSbChain = storyboardChainRef.current;
+            const sameRouteSbChain =
+              activeSbChain && activeSbChain.routeKey === routeKeyRef.current ? activeSbChain : null;
 
             // Preserve dirty drafts, clear clean cached files so they reload fresh from disk
             setFiles((prev) => {
@@ -625,11 +649,89 @@ export const EpisodeStudioPage: React.FC = () => {
 
             if (finalStatus !== 'completed') {
               if (sameRouteChain) setScriptQaChain(null);
+              if (sameRouteSbChain) setStoryboardChain(null);
               if (finalStatus === 'failed') {
                 pushToast({
                   tone: 'error',
                   title: 'AI 执行未成功',
                   description: lastErr || '请展开 AI 进度面板查看详情',
+                });
+              }
+              return;
+            }
+
+            // Auto-chain: Step 4 (Storyboard Split) -> Check Missing Assets -> Auto Step 4 (Codex image_gen)
+            if (finishedStep === 4 && finishedKind === 'general' && sameRouteSbChain) {
+              void (async () => {
+                try {
+                  const sbReport = await api.validateStoryboard(projectId, seasonId, episodeId, {});
+                  if (routeKeyRef.current !== sameRouteSbChain.routeKey) return;
+                  const missingRefs = [
+                    ...new Set(
+                      sbReport.shots.flatMap((s) =>
+                        s.resolvedAssets.filter((a) => !a.existsOnDisk).map((a) => a.ref)
+                      )
+                    ),
+                  ];
+
+                  if (missingRefs.length === 0) {
+                    setStoryboardChain(null);
+                    if (sbReport.shots.length > 0) {
+                      setSelectedNodeId(shotNodeId(sbReport.shots[0].shotNo));
+                    }
+                    pushToast({
+                      tone: 'success',
+                      title: `分镜拆解完成（${sbReport.shotCount} 镜）`,
+                      description: '全部引用资产均已齐备，可直接进入 04A 编译视频提示词。',
+                    });
+                    return;
+                  }
+
+                  setStoryboardChain({ ...sameRouteSbChain, stage: 'generating_images' });
+                  const previewRefs = missingRefs.slice(0, 4).join('、') + (missingRefs.length > 4 ? '…' : '');
+                  pushToast({
+                    tone: 'info',
+                    title: `①/2 分镜已拆解，自动调用 Codex 补齐 ${missingRefs.length} 项缺图`,
+                    description: `缺失资产：${previewRefs}`,
+                  });
+                  await startAiRunRef.current?.({
+                    step: 4,
+                    taskKind: 'image_gen',
+                    dryRun: sameRouteSbChain.dryRun,
+                    keepChain: true,
+                  });
+                } catch {
+                  setStoryboardChain(null);
+                }
+              })();
+              return;
+            }
+
+            // Step 4 Codex image_gen finished -> present newly generated assets directly for visual review!
+            if (finishedStep === 4 && finishedKind === 'image_gen') {
+              if (sameRouteSbChain) setStoryboardChain(null);
+              const genAssets = ev.data.generatedAssets ?? [];
+              if (genAssets.length > 0) {
+                setNewlyGeneratedAssets({ runId, assets: genAssets });
+                setInspectorTab('node');
+                setInspectorOpen(true);
+                const firstShot = genAssets.find((g) => g.referencedShots && g.referencedShots.length > 0)
+                  ?.referencedShots?.[0];
+                if (firstShot) {
+                  setSelectedNodeId(shotNodeId(firstShot));
+                }
+                pushToast({
+                  tone: 'success',
+                  title: `Codex 已补齐 ${genAssets.length} 张资产图`,
+                  description: '已在右侧面板直接展开目检验收画廊，无需去资产库翻找。',
+                });
+              } else {
+                pushToast({
+                  tone: 'info',
+                  title: 'Codex 补图执行完成',
+                  description: sameRouteSbChain?.dryRun
+                    ? '当前为演练模式，未实际写入图片。'
+                    : '未检测到新增图片文件，请查看 AI 日志或剩余缺图提示。',
                 });
               }
               return;
@@ -771,6 +873,7 @@ export const EpisodeStudioPage: React.FC = () => {
       happywanSeed?: number;
       confirmToken?: string;
       autoChainQa?: boolean;
+      autoChainImages?: boolean;
       keepChain?: boolean;
     }) => {
       if (!projectId || !seasonId || !episodeId) return;
@@ -779,6 +882,11 @@ export const EpisodeStudioPage: React.FC = () => {
         params.step === 2 &&
         (!params.taskKind || params.taskKind === 'general') &&
         params.autoChainQa !== false;
+      const shouldChainImages =
+        !params.keepChain &&
+        params.step === 4 &&
+        (!params.taskKind || params.taskKind === 'general') &&
+        params.autoChainImages !== false;
       if (shouldChainQa) {
         setScriptQaChain({
           routeKey: routeKeyRef.current,
@@ -786,8 +894,17 @@ export const EpisodeStudioPage: React.FC = () => {
           repairAttempted: false,
           stage: 'writing',
         });
+        setStoryboardChain(null);
+      } else if (shouldChainImages) {
+        setStoryboardChain({
+          routeKey: routeKeyRef.current,
+          dryRun: Boolean(params.dryRun),
+          stage: 'splitting',
+        });
+        setScriptQaChain(null);
       } else if (!params.keepChain) {
         setScriptQaChain(null);
+        setStoryboardChain(null);
       }
       try {
         const record = await api.startAgentRun({
@@ -814,6 +931,7 @@ export const EpisodeStudioPage: React.FC = () => {
         attachRunStream(record.runId, record);
       } catch (err) {
         setScriptQaChain(null);
+        setStoryboardChain(null);
         pushToast({
           tone: 'error',
           title: '启动 AI 失败',
@@ -827,6 +945,7 @@ export const EpisodeStudioPage: React.FC = () => {
 
   const handleCancelAiRun = useCallback(async () => {
     setScriptQaChain(null);
+    setStoryboardChain(null);
     const run = aiActiveRunRef.current;
     if (!run) return;
     try {
@@ -1356,6 +1475,8 @@ export const EpisodeStudioPage: React.FC = () => {
             executingElapsedLabel={runningElapsedLabel}
             executingPromptTaskNo={executingPromptTaskNo}
             scriptQaChainStage={scriptQaChain?.stage ?? null}
+            storyboardChainStage={storyboardChain?.stage ?? null}
+            newlyGeneratedAssets={newlyGeneratedAssets?.assets ?? null}
             onOpenAiTab={() => {
               setInspectorTab('ai');
               setInspectorOpen(true);
@@ -1401,6 +1522,9 @@ export const EpisodeStudioPage: React.FC = () => {
             aiEvents={aiEvents}
             aiRuns={aiRuns}
             scriptQaChainStage={scriptQaChain?.stage ?? null}
+            storyboardChainStage={storyboardChain?.stage ?? null}
+            newlyGeneratedAssets={newlyGeneratedAssets?.assets ?? null}
+            onDismissGeneratedAssets={() => setNewlyGeneratedAssets(null)}
             onStartAiRun={handleStartAiRun}
             onCancelAiRun={() => void handleCancelAiRun()}
             onLoadRuns={loadRuns}

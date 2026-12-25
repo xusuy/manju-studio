@@ -7,7 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { Response } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
-  type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type StartAgentRunReq } from '@manju/shared';
+  type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type GeneratedAssetItem,
+  type StartAgentRunReq, type StoryboardValidationReport } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode, seasonDirs, sharedDirs } from '../domain/projectScanner.js';
 import { assembleMount } from '../domain/mountAssembler.js';
@@ -117,11 +118,37 @@ export class Runner {
         ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
         : '剧本格式要求：正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:20`、`0:20-0:45`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
+    const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+    const snapshotImageAssets = (targetEp: ReturnType<typeof getEpisode>) => {
+      const snap = new Map<string, { size: number; mtimeMs: number }>();
+      for (const item of targetEp.assets) {
+        if (!imageExts.has(item.ext.toLowerCase())) continue;
+        const st = fs.statSync(resolveSafeProjectPath(targetEp.root, item.relPath), { throwIfNoEntry: false });
+        if (st?.isFile()) snap.set(item.relPath, { size: st.size, mtimeMs: st.mtimeMs });
+      }
+      return snap;
+    };
+    const missingAssetNote = image && !asset ? (() => {
+      const board = validateEpisode(ep, 'storyboard') as StoryboardValidationReport;
+      const missingMap = new Map<string, string[]>();
+      for (const s of board.shots) {
+        for (const a of s.resolvedAssets) {
+          if (a.existsOnDisk) continue;
+          const list = missingMap.get(a.ref) ?? [];
+          if (!list.includes(s.shotNo)) list.push(s.shotNo);
+          missingMap.set(a.ref, list);
+        }
+      }
+      if (!missingMap.size) return '当前分镜引用的资产均已存在于磁盘，请核对无需重复生成。';
+      return '本次检测到的缺失资产编号（仅需补绘以下缺失项，已存在的资产严禁重复生成或覆盖）：' +
+        [...missingMap.entries()].map(([ref, sList]) => `${ref}（${sList.join('、')}）`).join('；');
+    })() : undefined;
     const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
     const prompt = (job ? ['HappyWan 任务 '+happywanTaskNo,job.result.resolution,mode==='dry-run'?'仅本地预检':'已确认估价'] :
       asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
         '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
-      image ? [plan.role,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
+      image ? [plan.role,`工作目录：${projectAbs}`,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
+      missingAssetNote,
       '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',...files,
       '归档铁律：沿用分镜资产编号，按“编号_中文名称_视图.png”命名，分类归档，禁止覆盖已有素材。',
       ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),...seasonDirs.map(dir=>ep.seasonDir+'/本季专属资产/'+dir+'/'),
@@ -179,6 +206,7 @@ export class Runner {
       }
       if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
+      const beforeImages = image ? snapshotImageAssets(ep) : undefined;
       if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
       const cli = runCli(ep,step,runId,profile,prompt,output,validating);
       const details = image ? ['正在核对分镜与已有资产…','正在绘制缺失的视觉母图…','正在按中文规范归档图片…'] :
@@ -211,6 +239,45 @@ export class Runner {
             fs.rmSync(file,{force:true});
           }
         });
+      }
+      if (image && beforeImages && !abort.signal.aborted && !result.error && result.exitCode===0) {
+        const afterEp = getEpisode(projectId,seasonId,episodeId);
+        const afterBoard = afterEp.files[3].exists
+          ? (validateEpisode(afterEp,'storyboard') as StoryboardValidationReport)
+          : null;
+        const generated: GeneratedAssetItem[] = [];
+        for (const item of afterEp.assets) {
+          if (!imageExts.has(item.ext.toLowerCase())) continue;
+          const st = fs.statSync(resolveSafeProjectPath(afterEp.root, item.relPath), { throwIfNoEntry: false });
+          if (!st?.isFile()) continue;
+          const prev = beforeImages.get(item.relPath);
+          const isSingleTarget = Boolean(asset && item.relPath === asset.rel);
+          if (!prev || prev.size !== st.size || prev.mtimeMs !== st.mtimeMs || isSingleTarget) {
+            const referencedShots = afterBoard
+              ? afterBoard.shots
+                  .filter((s) =>
+                    s.resolvedAssets.some(
+                      (ra) =>
+                        ra.name === item.name ||
+                        (ra.url && ra.url.split('?')[0] === item.url.split('?')[0])
+                    )
+                  )
+                  .map((s) => s.shotNo)
+              : [];
+            generated.push({
+              relPath: item.relPath,
+              name: item.name,
+              url: item.url,
+              category: item.category,
+              size: item.size,
+              ext: item.ext,
+              created: !prev,
+              referencedShots,
+            });
+          }
+        }
+        record.generatedAssets = generated;
+        if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
       }
       if (!image && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
         const current = getEpisode(projectId,seasonId,episodeId);
@@ -253,7 +320,7 @@ export class Runner {
       }
       progress('finalizing',100,status==='completed' ? 'AI 生成已完成' : status==='cancelled' ? 'AI 生成已取消' : 'AI 生成失败',
         record.errorMessage ?? `${episodeId} · ${plan.title}`);
-      stream.emit({type:'done',data:{status,durationMs,exitCode:record.exitCode,readonlyAuditViolation:record.readonlyAuditViolation}});
+      stream.emit({type:'done',data:{status,durationMs,exitCode:record.exitCode,readonlyAuditViolation:record.readonlyAuditViolation,generatedAssets:record.generatedAssets}});
     };
     this.records.set(runId,record);
     this.streams.set(runId,stream);

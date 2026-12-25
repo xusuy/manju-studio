@@ -495,3 +495,37 @@ it('本地轮询中断后自动续查云端 task_id 并拉取成片，且支持�
     fetchSpy.mockRestore();
   }
 });
+
+it('批量补图提示词列出缺失资产编号，结束后通过差集回传新增图片与关联镜号',async()=>{
+  const adapter=await import('../src/agents/cliAdapter.js');
+  const sbRel=episodeDir+'/第01集_分镜表.md';
+  const origSb=read(sbRel);
+  const propRel='共享资产库/02_核心道具与全息UI母图/道具99_测试茶杯_三视图.png';
+  let capturedPrompt='';
+  try {
+    write(sbRel,'| 镜01 | 00:00-00:04 | 4s | 近景 | 道具99 | 拍碎茶杯 | 无 | 碎裂声 | S |\n');
+    vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,_profile,text)=>{
+      capturedPrompt=text;
+      fs.mkdirSync(path.dirname(file(propRel)),{recursive:true});
+      fs.writeFileSync(file(propRel),png);
+      return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+    });
+    const {runId}=(await run({step:4,taskKind:'image_gen'}).expect(200)).body.data;
+    const sse=await stream(runId);
+    expect(capturedPrompt).toContain('道具99（镜01）');
+    expect(sse.text).toContain('"generatedAssets"');
+    expect(sse.text).toContain('道具99_测试茶杯_三视图.png');
+    const saved=(await api.get(runs+'/'+runId).expect(200)).body.data;
+    expect(saved.generatedAssets).toEqual([
+      expect.objectContaining({
+        relPath:propRel,
+        name:'道具99_测试茶杯_三视图.png',
+        created:true,
+        referencedShots:['镜01'],
+      })
+    ]);
+  } finally {
+    write(sbRel,origSb);
+    fs.rmSync(file(propRel),{force:true});
+  }
+});

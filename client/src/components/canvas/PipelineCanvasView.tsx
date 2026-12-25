@@ -23,6 +23,7 @@ import type {
   AgentProgressPayload,
   AgentRunRecord,
   EpisodeDetail,
+  GeneratedAssetItem,
   HappyWanTaskItem,
   HappyWanValidationReport,
   StoryboardShotItem,
@@ -47,6 +48,7 @@ import {
   shotNodeId,
   videoNodeId,
   type ScriptQaChainStage,
+  type StoryboardChainStage,
 } from './canvasTypes';
 
 interface WirePath {
@@ -78,6 +80,8 @@ interface PipelineCanvasViewProps {
   executingElapsedLabel?: string;
   executingPromptTaskNo?: string | null;
   scriptQaChainStage?: ScriptQaChainStage | null;
+  storyboardChainStage?: StoryboardChainStage | null;
+  newlyGeneratedAssets?: GeneratedAssetItem[] | null;
   onOpenAiTab?: () => void;
 }
 
@@ -105,6 +109,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   executingElapsedLabel = '',
   executingPromptTaskNo = null,
   scriptQaChainStage = null,
+  storyboardChainStage = null,
+  newlyGeneratedAssets = null,
   onOpenAiTab,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -189,11 +195,32 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
             shots,
             tasks,
             executingPromptTaskNo,
-            scriptQaChainStage
+            scriptQaChainStage,
+            storyboardChainStage
           )
         : null,
-    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo, scriptQaChainStage]
+    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo, scriptQaChainStage, storyboardChainStage]
   );
+
+  const missingAssetCount = useMemo(() => {
+    const missing = new Set<string>();
+    for (const s of shots) {
+      for (const a of s.resolvedAssets) {
+        if (!a.existsOnDisk) missing.add(a.ref);
+      }
+    }
+    return missing.size;
+  }, [shots]);
+
+  const newlyGenShotSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of newlyGeneratedAssets ?? []) {
+      for (const sn of g.referencedShots ?? []) {
+        set.add(normalizeShotNo(sn));
+      }
+    }
+    return set;
+  }, [newlyGeneratedAssets]);
 
   const executingPercent = Math.max(4, Math.min(99, Math.round(aiProgress?.percent ?? 8)));
 
@@ -909,9 +936,16 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   <span className="text-xs font-semibold text-zinc-100">AI 分镜拆解</span>
                 </div>
                 {renderColumnExecutingPill(2) ?? (
-                  <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-300">
-                    {shots.length} 镜
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {missingAssetCount > 0 && (
+                      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
+                        缺 {missingAssetCount} 图
+                      </span>
+                    )}
+                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-300">
+                      {shots.length} 镜
+                    </span>
+                  </div>
                 )}
               </div>
 
@@ -995,9 +1029,16 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       </div>
 
                       <div className="mt-2.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-white">{norm}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-semibold text-white">{norm}</span>
+                          {newlyGenShotSet.has(norm) && (
+                            <span className="rounded border border-[#34D399]/45 bg-[#34D399]/15 px-1.5 py-0.5 text-xs font-medium text-[#6EE7B7]">
+                              新补图
+                            </span>
+                          )}
+                        </div>
                         {assignedTask && (
-                          <span className="rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 font-mono text-xs text-amber-300">
+                          <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
                             → 任务{assignedTask}
                           </span>
                         )}

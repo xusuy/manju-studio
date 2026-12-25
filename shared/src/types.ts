@@ -505,10 +505,22 @@ export interface StartAgentRunReq {
 
 export type AgentRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 
+export interface GeneratedAssetItem {
+  relPath: string;
+  name: string;
+  url: string;
+  category: MediaAssetCategory;
+  size: number;
+  ext: string;
+  created: boolean;
+  referencedShots?: string[];
+}
+
 export interface AgentRunRecord {
   targetAssetRelPath?: string;
   happywanTaskNo?: string;
   remoteTaskId?: string;
+  generatedAssets?: GeneratedAssetItem[];
   runId: string;
   projectId: string;
   seasonId: string;
@@ -561,13 +573,14 @@ export type AgentStreamEvent =
   | { id: number; type: 'validation'; data: { kind: 'script' | 'storyboard' | 'happywan'; report: unknown } }
   | { id: number; type: 'status'; data: { status: AgentRunStatus; message?: string } }
   | { id: number; type: 'error'; data: { code: string; message: string } }
-  | {
-      id: number;
-      type: 'done';
-      data: {
-        status: 'completed' | 'failed' | 'cancelled';
-        exitCode?: number;
-        durationMs: number;
-        readonlyAuditViolation?: string[];
+    | {
+        id: number;
+        type: 'done';
+        data: {
+          status: 'completed' | 'failed' | 'cancelled';
+          exitCode?: number;
+          durationMs: number;
+          readonlyAuditViolation?: string[];
+          generatedAssets?: GeneratedAssetItem[];
+        };
       };
-    };

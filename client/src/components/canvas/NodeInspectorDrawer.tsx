@@ -34,6 +34,7 @@ import type {
   AgentTaskKind,
   EpisodeDetail,
   EpisodeSettingsReq,
+  GeneratedAssetItem,
   HappyWanValidationReport,
   MediaAssetItem,
   MountPlan,
@@ -67,6 +68,7 @@ import {
   videoNodeId,
   type InspectorTab,
   type ScriptQaChainStage,
+  type StoryboardChainStage,
 } from './canvasTypes';
 import { MediaVersionManager } from './MediaVersionManager';
 
@@ -164,6 +166,9 @@ interface NodeInspectorDrawerProps {
   aiEvents: AgentStreamEvent[];
   aiRuns: AgentRunRecord[];
   scriptQaChainStage?: ScriptQaChainStage | null;
+  storyboardChainStage?: StoryboardChainStage | null;
+  newlyGeneratedAssets?: GeneratedAssetItem[] | null;
+  onDismissGeneratedAssets?: () => void;
   onStartAiRun: (params: {
     step: StepNumber;
     taskKind?: AgentTaskKind;
@@ -215,6 +220,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   aiEvents,
   aiRuns,
   scriptQaChainStage = null,
+  storyboardChainStage = null,
+  newlyGeneratedAssets = null,
+  onDismissGeneratedAssets,
   onStartAiRun,
   onCancelAiRun,
   onLoadRuns,
@@ -344,6 +352,226 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     const linked = new Set(tasks.map((t) => t.videoRelPath).filter(Boolean));
     return episode.videoClips.filter((c) => !linked.has(c.relPath));
   }, [episode.videoClips, tasks]);
+
+  // Unique missing storyboard assets across the whole episode (for soft warning & 1-click Codex fill)
+  const missingAssetsSummary = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const s of shots) {
+      const norm = normalizeShotNo(s.shotNo);
+      for (const a of s.resolvedAssets) {
+        if (a.existsOnDisk) continue;
+        const list = map.get(a.ref) ?? [];
+        if (!list.includes(norm)) list.push(norm);
+        map.set(a.ref, list);
+      }
+    }
+    return [...map.entries()].map(([ref, refShots]) => ({ ref, shots: refShots }));
+  }, [shots]);
+
+  const renderMissingAssetsAlert = (inPromptStep = false) => {
+    if (missingAssetsSummary.length === 0) return null;
+    const isFilling =
+      aiStreaming && aiActiveRun?.step === 4 && aiActiveRun?.taskKind === 'image_gen';
+    return (
+      <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3">
+        <div className="flex items-start gap-2 text-xs text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+          <div className="min-w-0 space-y-1">
+            <div className="font-semibold">
+              当前仍缺 {missingAssetsSummary.length} 项分镜资产图
+            </div>
+            <p className="leading-relaxed text-amber-100/85">
+              {inPromptStep
+                ? '可先编译提示词预览文字，但进入 04B 生成视频前必须补齐缺失参考图。'
+                : '可先继续预览提示词，但 04B 生成视频前必须补齐以下缺失资产：'}
+            </p>
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {missingAssetsSummary.map((item) => (
+                <span
+                  key={item.ref}
+                  className="rounded border border-amber-400/35 bg-black/30 px-1.5 py-0.5 font-mono text-xs text-amber-200"
+                  title={`引用分镜：${item.shots.join('、')}`}
+                >
+                  {item.ref} ({item.shots.slice(0, 2).join('/')}
+                  {item.shots.length > 2 ? '…' : ''})
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={aiStreaming}
+          onClick={() => onStartAiRun({ step: 4, taskKind: 'image_gen', dryRun: dryRunPreview })}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+        >
+          {isFilling ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          {isFilling
+            ? 'Codex 正在补齐缺失资产…'
+            : `一键用 Codex 补齐这 ${missingAssetsSummary.length} 项缺图`}
+        </button>
+      </div>
+    );
+  };
+
+  const renderNewlyGeneratedGallery = () => {
+    if (!newlyGeneratedAssets || newlyGeneratedAssets.length === 0) return null;
+    return (
+      <div className="space-y-3 rounded-xl border border-[#34D399]/40 bg-[#111618] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6EE7B7]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            本次 Codex 新增 / 更新资产验收（{newlyGeneratedAssets.length} 张）
+          </span>
+          {onDismissGeneratedAssets && (
+            <button
+              type="button"
+              onClick={onDismissGeneratedAssets}
+              className="text-xs text-zinc-400 hover:text-zinc-200"
+            >
+              收起
+            </button>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          {newlyGeneratedAssets.map((item) => {
+            const imgUrl = `${item.url}${item.url.includes('?') ? '&' : '?'}v=${mediaRefreshKey}`;
+            const isExpanded = selectedAssetRel === item.relPath;
+            return (
+              <div
+                key={item.relPath}
+                className="space-y-2 rounded-lg border border-white/[0.1] bg-[#0b0c10] p-2.5"
+              >
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenLightbox({
+                        kind: 'image',
+                        url: imgUrl,
+                        title: item.name,
+                        relPath: item.relPath,
+                      })
+                    }
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-md border border-white/[0.1] bg-black/50 transition hover:border-[#e2b354]/60"
+                    title="点击放大目检"
+                  >
+                    <img src={imgUrl} alt={item.name} className="h-full w-full object-cover" />
+                  </button>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
+                          item.created
+                            ? 'bg-[#34D399]/15 text-[#6EE7B7]'
+                            : 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                        )}
+                      >
+                        {item.created ? '新增' : '已重绘'}
+                      </span>
+                      <span className="truncate text-xs font-medium text-zinc-100">
+                        {item.name}
+                      </span>
+                    </div>
+                    {item.referencedShots && item.referencedShots.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-xs text-zinc-400">关联：</span>
+                        {item.referencedShots.map((sn) => {
+                          const normSn = normalizeShotNo(sn);
+                          return (
+                            <button
+                              key={normSn}
+                              type="button"
+                              onClick={() => onSelectNode(shotNodeId(normSn))}
+                              className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-xs text-sky-300 hover:bg-sky-500/20"
+                            >
+                              {normSn}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLightbox({
+                            kind: 'image',
+                            url: imgUrl,
+                            title: item.name,
+                            relPath: item.relPath,
+                          })
+                        }
+                        className="rounded border border-white/[0.14] bg-white/[0.04] px-2 py-0.5 text-xs text-zinc-200 hover:bg-white/[0.1]"
+                      >
+                        放大目检
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAssetRel(isExpanded ? null : item.relPath)}
+                        className="rounded border border-[#e2b354]/40 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-medium text-[#edd08a] hover:bg-[#e2b354]/25"
+                      >
+                        {isExpanded ? '收起重绘' : '不满意 · 重绘'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <MediaVersionManager
+                    projectId={projectId}
+                    mediaKind="image"
+                    title={item.name}
+                    relPath={item.relPath}
+                    refreshKey={mediaRefreshKey}
+                    isGenerating={
+                      aiStreaming &&
+                      aiActiveRun?.taskKind === 'image_gen' &&
+                      aiActiveRun?.targetAssetRelPath === item.relPath
+                    }
+                    generationHeadline={aiProgress?.headline}
+                    onChanged={() => {
+                      onBumpMediaRefresh();
+                      void onRefreshAssets();
+                      void onRefreshReports();
+                    }}
+                    onOpenLightbox={onOpenLightbox}
+                    onStartCodexRegen={(promptNote) =>
+                      onStartAiRun({
+                        step: 4,
+                        taskKind: 'image_gen',
+                        dryRun: dryRunPreview,
+                        targetAssetRelPath: item.relPath,
+                        userInstruction: promptNote || undefined,
+                      })
+                    }
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onDismissGeneratedAssets?.();
+            onSelectNode(tasks.length > 0 ? promptNodeId(tasks[0].taskNo) : EMPTY_PROMPT_NODE_ID);
+          }}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110"
+        >
+          <span>验收无误，前往 04A 编译提示词</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    );
+  };
 
   // Handlers
   const handleApproveBeat = async (approved: boolean) => {
@@ -1005,10 +1233,10 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           <div className="rounded-xl border border-dashed border-sky-500/35 bg-sky-500/[0.06] p-4 text-center">
             <Clapperboard className="mx-auto h-7 w-7 text-sky-300" />
             <div className="mt-2 text-sm font-semibold text-white">尚未拆解分镜表</div>
-            <p className="mt-1 text-xs text-zinc-400">
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
               {sbLocked
                 ? '需先完成「02 · 剧本 × 独立质检」PASS 后解锁分镜拆解。'
-                : '剧本质检已通过，点击下方按钮一键触发 AI 导演拆解分镜。'}
+                : '自动分两步完成：先拆解 3D 视听分镜，若发现缺图自动调用 Codex 补齐并当面展示验收。'}
             </p>
           </div>
           {sbLocked ? (
@@ -1031,7 +1259,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               ) : (
                 <Sparkles className="h-3.5 w-3.5" />
               )}
-              {aiStreaming && aiActiveRun?.step === 4 ? 'AI 正在拆解分镜…' : 'AI 自动拆解分镜'}
+              {aiStreaming && aiActiveRun?.step === 4
+                ? storyboardChainStage === 'generating_images'
+                  ? '②/2 Codex 正在自动补齐缺图…'
+                  : '①/2 AI 正在拆解分镜…'
+                : 'AI 拆解分镜并自动补图'}
             </button>
           )}
           {sbRelPath && !sbLocked && (
@@ -1055,6 +1287,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
       return (
         <div className="space-y-4">
+          {renderNewlyGeneratedGallery()}
+          {renderMissingAssetsAlert(false)}
+
           <div className="flex items-center justify-between">
             <span className="rounded border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-sky-300">
               {norm} · {selectedShot.tier || 'B'}级
@@ -1278,6 +1513,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       const hwLocked = step5?.status === 'locked';
       return (
         <div className="space-y-4">
+          {!hwLocked && renderMissingAssetsAlert(true)}
           <div className="rounded-xl border border-dashed border-amber-500/35 bg-amber-500/[0.06] p-4 text-center">
             <Sparkles className="mx-auto h-7 w-7 text-amber-300" />
             <div className="mt-2 text-sm font-semibold text-white">尚未编译视频提示词</div>
@@ -1334,6 +1570,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
       return (
         <div className="space-y-4">
+          {renderMissingAssetsAlert(true)}
           <div className="flex items-center justify-between">
             <span className="rounded border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
               提示词 · 任务 {selectedPromptTask.taskNo}

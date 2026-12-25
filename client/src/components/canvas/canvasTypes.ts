@@ -296,13 +296,15 @@ export interface ExecutingCanvasTarget {
 }
 
 export type ScriptQaChainStage = 'writing' | 'repairing' | 'qa';
+export type StoryboardChainStage = 'splitting' | 'generating_images';
 
 export function resolveExecutingCanvasTarget(
   run: AgentRunRecord | null,
   shots: StoryboardShotItem[],
   tasks: HappyWanTaskItem[],
   executingPromptTaskNo?: string | null,
-  scriptQaChainStage?: ScriptQaChainStage | null
+  scriptQaChainStage?: ScriptQaChainStage | null,
+  storyboardChainStage?: StoryboardChainStage | null
 ): ExecutingCanvasTarget | null {
   if (!run) return null;
 
@@ -364,25 +366,31 @@ export function resolveExecutingCanvasTarget(
           : s.resolvedAssets.some((a) => !a.existsOnDisk);
         if (hit) matchedShotIds.add(shotNodeId(s.shotNo));
       }
+      const isAutoImg = storyboardChainStage === 'generating_images' && !targetBase;
       const firstId = matchedShotIds.values().next().value ?? (shots.length === 0 ? EMPTY_SHOT_NODE_ID : null);
       return {
         nodeIds: matchedShotIds,
         columnIndex: 2,
         columnBannerOnly: matchedShotIds.size === 0,
         primaryScrollNodeId: firstId,
-        actionLabel: targetBase ? `Codex 重绘 ${targetBase}` : 'Codex 补齐缺失资产中',
-        columnBadgeText: targetBase ? '重绘资产' : '补齐缺图',
+        actionLabel: targetBase
+          ? `Codex 重绘 ${targetBase}`
+          : isAutoImg
+          ? '②/2 Codex 自动补齐缺图中'
+          : 'Codex 补齐缺失资产中',
+        columnBadgeText: targetBase ? '重绘资产' : isAutoImg ? '2/2 补图' : '补齐缺图',
       };
     }
 
+    const isAutoSplit = storyboardChainStage === 'splitting';
     if (shots.length === 0) {
       return {
         nodeIds: new Set([EMPTY_SHOT_NODE_ID]),
         columnIndex: 2,
         columnBannerOnly: false,
         primaryScrollNodeId: EMPTY_SHOT_NODE_ID,
-        actionLabel: 'AI 拆解分镜中',
-        columnBadgeText: '拆镜中',
+        actionLabel: isAutoSplit ? '①/2 AI 拆解分镜中' : 'AI 拆解分镜中',
+        columnBadgeText: isAutoSplit ? '1/2 拆镜' : '拆镜中',
       };
     }
 
@@ -391,8 +399,8 @@ export function resolveExecutingCanvasTarget(
       columnIndex: 2,
       columnBannerOnly: true,
       primaryScrollNodeId: shotNodeId(shots[0].shotNo),
-      actionLabel: 'AI 重新拆解分镜中',
-      columnBadgeText: '重拆中',
+      actionLabel: isAutoSplit ? '①/2 AI 重新拆解分镜中' : 'AI 重新拆解分镜中',
+      columnBadgeText: isAutoSplit ? '1/2 拆镜' : '重拆中',
     };
   }
 
