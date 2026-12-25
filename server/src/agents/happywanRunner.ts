@@ -11,6 +11,7 @@ import { checkSegment, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { list, sha256 } from '../domain/files.js';
 import { taskHeadings } from '../validators/happywanValidator.js';
 import { commitGeneratedVersion, mediaTarget } from '../domain/mediaVersions.js';
+import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { saveRun } from '../domain/runtimeStore.js';
@@ -266,8 +267,12 @@ export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<st
     saveHappywanJob(updated,{resolution:res,seed:job.seed,shotLabel:job.shotLabel});
     saveRun(updated);
     records?.set(runId,updated);
+    const voiceChar = parseVoiceSeedCharacter(job.shotLabel ?? '');
+    const voiceArchiveNote = voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))
+      ? `，并已自动抽音归档至 共享资产库/04_角色音色母带/音色_${voiceChar}.wav`
+      : '';
     return {runId,remoteTaskId:job.remoteTaskId,taskNo:job.happywanTaskNo,remoteStatus:'succeeded',
-      estimatedRemainingSec:0,recovered:true,message:'已从云端拉取成片并归档为当前生效版本',manifest};
+      estimatedRemainingSec:0,recovered:true,message:'已从云端拉取成片并归档为当前生效版本'+voiceArchiveNote,manifest};
   }
   const msg = remote.status==='running' || remote.status==='queued'
     ? `云端仍在渲染中${remote.estimatedRemainingSec ? `（预计还剩约 ${remote.estimatedRemainingSec} 秒）` : ''}，请稍后再点拉取`
@@ -317,6 +322,10 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
       const bytes = fs.readFileSync(resolveSafeProjectPath(dir,name));
       commitGeneratedVersion(t,bytes,{source:'happywan',seed,resolution,meta:{...meta,output_file:name}});
     });
+    const voiceChar = parseVoiceSeedCharacter(shotLabel ?? '');
+    if (voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))) {
+      progress(`已自动抽音归档：共享资产库/04_角色音色母带/音色_${voiceChar}.wav`);
+    }
     return;
   }
   // 若已拿到云端 task_id 但本地轮询因网络抖动意外退出，自动容错续查直到出片并下载
@@ -333,6 +342,10 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
             taskNo,remoteTaskId:record.remoteTaskId,resolution:remote.resolution ?? resolution,
             shotLabel,seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
           },signal);
+          const voiceChar = parseVoiceSeedCharacter(shotLabel ?? '');
+          if (voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))) {
+            progress(`已自动抽音归档：共享资产库/04_角色音色母带/音色_${voiceChar}.wav`);
+          }
           record.exitCode = 0;
           saveHappywanJob(record,job.result);
           return;

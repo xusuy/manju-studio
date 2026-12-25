@@ -5,6 +5,7 @@ import type { MediaVersionItem, MediaVersionManifest } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { checkSegment, projectRoot, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { list, readFile, sha256 } from './files.js';
+import { syncVoiceMasterFromVideo } from './voiceExtractor.js';
 
 const images = /^(?:共享资产库\/(?:01_角色定妆与三视图|02_核心道具与全息UI母图|03_常驻场景母图)|分季生产\/第\d+季(?:_[^/]+)?\/本季专属资产\/(?:场景母图|客串角色|限定道具))$/;
 const videos = /^分季生产\/第\d+季(?:_[^/]+)?\/分集产出\/第\d+集\/视频底片$/;
@@ -243,7 +244,11 @@ export function commitGeneratedVersion(t:Target,bytes:Buffer,info:VersionInfo) {
   const next = Math.max(0,...m.versions.map(v=>v.versionNo))+1;
   const v = item(t,t.name,next,bytes,info);
   m.versions.push(v);
-  return publish(t,m,v,bytes,names,log,true,snapshots);
+  const manifest = publish(t,m,v,bytes,names,log,true,snapshots);
+  if (!t.image) {
+    syncVoiceMasterFromVideo(t.root, v.mainFileName, resolveSafeProjectPath(t.root, manifest.targetRelPath));
+  }
+  return manifest;
 }
 
 export function activateVersion(t:Target,id:string) {
@@ -258,10 +263,18 @@ export function activateVersion(t:Target,id:string) {
   const names = taskFiles(t);
   if (!fs.existsSync(t.manifest)) {
     const saved = originals(t,names,log?.matching ?? {},false);
-    return publish(t,saved,saved.versions[v.versionNo-1],bytes,names,log);
+    const manifest = publish(t,saved,saved.versions[v.versionNo-1],bytes,names,log);
+    if (!t.image) {
+      syncVoiceMasterFromVideo(t.root, v.mainFileName, resolveSafeProjectPath(t.root, manifest.targetRelPath));
+    }
+    return manifest;
   }
   const snapshots = collectUntrackedSnapshots(t,m,names,log?.matching ?? {});
-  return publish(t,m,v,bytes,names,log,false,snapshots);
+  const manifest = publish(t,m,v,bytes,names,log,false,snapshots);
+  if (!t.image) {
+    syncVoiceMasterFromVideo(t.root, v.mainFileName, resolveSafeProjectPath(t.root, manifest.targetRelPath));
+  }
+  return manifest;
 }
 
 export function deleteVersion(t:Target,id:string) {

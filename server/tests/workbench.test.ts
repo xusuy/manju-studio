@@ -592,3 +592,43 @@ it('允许同集多个不同视频任务并行生成，但阻止同任务重复�
     fs.rmSync(file(videoDir+'/.versions/任务05'),{recursive:true,force:true});
   }
 });
+
+it('音色定音视频提交与切换生效版本时自动抽音归档为 48kHz 单声道 WAV 母带',async()=>{
+  const { spawnSync } = await import('node:child_process');
+  const { commitGeneratedVersion, activateVersion, mediaTarget } = await import('../src/domain/mediaVersions.js');
+  const tmp1 = path.join(data,'voice_seed_v1.mp4');
+  const tmp2 = path.join(data,'voice_seed_v2.mp4');
+  const mk = (out:string,freq:number) => spawnSync('ffmpeg',['-y','-f','lavfi','-i','color=c=black:s=64x64:d=1',
+    '-f','lavfi','-i',`sine=frequency=${freq}:duration=1`,'-c:v','libx264','-c:a','aac','-shortest',out],{windowsHide:true});
+  const r1 = mk(tmp1,440), r2 = mk(tmp2,880);
+  if (r1.status!==0 || r2.status!==0) return; // skip cleanly if ffmpeg unavailable
+  const voiceRel = '共享资产库/04_角色音色母带/音色_顾剑心.wav';
+  const voiceAbs = file(voiceRel);
+  const rel = videoDir+'/任务92_音色定音·顾剑心_480p.mp4';
+  try {
+    const t = mediaTarget(projectId, rel);
+    const m1 = commitGeneratedVersion(t, fs.readFileSync(tmp1), {source:'happywan',resolution:'480p'});
+    expect(fs.existsSync(voiceAbs)).toBe(true);
+    const wav1 = fs.readFileSync(voiceAbs);
+    expect(wav1.subarray(0,4).toString('ascii')).toBe('RIFF');
+    expect(wav1.subarray(8,12).toString('ascii')).toBe('WAVE');
+    expect(wav1.readUInt16LE(22)).toBe(1);      // mono
+    expect(wav1.readUInt32LE(24)).toBe(48000);  // 48kHz
+    expect(wav1.readUInt16LE(34)).toBe(16);     // 16-bit PCM
+
+    const m2 = commitGeneratedVersion(t, fs.readFileSync(tmp2), {source:'happywan',resolution:'480p'});
+    const wav2 = fs.readFileSync(voiceAbs);
+    expect(wav2.equals(wav1)).toBe(false);
+
+    // 切换回 v1 时，归档母带同步回切为 v1 的干声
+    activateVersion(t, m1.activeVersionId!);
+    expect(m2.versions).toHaveLength(2);
+    expect(fs.readFileSync(voiceAbs).equals(wav1)).toBe(true);
+  } finally {
+    fs.rmSync(tmp1,{force:true});
+    fs.rmSync(tmp2,{force:true});
+    fs.rmSync(voiceAbs,{force:true});
+    fs.rmSync(file(rel),{force:true});
+    fs.rmSync(file(videoDir+'/.versions/任务92'),{recursive:true,force:true});
+  }
+});

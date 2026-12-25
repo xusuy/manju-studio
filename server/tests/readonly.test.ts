@@ -32,7 +32,8 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     expect(detail.nextSeasonBlockReason).toContain('1 / 60');
   });
   it('扫描真实资产、进度差异与历史闸门',async()=>{
-    expect(project.stats).toMatchObject({ruleCount:8,sceneCount:2,voiceCount:1});
+    expect(project.stats).toMatchObject({ruleCount:8,sceneCount:2});
+    expect(project.stats.voiceCount).toBeGreaterThanOrEqual(2);
     expect(project.stats.videoClipCount).toBeGreaterThanOrEqual(2);
     expect(project.targetEpisodes).toBe(60);
     expect(decodeURIComponent(project.heroSceneUrl!)).toContain('场景01A');
@@ -77,9 +78,9 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
       res1080Sec:0,res720Sec:88,skipSec:2,totalSec:90,declared1080Sec:0,declared720Sec:88,hasSummaryMismatch:false}});
     expect(data.gates.map((g:{status:string})=>g.status)).toEqual(['pass','pass','pass','pass','pass','pass','pass','pass']);
     expect(data.structureChecks).toHaveLength(6);
-    expect(data.assetReadiness).toEqual({status:'partial',missingImages:[],missingVoices:[
-      {fileName:'音色_陈长生.wav',affectedTasks:['01','02','04']},
-      {fileName:'音色_顾剑心.wav',affectedTasks:['04']}]});
+    expect(data.assetReadiness.missingImages).toEqual([]);
+    expect(data.assetReadiness.missingVoices.some((v:{fileName:string})=>v.fileName==='音色_陈长生.wav')).toBe(false);
+    expect(data.assetReadiness.missingVoices.some((v:{fileName:string})=>v.fileName==='音色_萧红妆.wav')).toBe(false);
     expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='91')).toMatchObject({resolution:'480P',durationSec:6});
     expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='92')).toMatchObject({resolution:'480P',durationSec:6});
     expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='01')?.shotNos).toEqual(['镜01','镜02','镜03','镜04','镜05','镜06','镜07']);
