@@ -37,6 +37,9 @@ import { RuleLibraryModal } from '../components/RuleLibraryModal';
 import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
+  EMPTY_PROMPT_NODE_ID,
+  EMPTY_SHOT_NODE_ID,
+  promptNodeId,
   resolveDefaultFocusNodeId,
   shotNodeId,
   type InspectorTab,
@@ -564,6 +567,27 @@ export const EpisodeStudioPage: React.FC = () => {
     };
   }, []);
 
+  // Auto-upgrade placeholder selection once real shots or prompt tasks are compiled
+  useEffect(() => {
+    if (
+      selectedNodeId === EMPTY_SHOT_NODE_ID &&
+      storyboardReport &&
+      storyboardReport.shots.length > 0
+    ) {
+      setSelectedNodeId(shotNodeId(storyboardReport.shots[0].shotNo));
+    }
+  }, [selectedNodeId, storyboardReport]);
+
+  useEffect(() => {
+    if (
+      selectedNodeId === EMPTY_PROMPT_NODE_ID &&
+      happywanReport &&
+      happywanReport.tasks.length > 0
+    ) {
+      setSelectedNodeId(promptNodeId(happywanReport.tasks[0].taskNo));
+    }
+  }, [selectedNodeId, happywanReport]);
+
   const loadRuns = useCallback(async () => {
     try {
       const list = await api.listAgentRuns({ projectId, episodeKey: episode?.episodeKey });
@@ -648,17 +672,13 @@ export const EpisodeStudioPage: React.FC = () => {
           if (ev.type === 'done') {
             setAiStreaming(false);
             const finalStatus = ev.data.status;
-            const curEngine =
-              aiProgressRef.current?.engineLabel ||
-              aiActiveRunRef.current?.engineLabel ||
-              'AI 引擎';
 
             setAiProgress({
               phase: 'finalizing',
               percent: finalStatus === 'completed' ? 100 : aiProgressRef.current?.percent ?? 0,
               headline:
                 finalStatus === 'completed'
-                  ? `${curEngine} 已完成`
+                  ? 'AI 已完成'
                   : finalStatus === 'cancelled'
                   ? '已手动停止'
                   : '执行未成功',
@@ -666,7 +686,7 @@ export const EpisodeStudioPage: React.FC = () => {
                 finalStatus === 'completed'
                   ? `耗时 ${formatDurationMs(ev.data.durationMs)}`
                   : lastErr || `耗时 ${formatDurationMs(ev.data.durationMs)}`,
-              engineLabel: curEngine,
+              engineLabel: 'AI',
               ts: new Date().toISOString(),
             });
 
@@ -749,7 +769,7 @@ export const EpisodeStudioPage: React.FC = () => {
                   const previewRefs = missingRefs.slice(0, 4).join('、') + (missingRefs.length > 4 ? '…' : '');
                   pushToast({
                     tone: 'info',
-                    title: `①/2 分镜已拆解，自动调用 Codex 补齐 ${missingRefs.length} 项缺图`,
+                    title: `①/2 分镜已拆解，自动调用 AI 补齐 ${missingRefs.length} 项缺图`,
                     description: `缺失资产：${previewRefs}`,
                   });
                   await startAiRunRef.current?.({
@@ -780,13 +800,13 @@ export const EpisodeStudioPage: React.FC = () => {
                 }
                 pushToast({
                   tone: 'success',
-                  title: `Codex 已补齐 ${genAssets.length} 张资产图`,
+                  title: `AI 已补齐 ${genAssets.length} 张资产图`,
                   description: '已在右侧面板直接展开目检验收画廊，无需去资产库翻找。',
                 });
               } else {
                 pushToast({
                   tone: 'info',
-                  title: 'Codex 补图执行完成',
+                  title: 'AI 补图执行完成',
                   description: sameRouteSbChain?.dryRun
                     ? '当前为演练模式，未实际写入图片。'
                     : '未检测到新增图片文件，请查看 AI 日志或剩余缺图提示。',

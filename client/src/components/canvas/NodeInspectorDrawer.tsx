@@ -411,8 +411,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
           )}
           {isFilling
-            ? 'Codex 正在补齐缺失资产…'
-            : `一键用 Codex 补齐这 ${missingAssetsSummary.length} 项缺图`}
+            ? 'AI 正在补齐缺失资产…'
+            : `一键用 AI 补齐这 ${missingAssetsSummary.length} 项缺图`}
         </button>
       </div>
     );
@@ -425,7 +425,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6EE7B7]">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            本次 Codex 新增 / 更新资产验收（{newlyGeneratedAssets.length} 张）
+            本次 AI 新增 / 更新资产验收（{newlyGeneratedAssets.length} 张）
           </span>
           {onDismissGeneratedAssets && (
             <button
@@ -686,12 +686,17 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     : Math.max(4, Math.min(100, Math.round(aiProgress?.percent ?? 4)));
   const timelineIdx = phaseToTimelineIndex(aiProgress?.phase ?? null, isCompleted);
 
-  const selectedShot = selectedNodeId?.startsWith('shot:') && selectedNodeId !== EMPTY_SHOT_NODE_ID
-    ? shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(selectedNodeId.slice(5)))
-    : undefined;
+  const selectedShot =
+    selectedNodeId === EMPTY_SHOT_NODE_ID && shots.length > 0
+      ? shots[0]
+      : selectedNodeId?.startsWith('shot:') && selectedNodeId !== EMPTY_SHOT_NODE_ID
+      ? shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(selectedNodeId.slice(5)))
+      : undefined;
 
   const selectedPromptTask =
-    selectedNodeId?.startsWith('prompt:') && selectedNodeId !== EMPTY_PROMPT_NODE_ID
+    selectedNodeId === EMPTY_PROMPT_NODE_ID && tasks.length > 0
+      ? tasks[0]
+      : selectedNodeId?.startsWith('prompt:') && selectedNodeId !== EMPTY_PROMPT_NODE_ID
       ? tasks.find((t) => t.taskNo === selectedNodeId.slice(7))
       : undefined;
 
@@ -1236,7 +1241,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <p className="mt-1 text-xs leading-relaxed text-zinc-400">
               {sbLocked
                 ? '需先完成「02 · 剧本 × 独立质检」PASS 后解锁分镜拆解。'
-                : '自动分两步完成：先拆解 3D 视听分镜，若发现缺图自动调用 Codex 补齐并当面展示验收。'}
+                : '自动分两步完成：先拆解 3D 视听分镜，若发现缺图自动调用 AI 补齐并当面展示验收。'}
             </p>
           </div>
           {sbLocked ? (
@@ -1261,7 +1266,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               )}
               {aiStreaming && aiActiveRun?.step === 4
                 ? storyboardChainStage === 'generating_images'
-                  ? '②/2 Codex 正在自动补齐缺图…'
+                  ? '②/2 AI 正在自动补齐缺图…'
                   : '①/2 AI 正在拆解分镜…'
                 : 'AI 拆解分镜并自动补图'}
             </button>
@@ -1378,7 +1383,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       missingCount > 0 ? 'font-semibold text-[#edd08a]' : 'text-[#7DD3FC]'
                     )}
                   >
-                    {missingCount > 0 ? `Codex 补齐缺图（${missingCount}处）` : '批量检查/补图'}
+                    {missingCount > 0 ? `AI 补齐缺图（${missingCount}处）` : '批量检查/补图'}
                   </button>
                 );
               })()}
@@ -2404,7 +2409,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs text-zinc-300">
-              {aiProgress?.engineLabel || aiActiveRun.engineLabel || 'AI 引擎'}
+              {aiActiveRun.taskKind === 'image_gen'
+                ? 'AI 视觉生图'
+                : aiActiveRun.taskKind === 'video_gen'
+                ? 'AI 视频生成'
+                : 'AI 创作引擎'}
             </span>
             <button
               type="button"
@@ -2773,7 +2782,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="truncate font-medium text-zinc-200">
-                            Step {r.step} · {r.engineLabel || (r.taskKind === 'image_gen' ? 'Codex 生图' : r.taskKind === 'video_gen' ? 'HappyWan' : 'AI')}
+                            Step {r.step} · {r.taskKind === 'image_gen' ? 'AI 视觉生图' : r.taskKind === 'video_gen' ? 'AI 视频生成' : 'AI 创作'}
                           </div>
                           <div className="truncate font-mono text-xs text-zinc-400">
                             {formatTimeAgo(r.startedAt)}

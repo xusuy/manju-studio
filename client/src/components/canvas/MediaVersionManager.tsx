@@ -35,7 +35,7 @@ function sourceLabel(source: MediaVersionSource): { label: string; className: st
   switch (source) {
     case 'codex':
       return {
-        label: 'Codex 重绘',
+        label: 'AI 重绘',
         className: 'border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#7DD3FC]',
       };
     case 'happywan':
@@ -269,10 +269,10 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
             >
               <Sparkles className="h-3.5 w-3.5" />
               {isGenerating
-                ? 'Codex 正在生图中…'
+                ? 'AI 正在生图中…'
                 : versions.length > 0
-                ? 'Codex 重新生图'
-                : 'Codex 生成图片'}
+                ? 'AI 重新生图'
+                : 'AI 生成图片'}
             </button>
           </div>
         )}

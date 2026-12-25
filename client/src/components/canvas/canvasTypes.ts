@@ -375,10 +375,10 @@ export function resolveExecutingCanvasTarget(
         columnBannerOnly: matchedShotIds.size === 0,
         primaryScrollNodeId: firstId,
         actionLabel: targetBase
-          ? `Codex 重绘 ${targetBase}`
+          ? `AI 重绘 ${targetBase}`
           : isAutoImg
-          ? '②/2 Codex 自动补齐缺图中'
-          : 'Codex 补齐缺失资产中',
+          ? '②/2 AI 自动补齐缺图中'
+          : 'AI 补齐缺失资产中',
         columnBadgeText: targetBase ? '重绘资产' : isAutoImg ? '2/2 补图' : '补齐缺图',
       };
     }

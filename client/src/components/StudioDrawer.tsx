@@ -98,7 +98,7 @@ function phaseToTimelineIndex(phase: AgentProgressPhase | null, completed: boole
 }
 
 function defaultEngineLabel(taskKind?: AgentTaskKind): string {
-  return taskKind === 'image_gen' ? '本机 Codex · 生图' : 'Gemini Neon (High)';
+  return taskKind === 'image_gen' ? 'AI 视觉生图' : taskKind === 'video_gen' ? 'AI 视频生成' : 'AI';
 }
 
 function statusDisplay(status: AgentRunStatus): { label: string; className: string } {
@@ -270,7 +270,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
       defaultEngineLabel(activeRun.taskKind);
     onRunProgressChange?.({
       running: true,
-      headline: latestProgress?.headline || `正在准备由 ${engineLabel} 执行…`,
+      headline: latestProgress?.headline || 'AI 正在准备执行…',
       percent: Math.max(0, Math.min(100, Math.round(latestProgress?.percent ?? 4))),
       startedAt: activeRun.startedAt,
       engineLabel,
@@ -515,9 +515,9 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
   const displayHeadline =
     latestProgress?.headline ||
     (streaming
-      ? `正在由 ${currentEngineLabel} 处理 Step ${focusedStep}…`
+      ? `AI 正在处理 Step ${focusedStep}…`
       : isCompleted
-      ? `${currentEngineLabel} 已生成完成`
+      ? 'AI 已生成完成'
       : isFailed
       ? 'AI 生成未完成'
       : isCancelled
@@ -864,7 +864,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                           : 'ml-1 font-medium text-[#EDD08A]'
                       }
                     >
-                      {taskKind === 'image_gen' ? '本机 Codex' : 'Gemini Neon (High)'}
+                      {taskKind === 'image_gen' ? 'AI 视觉生图' : 'AI 创作引擎'}
                     </span>
                   </span>
                   <span className="text-zinc-300">Step {focusedStep}</span>
