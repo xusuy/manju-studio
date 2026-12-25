@@ -39,9 +39,12 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     gate.summary = '未通过';
     gate.details.push(message);
   }
+  const voiceSeedTaskNos = new Set<string>();
   for (const [i, match] of blocks.entries()) {
     const taskNo = match[1] ?? 'SKIP';
     const isSkip = !match[1];
+    const isVoiceSeed = !isSkip && /音色定音|首次开声定音/.test(match[2]);
+    if (isVoiceSeed) voiceSeedTaskNos.add(taskNo);
     const block = content.slice(match.index, blocks[i+1]?.index).split(/^## /m)[0];
     const setup = block.split('```')[0].replace(/[`*]/g,'');
     const prompt = block.match(/```[^\n]*\n([\s\S]*?)```/)?.[1] ?? '';
@@ -50,7 +53,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     const resolution = isSkip ? 'SKIP' : setup.match(/分辨率\s*(1080P|720P|480P)/i)?.[1].toUpperCase() ?? '';
     const audioOn = /音轨\s*开启/.test(setup);
     const shotText = match[2].match(/\[(.*?)\]/)?.[1] ?? match[2];
-    const shotNos = parseShotNos(shotText);
+    const shotNos = isVoiceSeed ? [] : parseShotNos(shotText);
     const referenced = shots.filter(s => shotNos.includes(normalizeShot(s.shotNo)));
     const matching = clips.filter(c=>c.name.startsWith('任务'+taskNo+'_'));
     const video = matching.find(c=>c.meta) ?? matching[0];
@@ -78,8 +81,20 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     const missingSections = sections.filter(s => !prompt.includes('【'+s+'】'));
     structureChecks.push({taskNo,passed:!missingSections.length,missingSections});
     const prefix = '任务 '+taskNo+' ';
-    if (/16\s*[:：]\s*9|横屏|(?:720|1080)p|高清|生成一段\s*\d+\s*秒|(?:总时长|全片长|成片时长)\s*\d+|(?:90|120)\s*秒/i.test(prompt))
+    if (/16\s*[:：]\s*9|横屏|(?:480|720|1080)p|高清|生成一段\s*\d+\s*秒|(?:总时长|全片长|成片时长)\s*\d+|(?:90|120)\s*秒/i.test(prompt))
       fail(1,prefix+'正文含入口参数');
+    if (isVoiceSeed) {
+      if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 8 || resolution !== '480P')
+        fail(2,prefix+'音色定音任务应为 5–8 秒 480P');
+      const slots = new Set(prompt.match(/@(?:图片|音频)\d+/g));
+      if (!uploads.length || slots.size !== uploads.length || uploads.some((a,n) => a.kind !== 'image' || a.slot !== '@图片'+(n+1) || !slots.has(a.slot)))
+        fail(4,prefix+'音色定音任务仅上传角色参考图且编号须连续');
+      if (!audioOn || !/无背景音|无环境|无配乐|零混响|纯干声|安静室内/.test(prompt))
+        fail(5,prefix+'音色定音任务须开启音轨并声明无背景音纯干声');
+      if (/负面提示词|negative prompt/i.test(prompt) || !/3D|国漫|CG/.test(prompt) || !/非真人|非2D/.test(prompt))
+        fail(8,prefix+'检查正向画风与排除描述');
+      continue;
+    }
     if (!Number.isInteger(durationSec) || durationSec < 2 || durationSec > 45 || !resolution ||
         /纯黑屏定格|静态结尾/.test(design) || referenced.some(s => /纯黑屏/.test(s.actionPrompt)))
       fail(2,prefix+'时长或分辨率不合法，或应标为 SKIP');
@@ -128,12 +143,13 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
         (/合法实体文字|「欠」字|「限高」|「天道查封」/.test(block) && !/保留[^。；\n]*(?:欠|限高|天道查封)/.test(prompt)))
       fail(8,prefix+'检查正向画风、排除与实体文字保护');
   }
-  const taskCount = tasks.filter(t => !t.isSkip).length;
+  const mainTasks = tasks.filter(t => !t.isSkip && !voiceSeedTaskNos.has(t.taskNo));
+  const taskCount = mainTasks.length;
   if (!taskCount) fail(2,'未解析到生成任务');
   if (shots.some(s => /纯黑屏/.test(s.actionPrompt) && !tasks.some(t => t.isSkip && t.shotNos.includes(normalizeShot(s.shotNo)))))
     fail(2,'黑屏镜头未标记 SKIP');
   if (dialogueIndex < expected.length) fail(7,'缺少定稿对白 '+(expected.length-dialogueIndex)+' 句');
-  const sum = (res?:string) => tasks.reduce((n,t) => n + (!res || t.resolution === res ? t.durationSec : 0),0);
+  const sum = (res?:string) => tasks.reduce((n,t) => n + (!voiceSeedTaskNos.has(t.taskNo) && (!res || t.resolution === res) ? t.durationSec : 0),0);
   const res1080Sec = sum('1080P'), res720Sec = sum('720P'), skipSec = sum('SKIP'), totalSec = sum();
   function declared(res:string) {
     const value = header.match(new RegExp(res+'[^；\\n]*?合计\\s*([\\d.]+)\\s*秒','i'))?.[1];
@@ -148,6 +164,6 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   }
   assetReadiness.status = assetReadiness.missingImages.length ? 'missing' : assetReadiness.missingVoices.length ? 'partial' : 'ready';
   return {passed:gates.every(g => g.status !== 'fail') && structureChecks.every(s => s.passed) && assetReadiness.status !== 'missing',
-    taskCount,skipCount:tasks.length-taskCount,totalDurationSec:totalSec,tasks,gates,structureChecks,assetReadiness,
+    taskCount,skipCount:tasks.filter(t => t.isSkip).length,totalDurationSec:totalSec,tasks,gates,structureChecks,assetReadiness,
     resolutionSummary:{res1080Sec,res720Sec,skipSec,totalSec,declared1080Sec,declared720Sec,hasSummaryMismatch}};
 }

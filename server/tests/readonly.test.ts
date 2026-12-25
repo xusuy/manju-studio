@@ -73,15 +73,16 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
   });
   it('HappyWan 门禁、任务明细、音色和后期通铺',async()=>{
     const {body:{data}} = await api.post(episode+'/validate/happywan').send({}).expect(200);
-    expect(data).toMatchObject({passed:true,taskCount:18,skipCount:1,totalDurationSec:90,resolutionSummary:{
-      res1080Sec:33,res720Sec:55,skipSec:2,totalSec:90,declared1080Sec:39,declared720Sec:49,hasSummaryMismatch:true}});
-    expect(data.gates.map((g:{status:string})=>g.status)).toEqual(['pass','warn','pass','pass','pass','pass','pass','pass']);
-    expect(data.structureChecks).toHaveLength(18);
+    expect(data).toMatchObject({passed:true,taskCount:4,skipCount:1,totalDurationSec:90,resolutionSummary:{
+      res1080Sec:0,res720Sec:88,skipSec:2,totalSec:90,declared1080Sec:0,declared720Sec:88,hasSummaryMismatch:false}});
+    expect(data.gates.map((g:{status:string})=>g.status)).toEqual(['pass','pass','pass','pass','pass','pass','pass','pass']);
+    expect(data.structureChecks).toHaveLength(6);
     expect(data.assetReadiness).toEqual({status:'partial',missingImages:[],missingVoices:[
-      {fileName:'音色_陈长生.wav',affectedTasks:['08','11','17','18']},
-      {fileName:'音色_顾剑心.wav',affectedTasks:['18']}]});
-    expect(data.tasks[2].videoUrl).toBeTruthy();
-    expect(data.tasks[4].videoUrl).toBeTruthy();
+      {fileName:'音色_陈长生.wav',affectedTasks:['01','02','04']},
+      {fileName:'音色_顾剑心.wav',affectedTasks:['04']}]});
+    expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='91')).toMatchObject({resolution:'480P',durationSec:6});
+    expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='92')).toMatchObject({resolution:'480P',durationSec:6});
+    expect(data.tasks.find((t:{taskNo:string})=>t.taskNo==='01')?.shotNos).toEqual(['镜01','镜02','镜03','镜04','镜05','镜06','镜07']);
   });
   it('完整媒体、字节区间、尾段和越界',async()=>{
     const url = project.heroVideoUrl!;
