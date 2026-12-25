@@ -1230,7 +1230,7 @@ export const EpisodeStudioPage: React.FC = () => {
         seasonId,
         force ? { force: true, reason } : undefined
       );
-      pushToast({ tone: 'success', title: `已开启 ${ep.episodeKey}` });
+      pushToast({ tone: 'success', title: `已开启第 ${pad2(ep.episodeNumber)} 集` });
       navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId));
     } catch (err) {
       if (err instanceof ApiError && err.code === 'STEP_GATE_BLOCKED') {
@@ -1268,11 +1268,14 @@ export const EpisodeStudioPage: React.FC = () => {
   // Derived summaries
   const currentEpisodeLabel = useMemo(() => {
     if (!episode) return episodeId;
-    if (episode.title && episode.title !== episode.episodeId) {
-      return `${episode.episodeKey} · ${episode.title}`;
+    const epNumLabel = `第 ${pad2(episode.episodeNumber)} 集`;
+    const seasonPrefix =
+      (project?.seasons.length ?? 0) > 1 ? `第 ${pad2(episode.seasonNumber)} 季 · ` : '';
+    if (episode.title && episode.title !== episode.episodeId && episode.title !== epNumLabel) {
+      return `${seasonPrefix}${epNumLabel} · ${episode.title}`;
     }
-    return episode.episodeKey;
-  }, [episode, episodeId]);
+    return `${seasonPrefix}${epNumLabel}`;
+  }, [episode, episodeId, project?.seasons.length]);
 
   const beatRelPath = episode?.steps.find((s) => s.step === 1)?.primaryFileRelPath ?? '';
   const scriptRelPath = episode?.steps.find((s) => s.step === 2)?.primaryFileRelPath ?? '';
@@ -1472,10 +1475,11 @@ export const EpisodeStudioPage: React.FC = () => {
                           </div>
                         )}
                         {season.episodes.map((ep) => {
+                          const epNumLabel = `第 ${pad2(ep.episodeNumber)} 集`;
                           const rowLabel =
-                            ep.title && ep.title !== ep.episodeId
-                              ? `${ep.episodeKey} · ${ep.title}`
-                              : ep.episodeKey;
+                            ep.title && ep.title !== ep.episodeId && ep.title !== epNumLabel
+                              ? `${epNumLabel} · ${ep.title}`
+                              : epNumLabel;
                           const isCurrent =
                             season.seasonId === seasonId && ep.episodeId === episodeId;
                           return (

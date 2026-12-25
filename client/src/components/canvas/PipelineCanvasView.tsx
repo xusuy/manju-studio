@@ -938,7 +938,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 </div>
 
                 <h3 className="mt-3 text-sm font-semibold text-white">
-                  {episode.title || episode.episodeKey}
+                  {episode.title || `第 ${String(episode.episodeNumber).padStart(2, '0')} 集`}
                 </h3>
                 <p className="mt-1.5 line-clamp-4 text-xs leading-relaxed text-zinc-300">
                   {beatSummaryText || '尚未生成节拍草案，点击右侧「AI 生成节拍表」即可按大纲自动策划。'}

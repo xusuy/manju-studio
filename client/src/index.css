@@ -931,3 +931,18 @@ body {
     transparent 100%
   );
 }
+
+@keyframes cinemaDrawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cinema-drawer-in {
+  animation: cinemaDrawerSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

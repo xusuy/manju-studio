@@ -40,7 +40,7 @@ const SLOT_INSPIRATIONS: readonly GenreConcept[] = [
   {
     id: 'ancient-mystery',
     genre: '古风悬疑',
-    enLabel: 'ANCIENT MYSTERY',
+    enLabel: '悬疑志异',
     tag: '奇案 · 反转 · 暗线',
     stylePreset: '暗黑古风悬疑 3D 漫剧',
     posterUrl: '/hub/ancient-mystery.webp',
@@ -50,7 +50,7 @@ const SLOT_INSPIRATIONS: readonly GenreConcept[] = [
   {
     id: 'cyber-xianxia',
     genre: '赛博修仙',
-    enLabel: 'CYBER XIANXIA',
+    enLabel: '未来玄幻',
     tag: '霓虹 · 算力 · 飞升',
     stylePreset: '赛博修仙 3D 漫剧',
     posterUrl: '/hub/cyber-xianxia.webp',
@@ -60,7 +60,7 @@ const SLOT_INSPIRATIONS: readonly GenreConcept[] = [
   {
     id: 'modern-urban',
     genre: '现代都市',
-    enLabel: 'URBAN NOIR',
+    enLabel: '当代群像',
     tag: '群像 · 修罗场 · 爽感',
     stylePreset: '现代都市群像 3D 漫剧',
     posterUrl: '/hub/modern-urban.webp',
@@ -70,7 +70,7 @@ const SLOT_INSPIRATIONS: readonly GenreConcept[] = [
   {
     id: 'action-donghua',
     genre: '热血国漫',
-    enLabel: 'HIGH-OCTANE ACTION',
+    enLabel: '高燃动作',
     tag: '羁绊 · 高燃 · 进阶',
     stylePreset: '高燃热血国漫 3D 漫剧',
     posterUrl: '/hub/action-donghua.webp',
@@ -80,7 +80,7 @@ const SLOT_INSPIRATIONS: readonly GenreConcept[] = [
   {
     id: 'folklore-noir',
     genre: '民俗志怪',
-    enLabel: 'FOLKLORE NOIR',
+    enLabel: '中式诡谈',
     tag: '异闻 · 诡谲 · 东方美学',
     stylePreset: '东方民俗志怪 3D 漫剧',
     posterUrl: '/hub/ancient-mystery.webp',
@@ -502,8 +502,8 @@ export const PlatformHubPage: React.FC = () => {
     hoveredSlot?.kind === 'empty'
       ? `${hoveredSlot.inspiration.enLabel} · ${hoveredSlot.inspiration.tag}`
       : focusedProject
-      ? `SEASON ${pad2(focusedProject.currentSeason)} · ${compactStyleLabel(focusedProject.visualStyle)}`
-      : 'DIRECTOR’S SANCTUM · ORBITAL SHOWCASE';
+      ? `第 ${pad2(focusedProject.currentSeason)} 季 · ${compactStyleLabel(focusedProject.visualStyle)}`
+      : '导演片场 · 星环剧目展台';
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
@@ -534,10 +534,10 @@ export const PlatformHubPage: React.FC = () => {
               <span className="font-display text-lg font-semibold tracking-[0.08em] text-white">
                 漫剧片场
               </span>
-              <span className="hidden items-center gap-1.5 font-mono text-xs uppercase tracking-[0.22em] text-zinc-400 sm:inline-flex">
-                <span>MANJU STUDIO</span>
+              <span className="hidden items-center gap-1.5 text-xs tracking-[0.14em] text-zinc-400 sm:inline-flex">
+                <span>全流程制片台</span>
                 <span className="h-1 w-1 rounded-full bg-[#E2B354]/70" />
-                <span className="text-[#E2B354]/85">SANCTUM</span>
+                <span className="text-[#E2B354]/85">导演中枢</span>
               </span>
             </div>
           </div>
@@ -774,12 +774,12 @@ export const PlatformHubPage: React.FC = () => {
                                   {isCenter && slot.project.heroVideoUrl && heroVideoReady && !heroVideoPaused && (
                                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
                                   )}
-                                  S{pad2(slot.project.currentSeason)}
+                                  第 {pad2(slot.project.currentSeason)} 季
                                 </span>
 
                                 <div className="flex items-center gap-1.5">
                                   <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 tabular-nums backdrop-blur-md">
-                                    {slot.project.completedEpisodes}/{slot.project.targetEpisodes} EP
+                                    {slot.project.completedEpisodes}/{slot.project.targetEpisodes} 集
                                   </span>
                                   {isCenter && slot.project.heroVideoUrl && !reducedMotion && (
                                     <button

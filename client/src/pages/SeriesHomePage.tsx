@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { RHYTHM_MODE_CONFIG } from '@manju/shared';
 import type {
+  EpisodeDetail,
   MediaAssetItem,
   ProjectAssetsPayload,
   ProjectDetail,
@@ -35,6 +36,11 @@ import { CreateProjectModal } from '../components/CreateProjectModal';
 import { CreateSeasonModal } from '../components/CreateSeasonModal';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
+import {
+  SeasonScreeningDrawer,
+  classifyEpisodeClips,
+  type ClassifiedClip,
+} from '../components/SeasonScreeningDrawer';
 import { SeriesAtmosphereCanvas } from '../components/SeriesAtmosphereCanvas';
 import { TactileCard } from '../components/TactileCard';
 import { useToast } from '../components/Toast';
@@ -134,10 +140,17 @@ export const SeriesHomePage: React.FC = () => {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [assets, setAssets] = useState<ProjectAssetsPayload | null>(null);
-  const [heroClips, setHeroClips] = useState<MediaAssetItem[]>([]);
+  const [monitorEpisodeId, setMonitorEpisodeId] = useState<string>('');
+  const [monitorClips, setMonitorClips] = useState<ClassifiedClip[]>([]);
   const [clipsLoading, setClipsLoading] = useState(false);
-  const [activeClipIdx, setActiveClipIdx] = useState(0);
+  const [activeClipUrl, setActiveClipUrl] = useState<string>('');
   const [clipMenuOpen, setClipMenuOpen] = useState(false);
+  const [screeningDrawer, setScreeningDrawer] = useState<{
+    open: boolean;
+    episodeId?: string | null;
+    clipUrl?: string | null;
+  }>({ open: false });
+  const episodeCacheRef = useRef<Map<string, EpisodeDetail>>(new Map());
   const [loading, setLoading] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [assetTab, setAssetTab] = useState<AssetTab>('scenes');
@@ -207,8 +220,9 @@ export const SeriesHomePage: React.FC = () => {
     (nextSeasonId: string) => {
       if (!nextSeasonId) return;
       setSelectedSeasonId(nextSeasonId);
-      setActiveClipIdx(0);
+      setActiveClipUrl('');
       setClipMenuOpen(false);
+      setScreeningDrawer({ open: false });
       setHoveredBackdropUrl(null);
       clearRestoreTimer();
       setSearchParams({ season: nextSeasonId }, { replace: true });
@@ -238,8 +252,11 @@ export const SeriesHomePage: React.FC = () => {
     setLoading(true);
     setNotFoundError(null);
     setHoveredBackdropUrl(null);
-    setHeroClips([]);
-    setActiveClipIdx(0);
+    episodeCacheRef.current.clear();
+    setMonitorEpisodeId('');
+    setMonitorClips([]);
+    setActiveClipUrl('');
+    setScreeningDrawer({ open: false });
     autoTabSeasonRef.current = '';
     clearRestoreTimer();
 
@@ -293,7 +310,7 @@ export const SeriesHomePage: React.FC = () => {
       project.seasons.some((s) => s.seasonId === urlSeasonParam)
     ) {
       setSelectedSeasonId(urlSeasonParam);
-      setActiveClipIdx(0);
+      setActiveClipUrl('');
       setRememberedSeasonId(projectId, urlSeasonParam);
     }
   }, [searchParams, project, projectId, selectedSeasonId]);
@@ -351,66 +368,78 @@ export const SeriesHomePage: React.FC = () => {
     }));
   }, [selectedSeason]);
 
-  // Fetch curated showcase clips for the selected season (prefer 1080P final film per episode,
-  // exclude 480P dry voice-casting tests, and cap to a sleek highlight reel so 60-episode seasons never bloat).
+  const getCachedEpisodeDetail = useCallback(
+    (episodeId: string): EpisodeDetail | undefined => {
+      if (!project || !selectedSeason) return undefined;
+      return episodeCacheRef.current.get(
+        `${project.projectId}:${selectedSeason.seasonId}:${episodeId}`
+      );
+    },
+    [project, selectedSeason]
+  );
+
+  const loadEpisodeDetail = useCallback(
+    async (episodeId: string): Promise<EpisodeDetail | null> => {
+      if (!project || !selectedSeason || !episodeId) return null;
+      const cacheKey = `${project.projectId}:${selectedSeason.seasonId}:${episodeId}`;
+      const cached = episodeCacheRef.current.get(cacheKey);
+      if (cached) return cached;
+      try {
+        const detail = await api.getEpisode(
+          project.projectId,
+          selectedSeason.seasonId,
+          episodeId
+        );
+        episodeCacheRef.current.set(cacheKey, detail);
+        return detail;
+      } catch {
+        return null;
+      }
+    },
+    [project, selectedSeason]
+  );
+
+  const filmedEpisodeCount = useMemo(
+    () => selectedSeason?.episodes.filter((e) => e.hasVideoClip).length ?? 0,
+    [selectedSeason]
+  );
+
+  // Lazy-load ONLY the latest filmed episode for the Hero Monitor (1 lightweight request even in 60+ episode seasons;
+  // every other episode and clip is instantly accessible on-demand inside the Season Screening Drawer).
   useEffect(() => {
     if (!project || !selectedSeason) {
-      setHeroClips([]);
-      setActiveClipIdx(0);
+      setMonitorEpisodeId('');
+      setMonitorClips([]);
+      setActiveClipUrl('');
       setClipMenuOpen(false);
       setClipsLoading(false);
       return;
     }
 
     let cancelled = false;
-    setHeroClips([]);
-    setActiveClipIdx(0);
     setClipMenuOpen(false);
 
     const clipEps = selectedSeason.episodes.filter((e) => e.hasVideoClip);
     if (clipEps.length === 0) {
+      setMonitorEpisodeId('');
+      setMonitorClips([]);
+      setActiveClipUrl('');
       setClipsLoading(false);
       return;
     }
 
+    const latestFilmed = clipEps[clipEps.length - 1];
+    setMonitorEpisodeId(latestFilmed.episodeId);
     setClipsLoading(true);
-    Promise.all(
-      clipEps.slice(-6).reverse().map((e) =>
-        api
-          .getEpisode(project.projectId, selectedSeason.seasonId, e.episodeId)
-          .catch(() => null)
-      )
-    )
-      .then((epDetails) => {
-        if (cancelled) return;
-        const collected: MediaAssetItem[] = [];
-        const seen = new Set<string>();
-        const pushUnique = (clip: MediaAssetItem) => {
-          if (seen.has(clip.url)) return;
-          seen.add(clip.url);
-          collected.push(clip);
-        };
 
-        for (const ed of epDetails) {
-          if (!ed) continue;
-          // Prefer exported 1080P final film as the episode's single showcase reel
-          if (ed.postEdit?.finalFilm) {
-            pushUnique(ed.postEdit.finalFilm);
-            continue;
-          }
-          // Otherwise pick active main story clips (skip 480P voice-casting clips like 任务91/92)
-          const mainClips = (ed.videoClips ?? []).filter(
-            (c) => !/^任务9\d_/.test(c.name) && !/音色定音|首次开声定音/.test(c.name)
-          );
-          const candidates = mainClips.length > 0 ? mainClips : (ed.videoClips ?? []);
-          // Keep at most the first 4 main segments from the latest unfinished episode, or 1 highlight from older episodes
-          const limit = epDetails.indexOf(ed) === 0 ? 4 : 1;
-          for (const clip of candidates.slice(0, limit)) {
-            pushUnique(clip);
-          }
-          if (collected.length >= 8) break;
-        }
-        setHeroClips(collected.slice(0, 8));
+    void loadEpisodeDetail(latestFilmed.episodeId)
+      .then((detail) => {
+        if (cancelled) return;
+        const classified = detail ? classifyEpisodeClips(detail) : [];
+        const preferred = classified.filter((c) => c.kind !== 'voice');
+        const list = preferred.length > 0 ? preferred : classified;
+        setMonitorClips(list);
+        setActiveClipUrl(list[0]?.clip.url ?? '');
       })
       .finally(() => {
         if (!cancelled) setClipsLoading(false);
@@ -419,7 +448,25 @@ export const SeriesHomePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [project, selectedSeason]);
+  }, [project, selectedSeason, loadEpisodeDetail]);
+
+  const handleSelectForMonitor = useCallback(
+    async (episodeId: string, clipUrl: string) => {
+      setMonitorEpisodeId(episodeId);
+      setActiveClipUrl(clipUrl);
+      const detail = await loadEpisodeDetail(episodeId);
+      if (!detail) return;
+      const classified = classifyEpisodeClips(detail);
+      const isVoiceSelected = classified.some(
+        (c) => c.clip.url === clipUrl && c.kind === 'voice'
+      );
+      const list = isVoiceSelected
+        ? classified
+        : classified.filter((c) => c.kind !== 'voice');
+      setMonitorClips(list.length > 0 ? list : classified);
+    },
+    [loadEpisodeDetail]
+  );
 
   const uncreatedBlueprints = useMemo(
     () => project?.seasonBlueprints?.filter((bp) => !bp.alreadyCreated) ?? [],
@@ -511,7 +558,7 @@ export const SeriesHomePage: React.FC = () => {
       );
       pushToast({
         tone: 'success',
-        title: `已开启新剧集 ${ep.episodeKey}`,
+        title: `已开启新剧集 第 ${pad2(ep.episodeNumber)} 集`,
         description: ep.title,
       });
       navigate(episodeRoute(project.projectId, ep.seasonId, ep.episodeId));
@@ -570,49 +617,26 @@ export const SeriesHomePage: React.FC = () => {
     return hookSentence;
   }, [isSelectedLedgerSeason, hookSentence, selectedSeasonBlueprint]);
 
-  const activeHeroClip = heroClips[activeClipIdx] ?? heroClips[0] ?? null;
-  const heroVideoUrl = activeHeroClip?.url ?? null;
-  const heroVideoName = activeHeroClip?.name ?? '片场底片预览';
+  const activeMonitorIdx = useMemo(() => {
+    if (monitorClips.length === 0) return -1;
+    const hit = monitorClips.findIndex((c) => c.clip.url === activeClipUrl);
+    return hit >= 0 ? hit : 0;
+  }, [monitorClips, activeClipUrl]);
 
-  const getClipShortLabel = (clip: MediaAssetItem, idx: number): string => {
-    const epMatch = clip.relPath?.match(/第(\d+)集/);
-    const epTag = epMatch ? `E${epMatch[1].padStart(2, '0')} ` : '';
-    if (clip.relPath?.includes('剪映成片/') || clip.name.includes('成片')) {
-      return `${epTag}1080P 成片`;
-    }
-    const voiceMatch = clip.name.match(/(?:音色定音|首次开声定音)[·・_\-\s]+([^\s_./]+)/);
-    if (voiceMatch) return `${epTag}定音·${voiceMatch[1]}`;
-    const taskMatch = clip.name.match(/任务(\d{2})/);
-    const shotMatch = clip.name.match(/镜\s*\d+/);
-    if (taskMatch && shotMatch) return `${epTag}任务${taskMatch[1]}·${shotMatch[0]}`;
-    if (taskMatch) return `${epTag}任务${taskMatch[1]}`;
-    if (shotMatch) return `${epTag}${shotMatch[0]}`;
-    return `${epTag}底片 ${pad2(idx + 1)}`;
+  const activeMonitorItem =
+    activeMonitorIdx >= 0 ? monitorClips[activeMonitorIdx] : null;
+  const heroVideoUrl = activeMonitorItem?.clip.url ?? null;
+  const heroVideoName = activeMonitorItem?.clip.name ?? '片场底片预览';
+  const heroVideoResolution = activeMonitorItem?.resolution ?? null;
+  const videoClipLabel = activeMonitorItem
+    ? `第 ${pad2(activeMonitorItem.episodeNumber)} 集 · ${activeMonitorItem.shortLabel}`
+    : '片场实拍预览';
+
+  const stepMonitorClip = (delta: -1 | 1) => {
+    if (monitorClips.length <= 1 || activeMonitorIdx < 0) return;
+    const nextIdx = (activeMonitorIdx + delta + monitorClips.length) % monitorClips.length;
+    setActiveClipUrl(monitorClips[nextIdx].clip.url);
   };
-
-  const heroVideoResolution = useMemo(() => {
-    const rawMetaRes =
-      typeof activeHeroClip?.meta?.resolution === 'string'
-        ? activeHeroClip.meta.resolution
-        : '';
-    const resMatch =
-      rawMetaRes.match(/(\d{3,4})p/i) ?? heroVideoName.match(/(\d{3,4})p/i);
-    return resMatch ? `${resMatch[1]}P` : null;
-  }, [activeHeroClip, heroVideoName]);
-
-  const videoClipLabel = useMemo(() => {
-    if (activeHeroClip?.relPath?.includes('剪映成片/') || heroVideoName.includes('成片')) {
-      const epMatch = activeHeroClip?.relPath?.match(/第(\d+)集/);
-      return epMatch ? `第 ${epMatch[1].padStart(2, '0')} 集 · 1080P 成片` : '1080P 成片预览';
-    }
-    const taskMatch = heroVideoName.match(/任务(\d{2})/);
-    const voiceMatch = heroVideoName.match(/(?:音色定音|首次开声定音)[·・_\-\s]+([^\s_./]+)/);
-    if (voiceMatch) return `音色定音 · ${voiceMatch[1]}`;
-    const shotMatch = heroVideoName.match(/镜\s*\d+|shot\s*\d+/i);
-    if (taskMatch && shotMatch) return `任务${taskMatch[1]} · ${shotMatch[0]}`;
-    if (taskMatch) return `任务${taskMatch[1]} · 实拍底片`;
-    return shotMatch ? `${shotMatch[0]} · 实拍底片` : '片场实拍预览';
-  }, [activeHeroClip, heroVideoName]);
 
   return (
     <div className="relative min-h-screen bg-[#060608] text-zinc-100">
@@ -691,7 +715,7 @@ export const SeriesHomePage: React.FC = () => {
                         <div className="min-w-0">
                           <div className="truncate font-medium">{p.name}</div>
                           <div className="mt-0.5 font-mono text-xs tabular-nums text-zinc-400">
-                            S{pad2(p.currentSeason)} · {p.completedEpisodes}/{p.targetEpisodes} 集
+                            第 {pad2(p.currentSeason)} 季 · {p.completedEpisodes}/{p.targetEpisodes} 集
                           </div>
                         </div>
                         {p.projectId === projectId && (
@@ -867,12 +891,12 @@ export const SeriesHomePage: React.FC = () => {
                   style={{ animationDelay: '110ms' }}
                 >
                   <div
-                    className="inline-flex items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3.5 py-1 font-mono text-xs uppercase tracking-[0.18em] text-[#F2D48E] backdrop-blur-xl"
+                    className="inline-flex items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3.5 py-1 text-xs tracking-[0.12em] text-[#F2D48E] backdrop-blur-xl"
                     title={project.visualStyle}
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354] shadow-[0_0_10px_rgba(226,179,84,0.9)]" />
                     <span>
-                      SEASON {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)}
+                      第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
                       {selectedSeason ? ` · ${formatSeasonTitleDisplay(selectedSeason.title)}` : ''}
                     </span>
                     <span className="text-zinc-500">/</span>
@@ -947,7 +971,7 @@ export const SeriesHomePage: React.FC = () => {
                       className="hub-cta-gold inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D388] to-[#D9A23E] px-6 py-3 text-sm font-semibold text-[#060608] shadow-[0_14px_34px_-12px_rgba(226,179,84,0.85)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {selectedSeason && currentEpisode
-                        ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · ${currentEpisode.episodeKey} 工作台`
+                        ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · 第 ${pad2(currentEpisode.episodeNumber)} 集工作台`
                         : `进入第 ${pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季工作台`}
                       <ArrowRight className="h-4 w-4" />
                     </button>
@@ -1025,7 +1049,7 @@ export const SeriesHomePage: React.FC = () => {
                               <div className="absolute inset-x-3.5 top-3 flex items-center justify-between gap-2 font-mono text-xs text-zinc-100">
                                 <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 backdrop-blur-md">
                                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
-                                  LIVE MONITOR
+                                  实时监看
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   {heroVideoResolution && (
@@ -1034,7 +1058,7 @@ export const SeriesHomePage: React.FC = () => {
                                     </span>
                                   )}
                                   <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 tabular-nums backdrop-blur-md">
-                                    {pad2(activeClipIdx + 1)}/{pad2(heroClips.length)}
+                                    {pad2(Math.max(1, activeMonitorIdx + 1))}/{pad2(Math.max(1, monitorClips.length))}
                                   </span>
                                 </div>
                               </div>
@@ -1060,97 +1084,131 @@ export const SeriesHomePage: React.FC = () => {
                           </TactileCard>
                         </div>
 
-                        {heroClips.length > 1 && (
-                          <div className="relative mt-3 flex items-center justify-between gap-2 rounded-full border border-white/[0.1] bg-[#0B0C12]/80 px-2 py-1.5 backdrop-blur-xl">
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveClipIdx((prev) => (prev - 1 + heroClips.length) % heroClips.length)
-                                }
-                                aria-label="上一条精选片段"
-                                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95"
-                              >
-                                <ChevronLeft className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActiveClipIdx((prev) => (prev + 1) % heroClips.length)
-                                }
-                                aria-label="下一条精选片段"
-                                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95"
-                              >
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-
-                            {/* Single-row scrollable Reel Selector Popover (scales cleanly to 60+ episodes) */}
-                            <div className="relative min-w-0 flex-1">
-                              <button
-                                type="button"
-                                onClick={() => setClipMenuOpen((v) => !v)}
-                                className="flex w-full items-center justify-between gap-2 rounded-full px-2.5 py-1 text-left text-xs text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
-                              >
-                                <span className="truncate font-medium">
-                                  精选样片 · {getClipShortLabel(activeHeroClip!, activeClipIdx)}
-                                </span>
-                                <ChevronDown
-                                  className={cn(
-                                    'h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
-                                    clipMenuOpen && 'rotate-180 text-[#E2B354]'
-                                  )}
-                                />
-                              </button>
-
-                              {clipMenuOpen && (
-                                <>
-                                  <div
-                                    className="fixed inset-0 z-30"
-                                    onClick={() => setClipMenuOpen(false)}
-                                  />
-                                  <div className="animate-cinema-in absolute bottom-10 right-0 z-40 w-64 overflow-hidden rounded-2xl border border-white/15 bg-[#12141C]/95 p-1.5 shadow-2xl shadow-black/90 backdrop-blur-2xl">
-                                    <div className="px-2.5 py-1.5 font-mono text-xs text-zinc-400">
-                                      本季精选样片（最近 {heroClips.length} 条）
-                                    </div>
-                                    <div className="max-h-52 space-y-0.5 overflow-y-auto scrollbar-thin">
-                                      {heroClips.map((clip, idx) => {
-                                        const active = idx === activeClipIdx;
-                                        return (
-                                          <button
-                                            key={clip.id || clip.url}
-                                            type="button"
-                                            onClick={() => {
-                                              setActiveClipIdx(idx);
-                                              setClipMenuOpen(false);
-                                            }}
-                                            className={cn(
-                                              'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition',
-                                              active
-                                                ? 'bg-[#E2B354]/15 font-semibold text-[#FFF0C2]'
-                                                : 'text-zinc-200 hover:bg-white/[0.06]'
-                                            )}
-                                          >
-                                            <span className="truncate">
-                                              {getClipShortLabel(clip, idx)}
-                                            </span>
-                                            <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-                                              {pad2(idx + 1)}
-                                            </span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-
-                            <span className="shrink-0 pr-2 font-mono text-xs tabular-nums text-[#E2B354]">
-                              {pad2(activeClipIdx + 1)}/{pad2(heroClips.length)}
-                            </span>
+                        {/* Single-Row Fixed-Height Cinema Transport Bar + On-Demand Season Vault Trigger */}
+                        <div className="relative mt-3 flex items-center justify-between gap-2 rounded-full border border-white/[0.1] bg-[#0B0C12]/80 px-2 py-1.5 backdrop-blur-xl">
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={monitorClips.length <= 1}
+                              onClick={() => stepMonitorClip(-1)}
+                              aria-label="上一条片段"
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={monitorClips.length <= 1}
+                              onClick={() => stepMonitorClip(1)}
+                              aria-label="下一条片段"
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
                           </div>
-                        )}
+
+                          {/* Current Episode Clip Quick Selector */}
+                          <div className="relative min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => setClipMenuOpen((v) => !v)}
+                              className="flex w-full items-center justify-between gap-1.5 rounded-full px-2 py-1 text-left text-xs text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
+                            >
+                              <span className="truncate font-medium">
+                                {videoClipLabel}
+                              </span>
+                              <ChevronDown
+                                className={cn(
+                                  'h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
+                                  clipMenuOpen && 'rotate-180 text-[#E2B354]'
+                                )}
+                              />
+                            </button>
+
+                            {clipMenuOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-30"
+                                  onClick={() => setClipMenuOpen(false)}
+                                />
+                                <div className="animate-cinema-in absolute bottom-10 left-0 right-0 z-40 min-w-[260px] overflow-hidden rounded-2xl border border-white/15 bg-[#12141C]/95 p-1.5 shadow-2xl shadow-black/90 backdrop-blur-2xl">
+                                  <div className="flex items-center justify-between px-2.5 py-1.5 text-xs text-zinc-400">
+                                    <span>
+                                      {activeMonitorItem
+                                        ? `第 ${pad2(activeMonitorItem.episodeNumber)} 集 · 全部片段`
+                                        : '本集片段'}
+                                    </span>
+                                    <span className="font-mono tabular-nums">
+                                      共 {monitorClips.length} 条
+                                    </span>
+                                  </div>
+                                  <div className="max-h-56 space-y-0.5 overflow-y-auto scrollbar-thin">
+                                    {monitorClips.map((item, idx) => {
+                                      const active = idx === activeMonitorIdx;
+                                      return (
+                                        <button
+                                          key={item.clip.id || item.clip.url}
+                                          type="button"
+                                          onClick={() => {
+                                            setActiveClipUrl(item.clip.url);
+                                            setClipMenuOpen(false);
+                                          }}
+                                          className={cn(
+                                            'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition',
+                                            active
+                                              ? 'bg-[#E2B354]/15 font-semibold text-[#FFF0C2]'
+                                              : 'text-zinc-200 hover:bg-white/[0.06]'
+                                          )}
+                                        >
+                                          <span className="truncate">
+                                            {item.shortLabel}
+                                          </span>
+                                          <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
+                                            {item.resolution ?? pad2(idx + 1)}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <div className="mt-1 border-t border-white/[0.08] pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setClipMenuOpen(false);
+                                        setScreeningDrawer({
+                                          open: true,
+                                          episodeId: monitorEpisodeId || undefined,
+                                          clipUrl: heroVideoUrl,
+                                        });
+                                      }}
+                                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-[#F6DFA2] transition hover:bg-[#E2B354]/15"
+                                    >
+                                      <span>打开全季片库 · 自由切换任意集片段</span>
+                                      <ArrowRight className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Open Full Season Screening Vault Drawer */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setClipMenuOpen(false);
+                              setScreeningDrawer({
+                                open: true,
+                                episodeId: monitorEpisodeId || undefined,
+                                clipUrl: heroVideoUrl,
+                              });
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/15 px-3 py-1 text-xs font-semibold text-[#FFF0C2] transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/25 active:scale-95"
+                          >
+                            <Film className="h-3.5 w-3.5 text-[#E2B354]" />
+                            <span>全季片库</span>
+                          </button>
+                        </div>
                       </>
                     ) : (
                       <TactileCard
@@ -1227,8 +1285,8 @@ export const SeriesHomePage: React.FC = () => {
             >
               <div className="mb-7 flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <div className="font-mono text-xs uppercase tracking-[0.22em] text-[#E2B354]/85">
-                    CAST &amp; VISUAL ANCHORS
+                  <div className="text-xs tracking-[0.16em] text-[#E2B354]/85">
+                    主角定妆与视觉锚点
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-3">
                     <h2 className="font-display text-2xl font-semibold tracking-[0.06em] text-white sm:text-3xl">
@@ -1323,8 +1381,8 @@ export const SeriesHomePage: React.FC = () => {
                                   fill="rgba(226,179,84,0.05)"
                                 />
                               </svg>
-                              <span className="mt-2 font-mono text-xs tracking-[0.2em] text-[#E2B354]/80">
-                                CAST {pad2(cIdx + 1)} · 待定妆
+                              <span className="mt-2 font-mono text-xs tracking-[0.14em] text-[#E2B354]/80">
+                                角色 {pad2(cIdx + 1)} · 待定妆
                               </span>
                             </div>
                           )}
@@ -1386,8 +1444,8 @@ export const SeriesHomePage: React.FC = () => {
             >
               <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
                 <div>
-                  <div className="font-mono text-xs uppercase tracking-[0.22em] text-[#E2B354]/85">
-                    EPISODES PIPELINE
+                  <div className="text-xs tracking-[0.16em] text-[#E2B354]/85">
+                    分集制片流水线
                   </div>
                   <h2 className="mt-1.5 font-display text-2xl font-semibold tracking-[0.06em] text-white sm:text-3xl">
                     {selectedSeason
@@ -1395,11 +1453,29 @@ export const SeriesHomePage: React.FC = () => {
                       : '分集生产进度'}
                   </h2>
                 </div>
-                <span className="rounded-full border border-white/[0.1] bg-[#0D0E13]/75 px-3.5 py-1 font-mono text-[13px] tabular-nums text-zinc-300 backdrop-blur-md">
-                  {selectedSeason
-                    ? `${formatSeasonTitleDisplay(selectedSeason.title)} · 已建 ${selectedSeasonEpisodes.length} 集 · 已归档 ${selectedSeasonCompletedCount} 集`
-                    : `已挂载 ${selectedSeasonEpisodes.length} 集`}
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {filmedEpisodeCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setScreeningDrawer({
+                          open: true,
+                          episodeId: monitorEpisodeId || undefined,
+                          clipUrl: heroVideoUrl,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/15 px-3.5 py-1.5 text-xs font-semibold text-[#FFF0C2] backdrop-blur-md transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/25 active:scale-95"
+                    >
+                      <Film className="h-3.5 w-3.5 text-[#E2B354]" />
+                      <span>打开全季片库</span>
+                    </button>
+                  )}
+                  <span className="rounded-full border border-white/[0.1] bg-[#0D0E13]/75 px-3.5 py-1 font-mono text-[13px] tabular-nums text-zinc-300 backdrop-blur-md">
+                    {selectedSeason
+                      ? `${formatSeasonTitleDisplay(selectedSeason.title)} · 已建 ${selectedSeasonEpisodes.length} 集 · 已归档 ${selectedSeasonCompletedCount} 集`
+                      : `已挂载 ${selectedSeasonEpisodes.length} 集`}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -1432,14 +1508,14 @@ export const SeriesHomePage: React.FC = () => {
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 font-mono text-[13px] font-semibold tabular-nums text-[#F2D48E]">
                             <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354]" />
-                            S{pad2(ep.seasonNumber)} · {ep.episodeKey}
+                            第 {pad2(ep.seasonNumber)} 季 · 第 {pad2(ep.episodeNumber)} 集
                           </span>
                           <span className="rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 font-mono text-xs tracking-[0.04em] text-zinc-300">
                             {rhythmLabel}
                           </span>
                         </div>
                         <div className="mt-3 line-clamp-1 font-display text-lg font-semibold tracking-[0.04em] text-zinc-100 group-hover:text-white">
-                          {ep.title || ep.episodeKey}
+                          {ep.title || `第 ${pad2(ep.episodeNumber)} 集`}
                         </div>
                       </div>
 
@@ -1460,7 +1536,7 @@ export const SeriesHomePage: React.FC = () => {
                             return (
                               <span
                                 key={idx}
-                                title={`Step ${idx + 1}: ${meta.label}`}
+                                title={`第 ${idx + 1} 步：${meta.label}`}
                                 className={cn('h-1.5 rounded-full transition-colors', barClass)}
                               />
                             );
@@ -1469,9 +1545,20 @@ export const SeriesHomePage: React.FC = () => {
                         <div className="mt-3 flex items-center justify-between font-mono text-xs tabular-nums text-zinc-300">
                           <span className="inline-flex items-center gap-1.5">
                             {ep.hasVideoClip ? (
-                              <span className="inline-flex items-center gap-1 text-[#6EE7B7]">
-                                <Film className="h-3.5 w-3.5" /> 已有实拍底片
-                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setScreeningDrawer({
+                                    open: true,
+                                    episodeId: ep.episodeId,
+                                    clipUrl: null,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#34D399]/35 bg-[#34D399]/10 px-2.5 py-0.5 text-xs font-medium text-[#6EE7B7] transition hover:border-[#34D399]/70 hover:bg-[#34D399]/20"
+                              >
+                                <Film className="h-3.5 w-3.5" /> 检视片段
+                              </button>
                             ) : (
                               <span className="text-zinc-400">筹备制作中</span>
                             )}
@@ -1514,8 +1601,8 @@ export const SeriesHomePage: React.FC = () => {
             >
               <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
                 <div>
-                  <div className="font-mono text-xs uppercase tracking-[0.22em] text-[#E2B354]/85">
-                    STUDIO ASSET VAULT
+                  <div className="text-xs tracking-[0.16em] text-[#E2B354]/85">
+                    片场数字资产库
                   </div>
                   <h2 className="mt-1.5 font-display text-2xl font-semibold tracking-[0.06em] text-white sm:text-3xl">
                     片场资产库
@@ -1775,6 +1862,34 @@ export const SeriesHomePage: React.FC = () => {
         blockReason={forceBlock?.reason ?? ''}
         onClose={() => setForceBlock(null)}
         onConfirmForce={(reason) => handleCreateNextEpisode(true, reason)}
+      />
+      <SeasonScreeningDrawer
+        open={screeningDrawer.open}
+        onClose={() => setScreeningDrawer({ open: false })}
+        projectName={project?.name ?? projectId}
+        season={selectedSeason}
+        initialEpisodeId={screeningDrawer.episodeId ?? monitorEpisodeId}
+        initialClipUrl={screeningDrawer.clipUrl}
+        loadEpisodeDetail={loadEpisodeDetail}
+        getCachedEpisodeDetail={getCachedEpisodeDetail}
+        onSelectForMonitor={(epId, url) => void handleSelectForMonitor(epId, url)}
+        onOpenFullscreen={(item) => {
+          if (!project || !selectedSeason) return;
+          setLightbox({
+            kind: 'video',
+            url: item.clip.url,
+            title: `第 ${pad2(item.episodeNumber)} 集 · ${item.shortLabel}`,
+            subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
+              item.resolution ? `${item.resolution} 片段` : '片场片段'
+            }`,
+          });
+        }}
+        onOpenWorkbench={(epId) => {
+          if (!project || !selectedSeason) return;
+          navigate(episodeRoute(project.projectId, selectedSeason.seasonId, epId));
+        }}
+        lightboxOpen={Boolean(lightbox)}
+        reducedMotion={reducedMotion}
       />
       <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
     </div>
