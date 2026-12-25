@@ -167,13 +167,13 @@ export class Runner {
       asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
         '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
       postEdit ? [
-        '你是漫剧后期导剪与剪映草稿预装引擎。目标：帮后期剪辑师在剪映专业版中省掉 80% 机械铺轨与对齐工作，把粗剪微调、音效和 BGM 创作留给剪辑师在剪映里直观完成。',
+        '你是漫剧后期导剪与剪映草稿预装引擎。目标：帮后期剪辑师在剪映专业版中做好「纯净未切主轨 + 精修透明全息 UI 合成卡 + 不遮画面的隐藏导剪路标」，绝不越权乱切视频、绝不混入旧版本废片、绝不生成粗糙字幕。',
         `工作目录：${projectAbs}`,
-        `当前集：${seasonId} ${episodeId}（${episodeKey}），构建模式：${postEditMode === 'rough_only' ? 'rough_only（仅粗剪骨架+备选轨+路标轨）' : 'full（完整 6 轨预装）'}`,
+        `当前集：${seasonId} ${episodeId}（${episodeKey}），构建模式：${postEditMode === 'rough_only' ? 'rough_only（仅纯净未切主轨+隐藏路标轨）' : 'full（纯净主轨+精修全息UI卡+隐藏路标+库音效）'}`,
         '请按以下 3 步顺序执行：',
-        `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}"，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条主视频底片的实测时长、cv2 镜头切点、ASR 语音起止时间、.versions 备选版本、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
-        `2) 结合已挂载的定稿剧本、分镜表、HappyWan提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（字段包含 episodeId, episodeDir, draftName, mode, mainClips[含 preCuts 无损切点 / subclipEffects 混响与死寂静音 / backupPaths], uiOverlays[滤色或绿幕], subtitles[严格用剧本零错字台词对齐 ASR 时间轴], textOverlays[花字+合规标识], ttsClips, roughCutTips, cueMarkers[含 category/assetStem/title/jianyingKeyword]）。`,
-        `3) 在项目根目录运行：python 工具/剪映草稿构建工具.py build "${postEditPlanRel}" --mode ${postEditMode}，自动生成并注册剪映专业版多轨草稿、SRT 字幕备份与《${episodeId}_导剪操作单.json》（${postEditCueRel}）。`,
+        `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}" --skip-asr，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条当前生效主视频底片的实测时长、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
+        `2) 结合已挂载的定稿剧本、分镜表、HappyWan提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}。硬规范：① mainClips 只列当前生效主视频与 SKIP 黑屏，一刀不切、严禁挂载 .versions 备选轨；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 使用 cardSpec（scroll_debt / warning_modal / ad_popup / pink_bill / watermark）由工具合成 2x 精修透明 RGBA 卡并避开人物面部空域、配剪映进出场动画；④ cueMarkers 写入不遮画面的隐藏路标轨（仅在时间轴可见，含 category/assetStem/title/jianyingKeyword）。`,
+        `3) 在项目根目录运行：python 工具/剪映草稿构建工具.py build "${postEditPlanRel}" --mode ${postEditMode}，自动生成并注册剪映专业版草稿与《${episodeId}_导剪操作单.json》（${postEditCueRel}）。`,
         '硬铁律：严禁修改 规则库/ 与 AGENTS.md；禁止删除或覆盖已有剪映草稿（脚本会自动递增 _v2/_v3）；禁止修改剧本/分镜/提示词文档。',
         ...files,
         ...plan.extraNotes,

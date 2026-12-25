@@ -2312,7 +2312,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </div>
 
             <p className="text-xs leading-relaxed text-zinc-300">
-              AI 自动体检底片切镜点、无损预切主轨、挂载备选版本、滤色叠加全息 UI 与绿幕、对齐零错字字幕并标出音效/BGM 路标；您只需在剪映里精调粗剪、挑音效和铺 BGM。
+              主视频轨保持生效正片完整不切、不混旧版本；自动精修合成透明全息 UI 弹窗（含无绿边精抠与进出场动画），并把音效/BGM 导剪路标挂在默认隐藏的时间轴轨上（0 遮挡画面）。字幕交由剪映自带「识别字幕」一键完成。
             </p>
 
             {/* Mode Switch */}
@@ -2327,7 +2327,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 )}
               >
-                完整 6 轨预装（推荐）
+                主轨 + 精修 UI + 隐藏路标
               </button>
               <button
                 type="button"
@@ -2339,7 +2339,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 )}
               >
-                仅粗剪骨架（纯视频）
+                仅纯净主轨 + 隐藏路标
               </button>
             </div>
 
@@ -2393,20 +2393,19 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs text-zinc-300">
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      视频子段 {cue.stats.videoSubclips}
+                      主视频 {cue.stats.videoSubclips} 段（未切）
                     </span>
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      备选轨 {cue.stats.backupClips}
+                      精修 UI {cue.stats.uiOverlays} 帧
                     </span>
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      UI/绿幕 {cue.stats.uiOverlays}
+                      隐藏路标 {cue.stats.cueMarkers} 处
                     </span>
-                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      字幕 {cue.stats.subtitles}
-                    </span>
-                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      路标 {cue.stats.cueMarkers}
-                    </span>
+                    {cue.stats.autoSfxFromLibrary > 0 && (
+                      <span className="rounded bg-[#34D399]/15 px-1.5 py-0.5 text-[#6EE7B7]">
+                        已铺库音 {cue.stats.autoSfxFromLibrary}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -2431,8 +2430,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   </button>
                 </div>
 
-                <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-2.5 py-2 text-xs leading-relaxed text-amber-200">
-                  剪映导出 1080P 成片前，记得点击关闭「06_AI导剪路标_导出前隐藏」轨小眼睛。
+                <div className="rounded-lg border border-teal-500/25 bg-teal-500/[0.08] px-2.5 py-2 text-xs leading-relaxed text-teal-200">
+                  「03_AI导剪路标_仅看时间轴」轨已默认隐藏（不遮画面、不进成片）；字幕请在剪映「文本 → 识别字幕」一键生成。
                 </div>
               </div>
             )}
