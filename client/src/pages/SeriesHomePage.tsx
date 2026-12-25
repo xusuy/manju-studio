@@ -45,6 +45,20 @@ import {
 
 type AssetTab = 'season' | 'scenes' | 'propsAndUi' | 'voices' | 'evidences';
 
+function formatSeasonTitleDisplay(raw: string): string {
+  return raw.replace(/_+/g, ' · ');
+}
+
+function compactStyleLabel(raw?: string): string {
+  if (!raw) return '3D 漫剧';
+  const base = raw.split(/[（(]/)[0]?.trim();
+  return base || raw;
+}
+
+function formatAssetDisplayName(name: string): string {
+  return name.replace(/\.[^.]+$/, '').replace(/_+/g, ' · ');
+}
+
 function isImageAsset(item: MediaAssetItem): boolean {
   const ext = item.ext.toLowerCase();
   return ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp';
@@ -470,10 +484,17 @@ export const SeriesHomePage: React.FC = () => {
   const heroVideoUrl = activeHeroClip?.url ?? null;
   const heroVideoName = activeHeroClip?.name ?? '片场底片预览';
 
-  const getClipShortLabel = (name: string, idx: number): string => {
-    const shotMatch = name.match(/镜\s*\d+|shot\s*\d+/i);
-    if (shotMatch) return shotMatch[0];
-    return `底片 ${pad2(idx + 1)}`;
+  const getClipShortLabel = (clip: MediaAssetItem, idx: number): string => {
+    const epMatch = clip.relPath?.match(/第(\d+)集/);
+    const epTag = epMatch ? `E${epMatch[1].padStart(2, '0')} ` : '';
+    const voiceMatch = clip.name.match(/(?:音色定音|首次开声定音)[·・_\-\s]+([^\s_./]+)/);
+    if (voiceMatch) return `${epTag}定音·${voiceMatch[1]}`;
+    const taskMatch = clip.name.match(/任务(\d{2})/);
+    const shotMatch = clip.name.match(/镜\s*\d+/);
+    if (taskMatch && shotMatch) return `${epTag}任务${taskMatch[1]}·${shotMatch[0]}`;
+    if (taskMatch) return `${epTag}任务${taskMatch[1]}`;
+    if (shotMatch) return `${epTag}${shotMatch[0]}`;
+    return `${epTag}底片 ${pad2(idx + 1)}`;
   };
 
   const heroVideoResolution = useMemo(() => {
@@ -579,20 +600,20 @@ export const SeriesHomePage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-4 py-1.5 text-[13px] font-semibold text-[#060608] transition hover:brightness-110"
-            >
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">新建剧目</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setAgentConfigOpen(true)}
               className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.05] px-3.5 py-1.5 text-[13px] font-medium text-zinc-100 backdrop-blur-md transition hover:border-[#E2B354]/45 hover:bg-white/[0.09] hover:text-white"
             >
               <Sparkles className="h-4 w-4 text-[#EDD08A]" />
               <span className="hidden sm:inline">AI</span>
               <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.75)]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#E2B354] px-4 py-1.5 text-[13px] font-semibold text-[#060608] transition hover:brightness-110"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">新建剧目</span>
             </button>
           </div>
         </div>
@@ -609,7 +630,7 @@ export const SeriesHomePage: React.FC = () => {
           </div>
         ) : notFoundError || !project ? (
           <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
-            <div className="max-w-md rounded-2xl border border-white/[0.1] bg-[#0D0E13]/88 p-8 backdrop-blur-xl">
+            <div className="max-w-md rounded-2xl border border-white/[0.1] bg-[#0D0E13]/90 p-8 backdrop-blur-xl">
               <AlertTriangle className="mx-auto h-8 w-8 text-[#E2B354]" />
               <h1 className="mt-4 font-display text-xl font-semibold text-white">
                 未找到该剧目
@@ -646,7 +667,7 @@ export const SeriesHomePage: React.FC = () => {
                         'inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
                         active
                           ? 'border-[#E2B354]/75 bg-[#E2B354]/20 text-[#F6DFA2] shadow-[0_0_20px_-6px_rgba(226,179,84,0.45)]'
-                          : 'border-white/[0.16] bg-[#0D0E13]/82 text-zinc-200 hover:border-white/[0.32] hover:bg-white/[0.1] hover:text-white'
+                          : 'border-white/[0.16] bg-[#0D0E13]/80 text-zinc-200 hover:border-white/[0.32] hover:bg-white/[0.1] hover:text-white'
                       )}
                     >
                       <span>
@@ -683,12 +704,12 @@ export const SeriesHomePage: React.FC = () => {
                         'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-dashed px-3.5 py-1.5 text-[13px] font-medium backdrop-blur-md transition duration-200',
                         locked
                           ? 'cursor-not-allowed border-white/[0.16] bg-[#0D0E13]/40 text-zinc-400 opacity-70 hover:border-white/[0.22] hover:bg-white/[0.04]'
-                          : 'border-white/[0.28] bg-[#0D0E13]/52 text-zinc-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/12 hover:text-[#F6DFA2]'
+                          : 'border-white/[0.28] bg-[#0D0E13]/55 text-zinc-200 hover:border-[#E2B354]/65 hover:bg-[#E2B354]/15 hover:text-[#F6DFA2]'
                       )}
                     >
                       {locked && <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
                       <span>
-                        第 {pad2(bp.seasonNumber)} 季 · {bp.suggestedTitle} · 待开启
+                        第 {pad2(bp.seasonNumber)} 季 · {formatSeasonTitleDisplay(bp.suggestedTitle)} · 待开启
                       </span>
                     </button>
                   );
@@ -719,11 +740,14 @@ export const SeriesHomePage: React.FC = () => {
               <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between lg:gap-10">
                 {/* Bottom-left Pure Editorial Typography */}
                 <div className="max-w-2xl animate-cinema-in rounded-2xl bg-gradient-to-t from-[#060608]/55 via-[#060608]/25 to-transparent p-1 sm:bg-none">
-                  <div className="font-mono text-[13px] uppercase tracking-[0.18em] text-[#E2B354]">
+                  <div
+                    className="font-mono text-[13px] uppercase tracking-[0.16em] text-[#E2B354]"
+                    title={project.visualStyle}
+                  >
                     第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
-                    {selectedSeason ? ` · ${selectedSeason.title}` : ''}
+                    {selectedSeason ? ` · ${formatSeasonTitleDisplay(selectedSeason.title)}` : ''}
                     {' · '}
-                    <span className="text-zinc-200">{project.visualStyle}</span>
+                    <span className="text-zinc-200">{compactStyleLabel(project.visualStyle)}</span>
                   </div>
 
                   <h1 className="mt-3 font-display text-4xl font-semibold leading-[1.1] tracking-[0.04em] text-white sm:text-5xl xl:text-6xl">
@@ -741,8 +765,8 @@ export const SeriesHomePage: React.FC = () => {
                     <div className="flex items-center justify-between font-mono text-[13px] tabular-nums text-zinc-200">
                       <span>
                         {isSelectedLedgerSeason
-                          ? `已完成 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
-                          : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已完结 ${selectedSeasonCompletedCount} 集`}
+                          ? `账本已结 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
+                          : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已归档 ${selectedSeasonCompletedCount} 集`}
                       </span>
                       <span className="text-[#E2B354]">{progressPct}%</span>
                     </div>
@@ -835,9 +859,9 @@ export const SeriesHomePage: React.FC = () => {
                               autoPlay={!reducedMotion}
                               playsInline
                               preload="auto"
-                              className="h-full w-full object-cover opacity-92 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
+                              className="h-full w-full object-cover opacity-95 transition duration-500 group-hover:scale-[1.04] group-hover:opacity-100"
                             />
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/88 via-transparent to-transparent" />
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/90 via-transparent to-transparent" />
                             <div className="absolute inset-0 flex items-center justify-center">
                               <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-md transition duration-200 group-hover:scale-105 group-hover:border-[#E2B354]/65 group-hover:text-[#E2B354]">
                                 <Play className="ml-0.5 h-4 w-4 fill-current" />
@@ -867,7 +891,7 @@ export const SeriesHomePage: React.FC = () => {
                                       : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
                                   )}
                                 >
-                                  {getClipShortLabel(clip.name, idx)}
+                                  {getClipShortLabel(clip, idx)}
                                 </button>
                               );
                             })}
@@ -879,7 +903,7 @@ export const SeriesHomePage: React.FC = () => {
                         variant="default"
                         maxTiltDeg={3}
                         liftPx={4}
-                        className="rounded-2xl bg-[#0D0E13]/88 backdrop-blur-xl"
+                        className="rounded-2xl bg-[#0D0E13]/90 backdrop-blur-xl"
                         innerClassName="p-5"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -914,7 +938,7 @@ export const SeriesHomePage: React.FC = () => {
                               void handleCreateNextEpisode();
                             }
                           }}
-                          className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/14 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/80 hover:bg-[#E2B354]/22"
+                          className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/15 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/80 hover:bg-[#E2B354]/25"
                         >
                           <span>前往首集开拍</span>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -949,7 +973,7 @@ export const SeriesHomePage: React.FC = () => {
                     <h2 className="font-display text-2xl font-semibold tracking-[0.04em] text-zinc-100">
                       主角团定妆肖像墙
                     </h2>
-                    <span className="inline-flex items-center rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2.5 py-0.5 text-xs font-medium text-[#BAE6FD]">
+                    <span className="inline-flex items-center rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2.5 py-0.5 text-xs font-medium text-[#BAE6FD]">
                       全季共享 · {Math.max(project.seasons.length, project.seasonBlueprints?.length ?? 0, 4)} 季常驻复用
                     </span>
                   </div>
@@ -1069,7 +1093,7 @@ export const SeriesHomePage: React.FC = () => {
                 </div>
                 <span className="font-mono text-[13px] tabular-nums text-zinc-300">
                   {selectedSeason
-                    ? `${selectedSeason.title} · 已建 ${selectedSeasonEpisodes.length} 集 · 已完结 ${selectedSeasonCompletedCount} 集`
+                    ? `${formatSeasonTitleDisplay(selectedSeason.title)} · 已建 ${selectedSeasonEpisodes.length} 集 · 已归档 ${selectedSeasonCompletedCount} 集`
                     : `已挂载 ${selectedSeasonEpisodes.length} 集`}
                 </span>
               </div>
@@ -1137,14 +1161,16 @@ export const SeriesHomePage: React.FC = () => {
                         </div>
                         <div className="mt-2.5 flex items-center justify-between font-mono text-xs tabular-nums text-zinc-300">
                           <span className="inline-flex items-center gap-1.5">
-                            {ep.hasVideoClip && (
+                            {ep.hasVideoClip ? (
                               <span className="inline-flex items-center gap-1 text-[#34D399]">
-                                <Film className="h-3.5 w-3.5" /> 底片
+                                <Film className="h-3.5 w-3.5" /> 已有底片
                               </span>
+                            ) : (
+                              <span className="text-zinc-500">筹备中</span>
                             )}
                           </span>
                           <span>
-                            {ep.completedSteps}/{ep.totalSteps}
+                            流程 {ep.completedSteps}/{ep.totalSteps} 步
                           </span>
                         </div>
                       </div>
@@ -1232,7 +1258,7 @@ export const SeriesHomePage: React.FC = () => {
                           className={cn(
                             'hidden rounded-full px-2 py-0.5 text-xs font-medium md:inline-flex',
                             scope === '本季'
-                              ? 'bg-[#E2B354]/14 text-[#F2D898]'
+                              ? 'bg-[#E2B354]/15 text-[#F2D898]'
                               : 'bg-white/[0.07] text-zinc-300'
                           )}
                         >
@@ -1273,15 +1299,15 @@ export const SeriesHomePage: React.FC = () => {
                       className="rounded-2xl border border-white/[0.1] bg-[#0D0E13]/85 p-4 backdrop-blur-md"
                     >
                       <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#38BDF8]/12 text-[#38BDF8]">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#38BDF8]/15 text-[#38BDF8]">
                           <Volume2 className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-zinc-100">
-                            {item.name}
+                          <div className="truncate text-sm font-medium text-zinc-100" title={item.name}>
+                            {formatAssetDisplayName(item.name)}
                           </div>
                           <div className="font-mono text-xs tabular-nums text-zinc-400">
-                            {formatBytes(item.size)} · {item.ext.toUpperCase()}
+                            {formatBytes(item.size)} · {item.ext.replace(/^\./, '').toUpperCase()}
                           </div>
                         </div>
                       </div>
@@ -1327,11 +1353,17 @@ export const SeriesHomePage: React.FC = () => {
                           )}
                         </div>
                         <div className="px-3.5 py-3">
-                          <div className="truncate text-[13px] font-medium text-zinc-100 group-hover:text-white">
-                            {item.name}
+                          <div
+                            className="truncate text-[13px] font-medium text-zinc-100 group-hover:text-white"
+                            title={item.name}
+                          >
+                            {formatAssetDisplayName(item.name)}
                           </div>
-                          <div className="mt-0.5 font-mono text-xs tabular-nums text-zinc-400">
-                            {formatBytes(item.size)}
+                          <div className="mt-0.5 flex items-center justify-between font-mono text-xs tabular-nums text-zinc-400">
+                            <span>{formatBytes(item.size)}</span>
+                            <span className="uppercase text-zinc-500">
+                              {item.ext.replace(/^\./, '')}
+                            </span>
                           </div>
                         </div>
                       </TactileCard>

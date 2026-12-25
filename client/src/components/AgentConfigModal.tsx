@@ -179,7 +179,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/78 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -192,7 +192,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
         {/* Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2B354]/35 bg-[#E2B354]/12 text-[#EDD08A]">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2B354]/35 bg-[#E2B354]/15 text-[#EDD08A]">
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
@@ -210,7 +210,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
               type="button"
               onClick={() => void handleAutoConfigure()}
               disabled={detecting || loading}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/12 px-4 py-2 text-[13px] font-medium text-[#EDD08A] transition hover:bg-[#E2B354]/20 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/15 px-4 py-2 text-[13px] font-medium text-[#EDD08A] transition hover:bg-[#E2B354]/20 disabled:opacity-60"
             >
               <RefreshCw className={cn('h-3.5 w-3.5', detecting && 'animate-spin')} />
               {detecting ? '自动检测中…' : '重新自动检测'}
@@ -249,7 +249,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           主创作引擎（除生图外全流程）
                         </div>
                         <h3 className="mt-0.5 text-base font-semibold text-white">
-                          {primaryProfile?.modelLabel || 'Gemini Neon (High)'}
+                          AI 创作引擎
                         </h3>
                       </div>
                     </div>
@@ -260,8 +260,8 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
                         primaryReady
-                          ? 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]'
-                          : 'border-[#E2B354]/40 bg-[#E2B354]/12 text-[#F5D08A]'
+                          ? 'border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                          : 'border-[#E2B354]/40 bg-[#E2B354]/15 text-[#F5D08A]'
                       )}
                     >
                       <span
@@ -270,7 +270,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           primaryReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
                         )}
                       />
-                      {primaryReady ? '已自动就绪' : '未检测到本机 agy'}
+                      {primaryReady ? '已自动就绪' : '未检测到本机主引擎'}
                       {primaryReady && primaryProbe?.version && (
                         <span className="font-mono text-zinc-200">· {primaryProbe.version}</span>
                       )}
@@ -292,7 +292,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                     <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
                       <span className="text-zinc-400">路径：</span>
                       <span className="break-all">
-                        {primaryPath || (primaryReady ? '已通过 PATH 自动识别' : '未找到 agy 可执行文件')}
+                        {primaryPath || (primaryReady ? '已通过 PATH 自动识别' : '未找到本机创作引擎可执行文件')}
                       </span>
                     </div>
                     {!primaryReady && primaryProbe?.error && (
@@ -307,7 +307,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                 <div className="card-tactile flex flex-col rounded-2xl bg-gradient-to-b from-[#131922] via-[#12141B] to-[#0E0F14] p-5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#7DD3FC]">
                         <ImageIcon className="h-4 w-4" />
                       </div>
                       <div>
@@ -315,7 +315,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           视觉生图引擎（生图专用）
                         </div>
                         <h3 className="mt-0.5 text-base font-semibold text-white">
-                          {imageProfile?.modelLabel || '本机 Codex'}
+                          AI 视觉生图引擎
                         </h3>
                       </div>
                     </div>
@@ -326,8 +326,8 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
                         imageReady
-                          ? 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]'
-                          : 'border-[#E2B354]/40 bg-[#E2B354]/12 text-[#F5D08A]'
+                          ? 'border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                          : 'border-[#E2B354]/40 bg-[#E2B354]/15 text-[#F5D08A]'
                       )}
                     >
                       <span
@@ -336,7 +336,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                           imageReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
                         )}
                       />
-                      {imageReady ? '已自动就绪' : '未检测到本机 codex'}
+                      {imageReady ? '已自动就绪' : '未检测到本机生图引擎'}
                       {imageReady && imageProbe?.version && (
                         <span className="font-mono text-zinc-200">· {imageProbe.version}</span>
                       )}
@@ -358,7 +358,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                     <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
                       <span className="text-zinc-400">路径：</span>
                       <span className="break-all">
-                        {imagePath || (imageReady ? '已通过 PATH 自动识别' : '未找到 codex 可执行文件')}
+                        {imagePath || (imageReady ? '已通过 PATH 自动识别' : '未找到本机生图引擎可执行文件')}
                       </span>
                     </div>
                     {!imageReady && imageProbe?.error && (
@@ -547,7 +547,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
               </span>
             ) : (
               <span className="text-zinc-300">
-                常规创作默认路由至 Gemini Neon (High)，生图任务自动切换至本机 Codex
+                常规创作默认路由至 AI 主创作引擎，生图任务自动切换至 AI 视觉生图引擎
               </span>
             )}
           </div>

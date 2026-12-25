@@ -57,7 +57,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 item.tone === 'success' && 'border-[#22C55E]/30 bg-[#111714]/95 text-zinc-100',
                 item.tone === 'warn' && 'border-[#E5A93C]/35 bg-[#191610]/95 text-zinc-100',
                 item.tone === 'error' && 'border-[#EF4444]/40 bg-[#1B1112]/95 text-zinc-100',
-                item.tone === 'info' && 'border-white/12 bg-[#181920]/95 text-zinc-100'
+                item.tone === 'info' && 'border-white/15 bg-[#181920]/95 text-zinc-100'
               )}
             >
               <Icon

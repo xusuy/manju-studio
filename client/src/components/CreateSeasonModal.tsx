@@ -142,7 +142,7 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[105] flex items-center justify-center bg-black/78 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -314,7 +314,7 @@ export const CreateSeasonModal: React.FC<CreateSeasonModalProps> = ({
             </div>
 
             {error && (
-              <p className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/12 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]">
+              <p className="rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]">
                 {error}
               </p>
             )}

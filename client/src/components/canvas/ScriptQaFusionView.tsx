@@ -58,12 +58,33 @@ interface ParsedBeatLine {
   raw: string;
   speaker?: string;
   text: string;
-  kind: 'dialogue' | 'action' | 'heading' | 'note';
+  kind: 'dialogue' | 'action' | 'heading' | 'note' | 'table';
+  tableRows?: string[][];
 }
 
 interface ParsedBeatGroup {
   title: string;
   lines: ParsedBeatLine[];
+}
+
+function cleanInlineMarkdown(s: string): string {
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[-*]\s+/, '');
+}
+
+function splitTableRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => cleanInlineMarkdown(c.trim()));
+}
+
+function isTableSeparator(line: string): boolean {
+  return /^\|?[\s:|-]+\|?$/.test(line.trim()) && line.includes('-');
 }
 
 function parseScriptIntoBeats(raw: string): ParsedBeatGroup[] {
@@ -75,23 +96,48 @@ function parseScriptIntoBeats(raw: string): ParsedBeatGroup[] {
   const dlgRegex =
     /^\s*(?:\*\*)?([\u4e00-\u9fa5A-Za-z0-9·]{1,12})(?:\*\*)?\s*(?:（([^）]+)）|\(([^)]+)\))?\s*[:：]\s*(.+)$/;
 
-  rawLines.forEach((rawLine, idx) => {
+  for (let idx = 0; idx < rawLines.length; idx += 1) {
     const lineNo = idx + 1;
-    const trimmed = rawLine.trim();
-    if (!trimmed) return;
+    const trimmed = rawLines[idx].trim();
+    if (!trimmed) continue;
 
     if (/^#{1,3}\s+/.test(trimmed)) {
       if (current.lines.length > 0) {
         groups.push(current);
       }
       current = {
-        title: trimmed.replace(/^#{1,3}\s+/, '').replace(/\*\*/g, ''),
+        title: cleanInlineMarkdown(trimmed.replace(/^#{1,3}\s+/, '')),
         lines: [],
       };
-      return;
+      continue;
     }
 
-    if (/^---+$/.test(trimmed)) return;
+    if (/^---+$/.test(trimmed)) continue;
+
+    // Group consecutive Markdown table lines into a single formatted table block
+    if (trimmed.startsWith('|') && trimmed.includes('|')) {
+      const tableRows: string[][] = [];
+      let endIdx = idx;
+      while (endIdx < rawLines.length) {
+        const t = rawLines[endIdx].trim();
+        if (!t.startsWith('|')) break;
+        if (!isTableSeparator(t)) {
+          tableRows.push(splitTableRow(t));
+        }
+        endIdx += 1;
+      }
+      if (tableRows.length > 0) {
+        current.lines.push({
+          lineNo,
+          raw: trimmed,
+          text: '',
+          kind: 'table',
+          tableRows,
+        });
+      }
+      idx = endIdx - 1;
+      continue;
+    }
 
     const m = trimmed.match(dlgRegex);
     if (m) {
@@ -103,19 +149,19 @@ function parseScriptIntoBeats(raw: string): ParsedBeatGroup[] {
         lineNo,
         raw: trimmed,
         speaker,
-        text: m[4].trim(),
+        text: cleanInlineMarkdown(m[4].trim()),
         kind: isCue ? 'action' : 'dialogue',
       });
-      return;
+      continue;
     }
 
     current.lines.push({
       lineNo,
       raw: trimmed,
-      text: trimmed.replace(/\*\*/g, ''),
+      text: cleanInlineMarkdown(trimmed),
       kind: trimmed.startsWith('△') || trimmed.startsWith('(') || trimmed.startsWith('（') ? 'action' : 'note',
     });
-  });
+  }
 
   if (current.lines.length > 0) groups.push(current);
   return groups;
@@ -511,6 +557,32 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                             isPulsing && 'pulse-line'
                           )}
                         >
+                          {line.kind === 'table' && line.tableRows && line.tableRows.length > 0 ? (
+                            <div className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#090a0e]">
+                              <table className="w-full border-collapse text-left text-xs">
+                                <thead>
+                                  <tr className="border-b border-white/[0.08] bg-white/[0.04] text-zinc-300">
+                                    {line.tableRows[0].map((cell, ci) => (
+                                      <th key={ci} className="whitespace-nowrap px-3 py-2 font-semibold">
+                                        {cell}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-white/[0.05]">
+                                  {line.tableRows.slice(1).map((row, ri) => (
+                                    <tr key={ri} className="hover:bg-white/[0.02]">
+                                      {row.map((cell, ci) => (
+                                        <td key={ci} className="px-3 py-1.5 text-zinc-200">
+                                          {cell}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
                           <div className="flex items-start gap-2.5">
                             <span className="w-7 shrink-0 pt-0.5 font-mono text-xs tabular-nums text-zinc-500">
                               L{line.lineNo}
@@ -560,6 +632,7 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                               )}
                             </div>
                           </div>
+                          )}
                         </div>
                       );
                     })}
@@ -719,7 +792,7 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
                 <span>
                   {scriptContent.trim()
-                    ? '自动校验暂未发现问题，可点击上方「启动独立会话质检」进行终审。'
+                    ? '自动校验暂未发现问题，可点击上方「仅重跑独立质检」或「AI 精修并自动质检」完成终审。'
                     : '暂无剧本内容，生成剧本后将自动展示校验批注。'}
                 </span>
               </div>

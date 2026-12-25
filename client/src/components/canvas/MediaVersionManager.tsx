@@ -75,7 +75,8 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
 }) => {
   const { pushToast } = useToast();
   const [manifest, setManifest] = useState<MediaVersionManifest | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [initialized, setInitialized] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState('');
@@ -104,10 +105,13 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
       });
     } finally {
       setLoading(false);
+      setInitialized(true);
     }
   }, [projectId, relPath, seasonId, episodeId, taskNo, pushToast]);
 
   useEffect(() => {
+    setInitialized(false);
+    setManifest(null);
     void loadVersions();
   }, [loadVersions, refreshKey]);
 
@@ -221,7 +225,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
           <div className="flex items-center gap-2">
             <span className="truncate text-xs font-semibold text-zinc-100">{title}</span>
             <span className="shrink-0 rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs tabular-nums text-zinc-300">
-              {versions.length} 版
+              {!initialized && loading ? '加载中…' : `${versions.length} 版`}
             </span>
           </div>
           {relPath && (
@@ -270,6 +274,8 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
               <Sparkles className="h-3.5 w-3.5" />
               {isGenerating
                 ? 'AI 正在生图中…'
+                : !initialized && loading
+                ? '正在读取版本…'
                 : versions.length > 0
                 ? 'AI 重新生图'
                 : 'AI 生成图片'}
@@ -287,6 +293,8 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
             <Sparkles className="h-3.5 w-3.5" />
             {isGenerating
               ? 'AI 视频生成中…'
+              : !initialized && loading
+              ? '正在读取版本…'
               : versions.length > 0
               ? 'AI 重新生成视频（HappyWan）'
               : 'AI 生成视频（HappyWan）'}
@@ -366,10 +374,10 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
       </div>
 
       {/* Versions List */}
-      {loading && versions.length === 0 ? (
-        <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          正在读取版本列表…
+      {(!initialized || loading) && versions.length === 0 ? (
+        <div className="space-y-2 py-2">
+          <div className="h-16 animate-pulse rounded-lg border border-white/[0.06] bg-white/[0.04]" />
+          <div className="h-16 animate-pulse rounded-lg border border-white/[0.06] bg-white/[0.03]" />
         </div>
       ) : versions.length === 0 ? (
         <div className="py-5 text-center text-xs text-zinc-400">

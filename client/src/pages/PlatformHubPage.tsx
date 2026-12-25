@@ -33,6 +33,12 @@ type OrbitalSlot =
 
 const SLOT_OFFSETS = [-2, -1, 0, 1, 2] as const;
 
+function compactStyleLabel(raw?: string): string {
+  if (!raw) return '3D 漫剧';
+  const base = raw.split(/[（(]/)[0]?.trim();
+  return base || raw;
+}
+
 export const PlatformHubPage: React.FC = () => {
   const navigate = useNavigate();
   const reducedMotion = usePrefersReducedMotion();
@@ -352,7 +358,7 @@ export const PlatformHubPage: React.FC = () => {
             <span>正在唤醒片场星环…</span>
           </div>
         ) : error ? (
-          <div className="max-w-md rounded-2xl border border-white/[0.1] bg-[#0D0E13]/88 p-8 text-center backdrop-blur-xl">
+          <div className="max-w-md rounded-2xl border border-white/[0.1] bg-[#0D0E13]/90 p-8 text-center backdrop-blur-xl">
             <AlertTriangle className="mx-auto h-7 w-7 text-[#EF4444]" />
             <h2 className="mt-4 font-display text-xl text-zinc-100">未能连接片场后端</h2>
             <p className="mt-2 text-sm leading-relaxed text-zinc-300">{error}</p>
@@ -367,10 +373,19 @@ export const PlatformHubPage: React.FC = () => {
         ) : (
           <div className="relative flex w-full max-w-[1380px] flex-col items-center">
             {/* Eyebrow */}
-            <div className="mb-2 font-mono text-[13px] uppercase tracking-[0.2em] text-zinc-300">
-              {focusedProject
-                ? `SEASON ${pad2(focusedProject.currentSeason)} · ${focusedProject.visualStyle}`
-                : 'ORBITAL SHOWCASE · 筹备星环'}
+            <div
+              className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-[#0D0E13]/75 px-3.5 py-1 font-mono text-xs uppercase tracking-[0.18em] text-zinc-300 backdrop-blur-md"
+              title={focusedProject?.visualStyle}
+            >
+              {focusedProject ? (
+                <>
+                  <span className="text-[#E2B354]">SEASON {pad2(focusedProject.currentSeason)}</span>
+                  <span className="text-zinc-600">·</span>
+                  <span>{compactStyleLabel(focusedProject.visualStyle)}</span>
+                </>
+              ) : (
+                'ORBITAL SHOWCASE · 筹备星环'
+              )}
             </div>
 
             {/* 3D Perspective Stage */}
@@ -456,7 +471,7 @@ export const PlatformHubPage: React.FC = () => {
                                     className={cn(
                                       'absolute inset-0 h-full w-full object-cover object-center transition duration-500 ease-cinema',
                                       isCenter
-                                        ? 'opacity-92 group-hover:scale-[1.03]'
+                                        ? 'opacity-95 group-hover:scale-[1.03]'
                                         : 'opacity-80 group-hover:opacity-95'
                                     )}
                                   />
@@ -466,18 +481,20 @@ export const PlatformHubPage: React.FC = () => {
 
                                 {/* Poster Vignette (mid layer) */}
                                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/95 via-[#060608]/50 to-transparent" />
-                                <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060608]/48 via-transparent to-transparent" />
+                                <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060608]/50 via-transparent to-transparent" />
                               </div>
 
-                              {/* Subtle top badge (floating layer) */}
+                              {/* Subtle top badge (floating layer with dark scrim for high contrast) */}
                               <div
                                 className={cn(
-                                  'absolute inset-x-4 top-4 z-10 flex items-center justify-between font-mono text-[13px] tracking-[0.12em] text-zinc-100',
+                                  'absolute inset-x-4 top-4 z-10 flex items-center justify-between font-mono text-xs tracking-[0.1em] text-zinc-100',
                                   isCenter && 'tactile-layer-badge'
                                 )}
                               >
-                                <span>S{pad2(slot.project.currentSeason)}</span>
-                                <span className="tabular-nums">
+                                <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 backdrop-blur-md">
+                                  S{pad2(slot.project.currentSeason)}
+                                </span>
+                                <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 tabular-nums backdrop-blur-md">
                                   {slot.project.completedEpisodes}/{slot.project.targetEpisodes} EP
                                 </span>
                               </div>
@@ -501,8 +518,11 @@ export const PlatformHubPage: React.FC = () => {
                                 >
                                   {slot.project.name}
                                 </h2>
-                                <p className="mt-1.5 line-clamp-1 text-[13px] text-zinc-200">
-                                  {slot.project.visualStyle}
+                                <p
+                                  className="mt-1.5 line-clamp-1 text-[13px] text-zinc-200"
+                                  title={slot.project.visualStyle}
+                                >
+                                  {compactStyleLabel(slot.project.visualStyle)} · {slot.project.stats.videoClipCount} 条底片
                                 </p>
 
                                 {/* Hairline progress */}
@@ -543,7 +563,7 @@ export const PlatformHubPage: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => navigate(getDirectStudioRoute(slot.project))}
-                                      className="rounded-full border border-white/[0.2] bg-[#060608]/68 px-3.5 py-2.5 text-sm font-medium text-zinc-100 backdrop-blur-md transition hover:border-white/40 hover:bg-white/[0.15]"
+                                      className="rounded-full border border-white/[0.2] bg-[#060608]/70 px-3.5 py-2.5 text-sm font-medium text-zinc-100 backdrop-blur-md transition hover:border-white/40 hover:bg-white/[0.15]"
                                     >
                                       工作台
                                     </button>
@@ -568,9 +588,9 @@ export const PlatformHubPage: React.FC = () => {
                               }
                             }}
                             className={cn(
-                              'group cursor-pointer rounded-2xl bg-[#0D0E13]/62 backdrop-blur-xl',
+                              'group cursor-pointer rounded-2xl bg-[#0D0E13]/65 backdrop-blur-xl',
                               isCompactLaptop ? 'h-[360px] w-[280px]' : 'h-[420px] w-[320px]',
-                              isCenter && 'bg-[#0D0E13]/78'
+                              isCenter && 'bg-[#0D0E13]/80'
                             )}
                             innerClassName="flex flex-col items-center justify-center px-6 text-center"
                           >
@@ -608,7 +628,7 @@ export const PlatformHubPage: React.FC = () => {
                     type="button"
                     onClick={() => stepActive(-1)}
                     aria-label="上一部剧目"
-                    className="absolute left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/[0.14] bg-[#0D0E13]/78 text-zinc-200 backdrop-blur-md transition hover:border-[#E2B354]/50 hover:text-[#E2B354] sm:left-6"
+                    className="absolute left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/[0.14] bg-[#0D0E13]/80 text-zinc-200 backdrop-blur-md transition hover:border-[#E2B354]/50 hover:text-[#E2B354] sm:left-6"
                   >
                     <ChevronLeft className="h-5 w-5" />
                   </button>
@@ -616,7 +636,7 @@ export const PlatformHubPage: React.FC = () => {
                     type="button"
                     onClick={() => stepActive(1)}
                     aria-label="下一部剧目"
-                    className="absolute right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/[0.14] bg-[#0D0E13]/78 text-zinc-200 backdrop-blur-md transition hover:border-[#E2B354]/50 hover:text-[#E2B354] sm:right-6"
+                    className="absolute right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/[0.14] bg-[#0D0E13]/80 text-zinc-200 backdrop-blur-md transition hover:border-[#E2B354]/50 hover:text-[#E2B354] sm:right-6"
                   >
                     <ChevronRight className="h-5 w-5" />
                   </button>
@@ -675,7 +695,7 @@ export const PlatformHubPage: React.FC = () => {
             </span>
           </div>
           <div className="hidden font-mono text-xs tracking-[0.14em] text-zinc-400 md:block">
-            ← / → 切换剧目 · ENTER 进入主殿
+            {projects.length > 1 ? '← / → 切换剧目 · ENTER 进入主殿' : 'ENTER 进入剧目主殿 · 点击两侧筹备槽新建剧目'}
           </div>
         </div>
       </footer>

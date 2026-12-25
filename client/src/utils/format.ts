@@ -73,7 +73,7 @@ export function getStepStatusMeta(status: StepStatus): {
       return {
         label: '熔断拦截',
         dotClass: 'bg-[#EF4444]',
-        pillClass: 'border-[#EF4444]/30 bg-[#EF4444]/12 text-[#FCA5A5]',
+        pillClass: 'border-[#EF4444]/30 bg-[#EF4444]/15 text-[#FCA5A5]',
         textClass: 'text-[#FCA5A5]',
       };
     case 'in_progress':

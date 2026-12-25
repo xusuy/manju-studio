@@ -38,7 +38,7 @@ export const FileEditorHeader: React.FC<FileEditorHeaderProps> = ({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[13px] font-medium transition',
                 mode === 'visual'
-                  ? 'bg-[#E5A93C]/22 text-[#F3C363]'
+                  ? 'bg-[#E5A93C]/20 text-[#F3C363]'
                   : 'text-zinc-300 hover:text-white'
               )}
             >
@@ -51,7 +51,7 @@ export const FileEditorHeader: React.FC<FileEditorHeaderProps> = ({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[13px] font-medium transition',
                 mode === 'source'
-                  ? 'bg-[#E5A93C]/22 text-[#F3C363]'
+                  ? 'bg-[#E5A93C]/20 text-[#F3C363]'
                   : 'text-zinc-300 hover:text-white'
               )}
             >
@@ -65,13 +65,13 @@ export const FileEditorHeader: React.FC<FileEditorHeaderProps> = ({
             </span>
           )}
           {readOnly && (
-            <span className="inline-flex items-center gap-1 rounded border border-[#EF4444]/35 bg-[#EF4444]/12 px-2 py-0.5 text-xs text-[#FCA5A5]">
+            <span className="inline-flex items-center gap-1 rounded border border-[#EF4444]/35 bg-[#EF4444]/15 px-2 py-0.5 text-xs text-[#FCA5A5]">
               <Lock className="h-3 w-3" />
               只读锁定
             </span>
           )}
           {dirty && !readOnly && (
-            <span className="inline-flex items-center gap-1 rounded border border-[#E5A93C]/35 bg-[#E5A93C]/12 px-2 py-0.5 text-xs text-[#F3C363]">
+            <span className="inline-flex items-center gap-1 rounded border border-[#E5A93C]/35 bg-[#E5A93C]/15 px-2 py-0.5 text-xs text-[#F3C363]">
               未保存
             </span>
           )}
@@ -111,7 +111,7 @@ export const FileEditorHeader: React.FC<FileEditorHeaderProps> = ({
       </div>
 
       {conflictMessage && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/12 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{conflictMessage}</span>
@@ -163,7 +163,7 @@ export const MarkdownSourceEditor: React.FC<MarkdownSourceEditorProps> = ({
         }
       }}
       className={cn(
-        'w-full resize-y rounded-lg border border-white/[0.1] bg-[#0B0C10] p-4 font-mono text-sm leading-7 text-zinc-100 outline-none transition focus:border-[#E5A93C]/60',
+        'w-full resize-none rounded-lg border border-white/[0.1] bg-[#0B0C10] p-4 font-mono text-sm leading-7 text-zinc-100 outline-none transition focus:border-[#E5A93C]/60 scrollbar-thin',
         readOnly && 'cursor-not-allowed opacity-75',
         minHeightClass
       )}

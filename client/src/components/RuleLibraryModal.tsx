@@ -76,13 +76,13 @@ export const RuleLibraryModal: React.FC<RuleLibraryModalProps> = ({
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EF4444]/12 text-[#FCA5A5]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EF4444]/15 text-[#FCA5A5]">
               <ShieldCheck className="h-4 w-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold text-zinc-100">规则库与总控宪法</h2>
-                <span className="inline-flex items-center gap-1 rounded border border-[#EF4444]/35 bg-[#EF4444]/12 px-2 py-0.5 text-xs text-[#FCA5A5]">
+                <span className="inline-flex items-center gap-1 rounded border border-[#EF4444]/35 bg-[#EF4444]/15 px-2 py-0.5 text-xs text-[#FCA5A5]">
                   <Lock className="h-3 w-3" />
                   只读锁定
                 </span>
@@ -120,7 +120,7 @@ export const RuleLibraryModal: React.FC<RuleLibraryModalProps> = ({
                       className={cn(
                         'w-full rounded-lg border px-3 py-2.5 text-left transition',
                         active
-                          ? 'border-[#E5A93C]/45 bg-[#E5A93C]/12 text-zinc-100'
+                          ? 'border-[#E5A93C]/45 bg-[#E5A93C]/15 text-zinc-100'
                           : 'border-transparent text-zinc-300 hover:bg-white/[0.05] hover:text-white'
                       )}
                     >

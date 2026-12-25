@@ -106,12 +106,12 @@ function statusDisplay(status: AgentRunStatus): { label: string; className: stri
     case 'completed':
       return {
         label: '已完成',
-        className: 'border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]',
+        className: 'border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]',
       };
     case 'running':
       return {
         label: '生成中',
-        className: 'border-[#E2B354]/40 bg-[#E2B354]/14 text-[#EDD08A]',
+        className: 'border-[#E2B354]/40 bg-[#E2B354]/15 text-[#EDD08A]',
       };
     case 'cancelled':
       return {
@@ -127,7 +127,7 @@ function statusDisplay(status: AgentRunStatus): { label: string; className: stri
     default:
       return {
         label: '未成功',
-        className: 'border-[#EF4444]/35 bg-[#EF4444]/12 text-[#FCA5A5]',
+        className: 'border-[#EF4444]/35 bg-[#EF4444]/15 text-[#FCA5A5]',
       };
   }
 }
@@ -632,7 +632,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                   'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition',
                   tab === id
                     ? id === 'agent'
-                      ? 'bg-[#E2B354]/16 text-[#EDD08A]'
+                      ? 'bg-[#E2B354]/15 text-[#EDD08A]'
                       : 'bg-white/[0.1] text-zinc-100'
                     : 'text-zinc-300 hover:text-white'
                 )}
@@ -1003,7 +1003,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                             className={cn(
                               'flex h-6 w-6 items-center justify-center rounded-full border font-mono text-xs font-semibold transition',
                               done
-                                ? 'border-[#34D399]/50 bg-[#34D399]/18 text-[#6EE7B7]'
+                                ? 'border-[#34D399]/50 bg-[#34D399]/20 text-[#6EE7B7]'
                                 : current
                                 ? 'animate-pulse border-[#E2B354] bg-[#E2B354]/20 text-[#EDD08A]'
                                 : 'border-white/[0.14] bg-white/[0.03] text-zinc-300'

@@ -79,7 +79,7 @@ export const ForceEpisodeModal: React.FC<ForceEpisodeModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          <div className="rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/12 px-3.5 py-2.5 text-[13px] leading-relaxed text-[#F5D08A]">
+          <div className="rounded-lg border border-[#E5A93C]/35 bg-[#E5A93C]/15 px-3.5 py-2.5 text-[13px] leading-relaxed text-[#F5D08A]">
             {blockReason || '当前上一集尚未完成 Step 6 三文件回写，默认阻止开启下一集。'}
           </div>
           <div>

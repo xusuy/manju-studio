@@ -9,6 +9,7 @@ import {
   Film,
   Layers,
   Loader2,
+  Mic,
   Minus,
   Play,
   Plus,
@@ -93,6 +94,25 @@ const WORLD_WIDTH = 2000;
 const EMPTY_SHOTS: StoryboardShotItem[] = [];
 const EMPTY_TASKS: HappyWanTaskItem[] = [];
 
+function parseVoiceSeedChar(shotsLabel?: string): string | null {
+  if (!shotsLabel) return null;
+  const m = shotsLabel.match(/(?:音色定音|首次开声定音)[·・_\-\s：:]+([^\s_./\\()（）[\]【】]+)/);
+  return m?.[1]?.trim() ?? null;
+}
+
+function formatShotRangeCompact(shotNos: string[]): string {
+  if (shotNos.length === 0) return '—';
+  if (shotNos.length <= 2) return shotNos.join('+');
+  const nums = shotNos.map((s) => Number(s.replace(/\D+/g, '')));
+  const isContiguous =
+    nums.every((n) => Number.isInteger(n) && n > 0) &&
+    nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+  if (isContiguous) {
+    return `${shotNos[0]}–${shotNos[shotNos.length - 1]}（${shotNos.length}镜）`;
+  }
+  return `${shotNos.slice(0, 2).join('+')}…（${shotNos.length}镜）`;
+}
+
 export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   episode,
   beatSummaryText,
@@ -128,6 +148,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   const prevRunningRunRef = useRef<string | null>(null);
 
   const [zoom, setZoom] = useState(0.85);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [wires, setWires] = useState<WirePath[]>([]);
   const [svgSize, setSvgSize] = useState({ width: WORLD_WIDTH, height: 960 });
   const [brokenPosters, setBrokenPosters] = useState<Set<string>>(new Set());
@@ -176,6 +197,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   const lineage = useMemo(
     () => computeLineage(selectedNodeId, edges),
     [selectedNodeId, edges]
+  );
+
+  const hoverLineage = useMemo(
+    () => (!selectedNodeId && hoveredNodeId ? computeLineage(hoveredNodeId, edges) : null),
+    [selectedNodeId, hoveredNodeId, edges]
   );
 
   const setNodeRef = useCallback(
@@ -410,8 +436,11 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           )
       );
       const hasSelection = Boolean(selectedNodeId);
-      const active = hasSelection && lineage.relatedEdges.has(edge.id);
-      const dimmed = hasSelection && !active && !executing;
+      const hasHover = !hasSelection && Boolean(hoverLineage);
+      const active =
+        (hasSelection && lineage.relatedEdges.has(edge.id)) ||
+        (hasHover && Boolean(hoverLineage?.relatedEdges.has(edge.id)));
+      const dimmed = (hasSelection || hasHover) && !active && !executing;
 
       nextWires.push({
         id: edge.id,
@@ -440,7 +469,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       }
       return prev;
     });
-  }, [edges, zoom, selectedNodeId, lineage.relatedEdges, executingNodeMap, executingEntries]);
+  }, [edges, zoom, selectedNodeId, lineage.relatedEdges, hoverLineage, executingNodeMap, executingEntries]);
 
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(() => recomputeWires());
@@ -665,7 +694,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     });
   };
 
-  const zoomOut = () => setZoom((z) => Math.max(0.55, Math.round((z - 0.1) * 100) / 100));
+  const zoomOut = () => setZoom((z) => Math.max(0.45, Math.round((z - 0.1) * 100) / 100));
   const zoomIn = () => setZoom((z) => Math.min(1.25, Math.round((z + 0.1) * 100) / 100));
   const zoomFit = () => {
     const vp = viewportRef.current;
@@ -673,9 +702,16 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       setZoom(0.85);
       return;
     }
-    const fit = Math.min(1, Math.max(0.58, (vp.clientWidth - 24) / WORLD_WIDTH));
+    const fit = Math.min(1, Math.max(0.45, (vp.clientWidth - 24) / WORLD_WIDTH));
     setZoom(Math.round(fit * 100) / 100);
     vp.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+  };
+
+  const onViewportWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.08 : -0.08;
+    setZoom((z) => Math.min(1.25, Math.max(0.45, Math.round((z + delta) * 100) / 100)));
   };
 
   return (
@@ -687,7 +723,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(0)}
-            className="rounded-md border border-[#e2b354]/30 bg-[#e2b354]/12 px-2.5 py-1 text-xs font-medium text-[#e2b354] transition hover:bg-[#e2b354]/20"
+            className="rounded-md border border-[#e2b354]/30 bg-[#e2b354]/15 px-2.5 py-1 text-xs font-medium text-[#e2b354] transition hover:bg-[#e2b354]/25"
           >
             01 节拍
           </button>
@@ -695,7 +731,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(1)}
-            className="rounded-md border border-purple-500/30 bg-purple-500/12 px-2.5 py-1 text-xs font-medium text-purple-300 transition hover:bg-purple-500/20"
+            className="rounded-md border border-purple-500/30 bg-purple-500/15 px-2.5 py-1 text-xs font-medium text-purple-300 transition hover:bg-purple-500/25"
           >
             02 剧本×质检
           </button>
@@ -703,7 +739,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(2)}
-            className="rounded-md border border-sky-500/30 bg-sky-500/12 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20"
+            className="rounded-md border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
           >
             03 分镜拆解
           </button>
@@ -711,7 +747,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(3)}
-            className="rounded-md border border-amber-500/30 bg-amber-500/12 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
+            className="rounded-md border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-500/25"
           >
             04 提示词→AI视频
           </button>
@@ -719,7 +755,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(5)}
-            className="rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+            className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
           >
             05 账本&amp;确权
           </button>
@@ -821,37 +857,45 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       <div
         ref={viewportRef}
         onMouseDown={onViewportMouseDown}
+        onWheel={onViewportWheel}
         className="dot-grid relative flex-1 cursor-grab overflow-auto active:cursor-grabbing"
       >
         <div
-          ref={worldRef}
-          className="relative origin-top-left p-8 pb-32"
+          className="relative shrink-0"
           style={{
-            width: `${WORLD_WIDTH}px`,
-            minHeight: '920px',
-            transform: `scale(${zoom})`,
+            width: `${Math.round(svgSize.width * zoom)}px`,
+            height: `${Math.round(Math.max(svgSize.height, 920) * zoom)}px`,
           }}
         >
-          {/* SVG Bezier Wire Layer */}
-          <svg
-            className="pointer-events-none absolute inset-0"
-            width={svgSize.width}
-            height={svgSize.height}
-            style={{ overflow: 'visible', zIndex: 5 }}
+          <div
+            ref={worldRef}
+            className="absolute left-0 top-0 origin-top-left p-8 pb-28"
+            style={{
+              width: `${WORLD_WIDTH}px`,
+              minHeight: '920px',
+              transform: `scale(${zoom})`,
+            }}
           >
-            {wires.map((w) => (
-              <path
-                key={w.id}
-                d={w.d}
-                fill="none"
-                stroke={w.executing ? '#e2b354' : w.color}
-                strokeOpacity={w.executing ? 0.96 : w.active ? 0.95 : w.dimmed ? 0.1 : 0.34}
-                strokeWidth={w.executing ? 2.8 : w.active ? 2.6 : 1.7}
-                strokeLinecap="round"
-                className={w.executing ? 'wire-executing' : w.active ? 'wire-active' : undefined}
-              />
-            ))}
-          </svg>
+            {/* SVG Bezier Wire Layer */}
+            <svg
+              className="pointer-events-none absolute inset-0"
+              width={svgSize.width}
+              height={svgSize.height}
+              style={{ overflow: 'visible', zIndex: 5 }}
+            >
+              {wires.map((w) => (
+                <path
+                  key={w.id}
+                  d={w.d}
+                  fill="none"
+                  stroke={w.executing ? '#e2b354' : w.color}
+                  strokeOpacity={w.executing ? 0.96 : w.active ? 0.92 : w.dimmed ? 0.08 : 0.18}
+                  strokeWidth={w.executing ? 2.8 : w.active ? 2.5 : 1.5}
+                  strokeLinecap="round"
+                  className={w.executing ? 'wire-executing' : w.active ? 'wire-active' : undefined}
+                />
+              ))}
+            </svg>
 
           {/* 6 Swimlane Columns */}
           <div
@@ -942,7 +986,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 {renderNodeLiveBanner(SCRIPT_QA_NODE_ID)}
 
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/12 px-2 py-0.5 text-xs font-medium text-purple-300">
+                  <span className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/15 px-2 py-0.5 text-xs font-medium text-purple-300">
                     <FileCheck2 className="h-3.5 w-3.5" />
                     独立会话质检
                   </span>
@@ -1210,6 +1254,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 tasks.map((task) => {
                   const id = promptNodeId(task.taskNo);
                   const assignedShots = effectiveTaskShots.get(task.taskNo) ?? [];
+                  const voiceSeedChar = parseVoiceSeedChar(task.shots);
+                  const isVoiceSeed = Boolean(voiceSeedChar);
                   const isMulti = assignedShots.length > 1;
                   const gatePassCount = happywanReport
                     ? happywanReport.gates.filter((g) => g.status === 'pass').length
@@ -1221,17 +1267,20 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       key={id}
                       ref={setNodeRef(id)}
                       onClick={() => onSelectNode(id)}
+                      onMouseEnter={() => setHoveredNodeId(id)}
+                      onMouseLeave={() => setHoveredNodeId((cur) => (cur === id ? null : cur))}
                       className={cn(
                         'flow-node space-y-2.5 p-3.5',
                         nodeStateClass(id),
                         task.isSkip && 'opacity-75',
+                        isVoiceSeed && 'border-fuchsia-500/35',
                         isPreviewing && 'border-sky-400/70'
                       )}
                     >
-                      <div className="port-in" style={{ background: '#38bdf8' }} />
+                      {!isVoiceSeed && <div className="port-in" style={{ background: '#38bdf8' }} />}
                       <div
                         className="port-out"
-                        style={{ background: task.isSkip ? '#71717a' : '#f59e0b' }}
+                        style={{ background: task.isSkip ? '#71717a' : isVoiceSeed ? '#d946ef' : '#f59e0b' }}
                       />
                       {renderNodeLiveBanner(id)}
 
@@ -1241,21 +1290,34 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                         </span>
                         <span
                           className={cn(
-                            'rounded border px-1.5 py-0.5 text-xs font-medium',
+                            'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium',
                             task.isSkip
                               ? 'border-white/15 bg-white/[0.06] text-zinc-400'
+                              : isVoiceSeed
+                              ? 'border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200'
                               : isMulti
                               ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                              : 'border-sky-500/35 bg-sky-500/12 text-sky-300'
+                              : 'border-sky-500/35 bg-sky-500/15 text-sky-300'
                           )}
                         >
-                          {task.isSkip ? 'SKIP 跳过' : isMulti ? '多镜合并' : '单镜直出'}
+                          {isVoiceSeed && <Mic className="h-3 w-3" />}
+                          {task.isSkip
+                            ? 'SKIP 跳过'
+                            : isVoiceSeed
+                            ? '音色定音 · 480P'
+                            : isMulti
+                            ? '多镜合并'
+                            : '单镜直出'}
                         </span>
                       </div>
 
-                      {/* Source shot pills */}
+                      {/* Source shot pills / Voice-casting role pill */}
                       <div className="flex flex-wrap gap-1.5">
-                        {assignedShots.length > 0 ? (
+                        {isVoiceSeed ? (
+                          <span className="inline-flex items-center gap-1 rounded border border-fuchsia-500/30 bg-fuchsia-500/10 px-2 py-0.5 text-xs font-medium text-fuchsia-200">
+                            {voiceSeedChar} · 无背景音抽音建库
+                          </span>
+                        ) : assignedShots.length > 0 ? (
                           assignedShots.map((s) => (
                             <span
                               key={s}
@@ -1265,7 +1327,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                             </span>
                           ))
                         ) : (
-                          <span className="text-xs text-zinc-500">{task.shots || '未映射镜号'}</span>
+                          <span className="text-xs text-zinc-400">{task.shots || '未映射镜号'}</span>
                         )}
                       </div>
 
@@ -1277,7 +1339,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                         </span>
                       </div>
 
-                      <p className="line-clamp-3 rounded-lg border border-white/[0.06] bg-[#0b0c10] p-2 text-xs leading-relaxed text-zinc-300">
+                      <p className="line-clamp-3 rounded-lg border border-white/[0.06] bg-[#0b0c10] px-2.5 py-2 text-xs leading-[1.6] text-zinc-300">
                         {task.promptText || '暂无提示词摘要，点击右侧检视器可展开完整源码编辑。'}
                       </p>
 
@@ -1302,11 +1364,19 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   </span>
                   <span className="text-xs font-semibold text-zinc-100">AI 视频成片</span>
                 </div>
-                {renderColumnExecutingPill(4) ?? (
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
-                    {videoTasks.filter((t) => Boolean(t.videoUrl)).length}/{videoTasks.length} 已生成
-                  </span>
-                )}
+                {renderColumnExecutingPill(4) ?? (() => {
+                  const seedTasks = videoTasks.filter((t) => Boolean(parseVoiceSeedChar(t.shots)));
+                  const mainTasks = videoTasks.filter((t) => !parseVoiceSeedChar(t.shots));
+                  const mainDone = mainTasks.filter((t) => Boolean(t.videoUrl)).length;
+                  const seedDone = seedTasks.filter((t) => Boolean(t.videoUrl)).length;
+                  return (
+                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
+                      {seedTasks.length > 0
+                        ? `正片 ${mainDone}/${mainTasks.length} · 定音 ${seedDone}/${seedTasks.length}`
+                        : `${mainDone}/${mainTasks.length} 已生成`}
+                    </span>
+                  );
+                })()}
               </div>
 
               {videoTasks.length === 0 ? (
@@ -1320,6 +1390,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   const poster = task.videoPosterUrl;
                   const showPoster = Boolean(poster && !brokenPosters.has(poster));
                   const assignedShots = effectiveTaskShots.get(task.taskNo) ?? [];
+                  const voiceSeedChar = parseVoiceSeedChar(task.shots);
+                  const isVoiceSeed = Boolean(voiceSeedChar);
 
                   // Compute embedded shot segment widths
                   const shotDurList = assignedShots.map((sn) => {
@@ -1333,10 +1405,16 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       key={id}
                       ref={setNodeRef(id)}
                       onClick={() => onSelectNode(id)}
-                      className={cn('flow-node space-y-2.5 p-3', nodeStateClass(id))}
+                      onMouseEnter={() => setHoveredNodeId(id)}
+                      onMouseLeave={() => setHoveredNodeId((cur) => (cur === id ? null : cur))}
+                      className={cn(
+                        'flow-node space-y-2.5 p-3',
+                        nodeStateClass(id),
+                        isVoiceSeed && 'border-fuchsia-500/35'
+                      )}
                     >
-                      <div className="port-in" style={{ background: '#f59e0b' }} />
-                      <div className="port-out" style={{ background: '#34d399' }} />
+                      <div className="port-in" style={{ background: isVoiceSeed ? '#d946ef' : '#f59e0b' }} />
+                      {!isVoiceSeed && <div className="port-out" style={{ background: '#34d399' }} />}
                       {renderNodeLiveBanner(id)}
 
                       <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-white/[0.1] bg-[#0a0b0f]">
@@ -1350,9 +1428,19 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                           />
                         ) : (
                           <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#121614] via-[#0e1014] to-[#08090c] text-center">
-                            <Film className="h-6 w-6 text-zinc-500" />
+                            {isVoiceSeed ? (
+                              <Mic className="h-6 w-6 text-fuchsia-300/75" />
+                            ) : (
+                              <Film className="h-6 w-6 text-zinc-500" />
+                            )}
                             <span className="mt-1.5 text-xs text-zinc-400">
-                              {hasVideo ? `任务${task.taskNo} 视频已就绪` : '待生成视频成片'}
+                              {hasVideo
+                                ? isVoiceSeed
+                                  ? `${voiceSeedChar} 定音视频已就绪`
+                                  : `任务${task.taskNo} 视频已就绪`
+                                : isVoiceSeed
+                                ? `待生成 ${voiceSeedChar} 480P 定音`
+                                : '待生成视频成片'}
                             </span>
                           </div>
                         )}
@@ -1372,7 +1460,9 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
                         {task.videoVersionCount > 0 && (
                           <span className="absolute right-2 top-2 rounded border border-[#e2b354]/45 bg-black/75 px-1.5 py-0.5 font-mono text-xs font-semibold text-[#edd08a] backdrop-blur-md">
-                            v{task.activeVersionNo ?? task.videoVersionCount} · {task.videoVersionCount}版
+                            {task.videoVersionCount === 1
+                              ? `v${task.activeVersionNo ?? 1}`
+                              : `v${task.activeVersionNo ?? task.videoVersionCount} / ${task.videoVersionCount}版`}
                           </span>
                         )}
                       </div>
@@ -1399,11 +1489,26 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       )}
 
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate font-mono font-medium text-emerald-300">
-                          任务{task.taskNo} ← {assignedShots.join('+') || '—'}
-                        </span>
-                        <span className="shrink-0 text-zinc-400">
-                          {hasVideo ? '已出片' : '待生成'}
+                        {isVoiceSeed ? (
+                          <span className="inline-flex min-w-0 items-center gap-1 truncate font-medium text-fuchsia-200">
+                            <Mic className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
+                            <span className="truncate">定音 · {voiceSeedChar}</span>
+                          </span>
+                        ) : (
+                          <span
+                            className="truncate font-mono font-medium text-emerald-300"
+                            title={assignedShots.join('+')}
+                          >
+                            任务{task.taskNo} · {formatShotRangeCompact(assignedShots)}
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            'shrink-0',
+                            hasVideo ? 'text-[#6EE7B7]' : 'text-zinc-400'
+                          )}
+                        >
+                          {hasVideo ? (isVoiceSeed ? '已自动抽音' : '已出片') : '待生成'}
                         </span>
                       </div>
                     </div>
@@ -1484,10 +1589,12 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
             </div>
           </div>
         </div>
+        </div>
+      </div>
 
-        {/* Floating Bottom Lineage Breadcrumb Bar */}
-        <div className="pointer-events-none sticky bottom-4 z-30 mx-4 flex justify-center">
-          <div className="pointer-events-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e2b354]/40 bg-[#11131a]/95 px-4 py-2.5 shadow-2xl shadow-black/70 backdrop-blur-xl">
+      {/* Floating Bottom Lineage Breadcrumb Bar (pinned outside horizontal scroll viewport) */}
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
+        <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-2xl border border-[#e2b354]/40 bg-[#11131a]/95 px-4 py-2 shadow-2xl shadow-black/70 backdrop-blur-xl">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-zinc-300">
               <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#e2b354]">
                 <Radar className="h-3.5 w-3.5" />
@@ -1543,7 +1650,6 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
             </div>
           </div>
         </div>
-      </div>
     </div>
   );
 };

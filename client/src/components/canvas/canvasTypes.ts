@@ -140,19 +140,25 @@ export function buildGraphEdges(
 
   for (const task of tasks) {
     const pId = promptNodeId(task.taskNo);
+    const isVoiceSeed = !task.isSkip && /音色定音|首次开声定音/.test(task.shots);
     const assigned = effectiveMap.get(task.taskNo) ?? [];
-    if (shots.length === 0) {
-      push(EMPTY_SHOT_NODE_ID, pId, '#38bdf8', 'shot');
-    } else {
-      for (const norm of assigned) {
-        if (shotSet.has(norm)) {
-          push(shotNodeId(norm), pId, '#38bdf8', 'shot');
+    if (!isVoiceSeed) {
+      if (shots.length === 0) {
+        push(EMPTY_SHOT_NODE_ID, pId, '#38bdf8', 'shot');
+      } else {
+        for (const norm of assigned) {
+          if (shotSet.has(norm)) {
+            push(shotNodeId(norm), pId, '#38bdf8', 'shot');
+          }
         }
       }
     }
 
     if (task.isSkip) {
       push(pId, ARCHIVE_NODE_ID, '#71717a', 'prompt');
+    } else if (isVoiceSeed) {
+      const vId = videoNodeId(task.taskNo);
+      push(pId, vId, '#d946ef', 'prompt');
     } else {
       const vId = videoNodeId(task.taskNo);
       push(pId, vId, '#f59e0b', 'prompt');

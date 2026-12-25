@@ -224,7 +224,7 @@ export const HomeStagePage: React.FC = () => {
           <div className="flex min-w-0 items-center gap-4">
             {/* Brand */}
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/12 text-[#E5A93C]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5A93C]/40 bg-[#E5A93C]/15 text-[#E5A93C]">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="hidden sm:block">
@@ -405,7 +405,7 @@ export const HomeStagePage: React.FC = () => {
                       已完成 {project.completedEpisodes} / {project.targetEpisodes} 集 ({progressPct}%)
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/12">
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/15">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-[#E5A93C] to-[#F3C363] transition-all duration-500"
                       style={{ width: `${Math.max(progressPct, project.completedEpisodes > 0 ? 3 : 0)}%` }}
@@ -749,7 +749,7 @@ export const HomeStagePage: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#38BDF8]/12 text-[#38BDF8]">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#38BDF8]/15 text-[#38BDF8]">
                           <Volume2 className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">

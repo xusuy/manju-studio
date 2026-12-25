@@ -1270,7 +1270,13 @@ export const EpisodeStudioPage: React.FC = () => {
     return raw
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#') && !l.startsWith('---'))
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('---') && !l.startsWith('|'))
+      .map((l) =>
+        l
+          .replace(/^[-*>]\s+/, '')
+          .replace(/\*\*([^*]+)\*\*/g, '$1')
+          .replace(/`([^`]+)`/g, '$1')
+      )
       .slice(0, 3)
       .join(' ');
   }, [beatRelPath, files]);
@@ -1594,12 +1600,19 @@ export const EpisodeStudioPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setInspectorOpen((v) => !v)}
+            onClick={() => {
+              if (viewMode === 'script-qa') {
+                setViewMode('canvas');
+                setInspectorOpen(true);
+              } else {
+                setInspectorOpen((v) => !v);
+              }
+            }}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition',
               anyLiveStreaming
                 ? 'border-[#e2b354]/55 bg-[#e2b354]/15 text-[#edd08a]'
-                : inspectorOpen
+                : viewMode === 'canvas' && inspectorOpen
                 ? 'border-[#e2b354]/45 bg-[#e2b354]/10 text-[#edd08a]'
                 : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
             )}

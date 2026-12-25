@@ -1907,6 +1907,14 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     // 7. Real Video Node
     if (selectedVideoTask) {
       const assignedShots = selectedVideoTask.shotNos.map(normalizeShotNo);
+      const voiceSeedChar =
+        selectedVideoTask.shots.match(
+          /(?:音色定音|首次开声定音)[·・_\-\s：:]+([^\s_./\\()（）[\]【】]+)/
+        )?.[1]?.trim() ?? null;
+      const isVoiceSeed = Boolean(voiceSeedChar);
+      const archivedVoiceAsset = voiceSeedChar
+        ? (projectAssets?.voices ?? []).find((v) => v.name === `音色_${voiceSeedChar}.wav`)
+        : undefined;
       const runningVideos = liveRuns.filter((x) => x.run.taskKind === 'video_gen');
       const thisVideoLive = runningVideos.find(
         (x) => x.run.happywanTaskNo === selectedVideoTask.taskNo
@@ -1926,14 +1934,55 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       return (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
-              AI 视频 · 任务 {selectedVideoTask.taskNo}
+            <span
+              className={cn(
+                'rounded border px-2 py-0.5 font-mono text-xs font-semibold',
+                isVoiceSeed
+                  ? 'border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200'
+                  : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300'
+              )}
+            >
+              {isVoiceSeed
+                ? `音色定音 · 任务 ${selectedVideoTask.taskNo}（${voiceSeedChar}）`
+                : `AI 视频 · 任务 ${selectedVideoTask.taskNo}`}
             </span>
             <span className="font-mono text-xs text-zinc-300">
               {selectedVideoTask.resolution} ·{' '}
               {(selectedVideoTask.videoDurationSec ?? selectedVideoTask.durationSec).toFixed(1)}s
             </span>
           </div>
+
+          {isVoiceSeed && (
+            <div className="space-y-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-500/[0.08] p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-fuchsia-200">
+                  <Volume2 className="h-3.5 w-3.5 text-fuchsia-300" />
+                  自动抽音归档：音色_{voiceSeedChar}.wav
+                </span>
+                {archivedVoiceAsset ? (
+                  <span className="rounded border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-xs font-medium text-[#6EE7B7]">
+                    已归档就绪
+                  </span>
+                ) : (
+                  <span className="rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-xs text-zinc-300">
+                    出片后自动抽取
+                  </span>
+                )}
+              </div>
+              {archivedVoiceAsset ? (
+                <audio
+                  controls
+                  preload="none"
+                  src={`${archivedVoiceAsset.url}${archivedVoiceAsset.url.includes('?') ? '&' : '?'}v=${mediaRefreshKey}`}
+                  className="h-8 w-full"
+                />
+              ) : (
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  本条为 480P 无背景音纯干声定音视频（不进正片时长）；生成或切换生效版本后，系统将自动抽取 48kHz 单声道 WAV 归档至共享音色库。
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Real video player */}
           {selectedVideoTask.videoUrl ? (
