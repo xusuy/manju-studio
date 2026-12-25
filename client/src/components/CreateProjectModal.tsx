@@ -8,12 +8,14 @@ interface CreateProjectModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (project: ProjectDetail) => void;
+  initialVisualStyle?: string;
 }
 
 export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
   open,
   onClose,
   onCreated,
+  initialVisualStyle,
 }) => {
   const [name, setName] = useState('');
   const [seasonTitle, setSeasonTitle] = useState('第一季');
@@ -25,6 +27,9 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    if (initialVisualStyle) {
+      setVisualStyle(initialVisualStyle);
+    }
     setError(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -34,7 +39,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, onClose, initialVisualStyle]);
 
   if (!open) return null;
 

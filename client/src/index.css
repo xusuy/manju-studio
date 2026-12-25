@@ -583,3 +583,241 @@ body {
 .pulse-line {
   animation: linePulse 1.2s ease-in-out 2;
 }
+
+/* =====================================================================
+ * Platform Hub — Director's Sanctum Motion & Atmospheric Lighting
+ * ===================================================================== */
+
+.hub-cursor-spotlight {
+  background: radial-gradient(
+    540px circle at var(--spot-x, 50%) var(--spot-y, 46%),
+    var(--spot-accent, rgba(226, 179, 84, 0.14)),
+    rgba(226, 179, 84, 0.04) 42%,
+    transparent 74%
+  );
+  transition: background 450ms ease;
+}
+
+@keyframes hubFloorDrift {
+  0% {
+    background-position: 0 0, 0 0;
+  }
+  100% {
+    background-position: 0 64px, 0 64px;
+  }
+}
+
+.hub-floor-grid {
+  background-image:
+    linear-gradient(rgba(226, 179, 84, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 64px 64px;
+  transform: perspective(680px) rotateX(68deg) scale(1.45);
+  transform-origin: center bottom;
+  -webkit-mask-image: radial-gradient(ellipse 72% 85% at 50% 95%, rgba(0, 0, 0, 0.85) 0%, transparent 74%);
+  mask-image: radial-gradient(ellipse 72% 85% at 50% 95%, rgba(0, 0, 0, 0.85) 0%, transparent 74%);
+  animation: hubFloorDrift 14s linear infinite;
+}
+
+@keyframes hubSpinCw {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hubSpinCcw {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.hub-astrolabe-cw {
+  animation: hubSpinCw 95s linear infinite;
+}
+
+.hub-astrolabe-ccw {
+  animation: hubSpinCcw 68s linear infinite;
+}
+
+@keyframes hubOrbitComet {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -2300;
+  }
+}
+
+.hub-orbit-comet {
+  stroke-dasharray: 260 2040;
+  animation: hubOrbitComet 11s linear infinite;
+  filter: drop-shadow(0 0 8px rgba(226, 179, 84, 0.65));
+}
+
+@property --hub-rim-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes hubRimRotate {
+  to {
+    --hub-rim-angle: 360deg;
+  }
+}
+
+.hub-hero-rim {
+  position: relative;
+}
+
+.hub-hero-rim::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 32;
+  background: conic-gradient(
+    from var(--hub-rim-angle),
+    rgba(226, 179, 84, 0.12) 0deg,
+    rgba(226, 179, 84, 0.35) 55deg,
+    #fff4d1 88deg,
+    #e2b354 115deg,
+    rgba(226, 179, 84, 0.12) 155deg,
+    rgba(255, 255, 255, 0.06) 220deg,
+    rgba(56, 189, 248, 0.45) 278deg,
+    #e0f2fe 296deg,
+    rgba(226, 179, 84, 0.14) 332deg,
+    rgba(226, 179, 84, 0.12) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: hubRimRotate 7.5s linear infinite;
+}
+
+@keyframes hubLightSweep {
+  0%,
+  58% {
+    transform: translate3d(-145%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  70% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(210%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.hub-anamorphic-sweep {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 247, 224, 0.16) 46%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(226, 179, 84, 0.14) 55%,
+    transparent 100%
+  );
+  mix-blend-mode: screen;
+  animation: hubLightSweep 7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes hubKenBurns {
+  0%,
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.065) translate3d(0, -1.2%, 0);
+  }
+}
+
+.animate-hub-ken-burns {
+  animation: hubKenBurns 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes hubTitleShimmer {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+.hub-gold-shimmer-text {
+  background: linear-gradient(
+    110deg,
+    #f6dfa2 0%,
+    #ffffff 24%,
+    #e2b354 46%,
+    #fff8e1 58%,
+    #d4a246 80%,
+    #f6dfa2 100%
+  );
+  background-size: 220% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hubTitleShimmer 9s linear infinite;
+}
+
+@keyframes hubRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.hub-reveal-up {
+  animation: hubRevealUp 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hubPillFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 36px);
+  }
+  50% {
+    transform: translate3d(0, -8px, 36px);
+  }
+}
+
+.hub-floating-pill {
+  animation: hubPillFloat 5.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hub-cta-gold {
+  position: relative;
+  overflow: hidden;
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 260ms ease, filter 200ms ease;
+}
+
+.hub-cta-gold::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
+  transform: translate3d(-150%, 0, 0) skewX(-24deg);
+  animation: hubLightSweep 4.8s ease-in-out infinite;
+}
+
+.hub-cta-gold:active {
+  transform: scale(0.97);
+}
