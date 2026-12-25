@@ -1672,7 +1672,14 @@ export const EpisodeStudioPage: React.FC = () => {
             seasonId={seasonId}
             episode={episode}
             selectedNodeId={selectedNodeId}
-            onSelectNode={setSelectedNodeId}
+            onSelectNode={(id) => {
+              setSelectedNodeId(id);
+              if (id) {
+                setViewMode('canvas');
+                setInspectorTab('node');
+                setCanvasFocusReq((prev) => ({ nodeId: id, seq: (prev?.seq ?? 0) + 1 }));
+              }
+            }}
             storyboardReport={storyboardReport}
             happywanReport={happywanReport}
             projectAssets={projectAssets}

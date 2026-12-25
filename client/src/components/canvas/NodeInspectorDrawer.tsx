@@ -64,6 +64,7 @@ import {
   getShotPosterInfo,
   normalizeShotNo,
   promptNodeId,
+  resolveExecutingCanvasTarget,
   shotNodeId,
   videoNodeId,
   type InspectorTab,
@@ -2434,7 +2435,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#e2b354]" />
               并行生成中（{liveRuns.length}/5 路）
             </span>
-            <span className="text-xs text-zinc-400">可点击任务切换 / 单独停止</span>
+            <span className="text-xs text-zinc-400">点击跳转对应画布</span>
           </div>
           <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5 scrollbar-thin">
             {liveRuns.map((entry) => {
@@ -2448,20 +2449,30 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 r.taskKind === 'video_gen' && r.happywanTaskNo
                   ? `视频 · 任务 ${r.happywanTaskNo}`
                   : `Step ${r.step}`;
+              const targetNodeId =
+                r.taskKind === 'video_gen' && r.happywanTaskNo
+                  ? videoNodeId(r.happywanTaskNo)
+                  : resolveExecutingCanvasTarget(r, shots, tasks)?.primaryScrollNodeId ?? null;
+              const isCurrent = Boolean(targetNodeId && selectedNodeId === targetNodeId);
               return (
                 <div
                   key={r.runId}
-                  className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0c10]"
+                  className={cn(
+                    'overflow-hidden rounded-lg border transition',
+                    isCurrent
+                      ? 'border-[#e2b354]/60 bg-[#e2b354]/10'
+                      : 'border-white/[0.1] bg-[#0b0c10] hover:border-[#e2b354]/35'
+                  )}
                 >
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
                     <button
                       type="button"
                       onClick={() => {
-                        if (r.taskKind === 'video_gen' && r.happywanTaskNo) {
-                          onSelectNode(videoNodeId(r.happywanTaskNo));
+                        if (targetNodeId) {
+                          onSelectNode(targetNodeId);
                         }
-                        onSelectHistoryRun(r);
                       }}
+                      title="点击跳转并居中定位到左侧画布对应卡片"
                       className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left hover:text-white"
                     >
                       <span className="truncate font-medium text-zinc-100">{title}</span>
@@ -2492,10 +2503,20 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       ) : aiStreaming && aiActiveRun ? (
         <div className="shrink-0 space-y-2 border-b border-[#e2b354]/30 bg-[#e2b354]/[0.08] px-4 py-3">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#edd08a]">
+            <button
+              type="button"
+              onClick={() => {
+                const targetId =
+                  resolveExecutingCanvasTarget(aiActiveRun, shots, tasks)?.primaryScrollNodeId ??
+                  null;
+                if (targetId) onSelectNode(targetId);
+              }}
+              title="点击跳转并居中定位到左侧画布对应卡片"
+              className="flex min-w-0 items-center gap-1.5 text-left font-semibold text-[#edd08a] hover:text-[#f6dfa2]"
+            >
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
               <span className="truncate">{aiProgress?.headline || 'AI 正在生成中…'}</span>
-            </span>
+            </button>
             <span className="shrink-0 font-mono text-zinc-200">
               {percent}% · {elapsedLabel}
             </span>
