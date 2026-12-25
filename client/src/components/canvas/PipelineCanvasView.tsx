@@ -46,6 +46,7 @@ import {
   resolveTaskShots,
   shotNodeId,
   videoNodeId,
+  type ScriptQaChainStage,
 } from './canvasTypes';
 
 interface WirePath {
@@ -76,6 +77,7 @@ interface PipelineCanvasViewProps {
   aiProgress?: AgentProgressPayload | null;
   executingElapsedLabel?: string;
   executingPromptTaskNo?: string | null;
+  scriptQaChainStage?: ScriptQaChainStage | null;
   onOpenAiTab?: () => void;
 }
 
@@ -102,6 +104,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   aiProgress = null,
   executingElapsedLabel = '',
   executingPromptTaskNo = null,
+  scriptQaChainStage = null,
   onOpenAiTab,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -181,9 +184,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   const executingTarget = useMemo(
     () =>
       agentRunning && aiActiveRun
-        ? resolveExecutingCanvasTarget(aiActiveRun, shots, tasks, executingPromptTaskNo)
+        ? resolveExecutingCanvasTarget(
+            aiActiveRun,
+            shots,
+            tasks,
+            executingPromptTaskNo,
+            scriptQaChainStage
+          )
         : null,
-    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo]
+    [agentRunning, aiActiveRun, shots, tasks, executingPromptTaskNo, scriptQaChainStage]
   );
 
   const executingPercent = Math.max(4, Math.min(99, Math.round(aiProgress?.percent ?? 8)));

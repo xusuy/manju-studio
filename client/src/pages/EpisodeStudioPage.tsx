@@ -39,6 +39,7 @@ import {
   BEAT_NODE_ID,
   type InspectorTab,
   type MainViewMode,
+  type ScriptQaChainStage,
 } from '../components/canvas/canvasTypes';
 import {
   HappyWanGenModal,
@@ -106,6 +107,34 @@ export const EpisodeStudioPage: React.FC = () => {
   const [aiRuns, setAiRuns] = useState<AgentRunRecord[]>([]);
   const [aiActiveRun, setAiActiveRun] = useState<AgentRunRecord | null>(null);
   const [executingPromptTaskNo, setExecutingPromptTaskNo] = useState<string | null>(null);
+  const [scriptQaChain, setScriptQaChain] = useState<{
+    routeKey: string;
+    dryRun: boolean;
+    repairAttempted: boolean;
+    stage: ScriptQaChainStage;
+  } | null>(null);
+  const scriptQaChainRef = useRef<{
+    routeKey: string;
+    dryRun: boolean;
+    repairAttempted: boolean;
+    stage: ScriptQaChainStage;
+  } | null>(null);
+  scriptQaChainRef.current = scriptQaChain;
+  const startAiRunRef = useRef<
+    ((params: {
+      step: StepNumber;
+      taskKind?: AgentTaskKind;
+      dryRun?: boolean;
+      userInstruction?: string;
+      targetAssetRelPath?: string;
+      happywanTaskNo?: string;
+      happywanResolution?: '480p' | '720p' | '1080p';
+      happywanSeed?: number;
+      confirmToken?: string;
+      autoChainQa?: boolean;
+      keepChain?: boolean;
+    }) => Promise<void>) | null
+  >(null);
   const [aiEvents, setAiEvents] = useState<AgentStreamEvent[]>([]);
   const [aiProgress, setAiProgress] = useState<AgentProgressPayload | null>(null);
   const [aiStreaming, setAiStreaming] = useState(false);
@@ -440,6 +469,8 @@ export const EpisodeStudioPage: React.FC = () => {
     setAiActiveRun(null);
     setAiEvents([]);
     setAiProgress(null);
+    setScriptQaChain(null);
+    setExecutingPromptTaskNo(null);
     setMappingPreview(null);
     setFiles({});
     setSelectedNodeId(BEAT_NODE_ID);
@@ -572,19 +603,11 @@ export const EpisodeStudioPage: React.FC = () => {
                 : prev
             );
 
-            if (finalStatus === 'completed') {
-              pushToast({
-                tone: 'success',
-                title: 'AI 生成完成',
-                description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
-              });
-            } else if (finalStatus === 'failed') {
-              pushToast({
-                tone: 'error',
-                title: 'AI 执行未成功',
-                description: lastErr || '请展开 AI 进度面板查看详情',
-              });
-            }
+            const finishedStep = aiActiveRunRef.current?.step ?? initialRun.step;
+            const finishedKind = aiActiveRunRef.current?.taskKind ?? initialRun.taskKind ?? 'general';
+            const activeChain = scriptQaChainRef.current;
+            const sameRouteChain =
+              activeChain && activeChain.routeKey === routeKeyRef.current ? activeChain : null;
 
             // Preserve dirty drafts, clear clean cached files so they reload fresh from disk
             setFiles((prev) => {
@@ -599,6 +622,133 @@ export const EpisodeStudioPage: React.FC = () => {
             setMediaRefreshKey((k) => k + 1);
             void refreshAllData(true);
             void loadRuns();
+
+            if (finalStatus !== 'completed') {
+              if (sameRouteChain) setScriptQaChain(null);
+              if (finalStatus === 'failed') {
+                pushToast({
+                  tone: 'error',
+                  title: 'AI 执行未成功',
+                  description: lastErr || '请展开 AI 进度面板查看详情',
+                });
+              }
+              return;
+            }
+
+            // Auto-chain: Step 2 (Script) -> [optional 1 auto-repair if deterministic rules failed] -> Step 3 (Isolated QA)
+            if (finishedStep === 2 && finishedKind === 'general' && sameRouteChain) {
+              void (async () => {
+                try {
+                  const latestEp = await api.getEpisode(projectId, seasonId, episodeId);
+                  if (routeKeyRef.current !== sameRouteChain.routeKey) return;
+                  const s2 = latestEp.steps.find((s) => s.step === 2);
+                  const s3 = latestEp.steps.find((s) => s.step === 3);
+
+                  if (s3 && s3.status !== 'locked' && !latestEp.circuitBreakerTripped) {
+                    setScriptQaChain({ ...sameRouteChain, stage: 'qa' });
+                    pushToast({
+                      tone: 'info',
+                      title: '①/2 剧本已生成，自动启动独立质检',
+                      description: '正在新会话中执行编审分离终审质检…',
+                    });
+                    await startAiRunRef.current?.({
+                      step: 3,
+                      dryRun: sameRouteChain.dryRun,
+                      keepChain: true,
+                    });
+                    return;
+                  }
+
+                  if (
+                    s2?.validationStatus === 'fail' &&
+                    !sameRouteChain.repairAttempted &&
+                    !sameRouteChain.dryRun
+                  ) {
+                    const report = await api
+                      .validateScript(projectId, seasonId, episodeId, {
+                        spec: latestEp.scriptSpec,
+                        rhythmMode: latestEp.rhythmMode,
+                      })
+                      .catch(() => null);
+                    if (routeKeyRef.current !== sameRouteChain.routeKey) return;
+                    const errList = (report?.issues ?? [])
+                      .filter((i) => i.severity === 'error')
+                      .map((i) => `[${i.rule}] ${i.message}`)
+                      .slice(0, 5)
+                      .join('；');
+                    setScriptQaChain({
+                      ...sameRouteChain,
+                      repairAttempted: true,
+                      stage: 'repairing',
+                    });
+                    pushToast({
+                      tone: 'warn',
+                      title: '检测到规则偏差，AI 自动修正后再质检',
+                      description: errList || '正在对齐时长与字数规格…',
+                    });
+                    await startAiRunRef.current?.({
+                      step: 2,
+                      dryRun: false,
+                      keepChain: true,
+                      userInstruction: `刚才生成的剧本未通过基础规则校验（实测 ${report?.totalChars ?? '未知'} 字 / ${report?.totalDurationSec ?? '未知'} 秒，要求时长 ${report?.durationRange.min ?? ''}–${report?.durationRange.max ?? ''} 秒、字数硬上限 ${report?.charLimit.hardMax ?? ''} 字；报错：${errList || '请核对时间轴连续性、字数与红线禁词'}）。请严格修正上述全部问题并覆写目标剧本文件。`,
+                    });
+                    return;
+                  }
+
+                  setScriptQaChain(null);
+                  pushToast({
+                    tone: 'warn',
+                    title: '剧本已生成，但有基础规则报错',
+                    description: '请先在双栏中查看并修正后再启动独立质检。',
+                  });
+                } catch {
+                  setScriptQaChain(null);
+                }
+              })();
+              return;
+            }
+
+            if (finishedStep === 3 && sameRouteChain) {
+              setScriptQaChain(null);
+              void api
+                .getEpisode(projectId, seasonId, episodeId)
+                .then((latestEp) => {
+                  const s3 = latestEp.steps.find((s) => s.step === 3);
+                  if (s3?.validationStatus === 'pass') {
+                    pushToast({
+                      tone: 'success',
+                      title: '剧本生成并独立质检 PASS',
+                      description: '已自动解锁「03 · 分镜拆解」，可直接推进下一步。',
+                    });
+                  } else if (s3?.validationStatus === 'fail') {
+                    pushToast({
+                      tone: 'warn',
+                      title: `独立质检未通过（打回 ${latestEp.qaRejectCount}/${latestEp.maxQaRetries || 3}）`,
+                      description: '已保留质检意见，可一键让 AI 按意见修订并重检。',
+                    });
+                  } else {
+                    pushToast({
+                      tone: 'success',
+                      title: '独立质检完成',
+                      description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                    });
+                  }
+                })
+                .catch(() => {
+                  pushToast({
+                    tone: 'success',
+                    title: 'AI 生成完成',
+                    description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                  });
+                });
+              return;
+            }
+
+            pushToast({
+              tone: 'success',
+              title: 'AI 生成完成',
+              description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+            });
           }
         },
         onError: () => {
@@ -620,8 +770,25 @@ export const EpisodeStudioPage: React.FC = () => {
       happywanResolution?: '480p' | '720p' | '1080p';
       happywanSeed?: number;
       confirmToken?: string;
+      autoChainQa?: boolean;
+      keepChain?: boolean;
     }) => {
       if (!projectId || !seasonId || !episodeId) return;
+      const shouldChainQa =
+        !params.keepChain &&
+        params.step === 2 &&
+        (!params.taskKind || params.taskKind === 'general') &&
+        params.autoChainQa !== false;
+      if (shouldChainQa) {
+        setScriptQaChain({
+          routeKey: routeKeyRef.current,
+          dryRun: Boolean(params.dryRun),
+          repairAttempted: false,
+          stage: 'writing',
+        });
+      } else if (!params.keepChain) {
+        setScriptQaChain(null);
+      }
       try {
         const record = await api.startAgentRun({
           projectId,
@@ -646,6 +813,7 @@ export const EpisodeStudioPage: React.FC = () => {
         setInspectorOpen(true);
         attachRunStream(record.runId, record);
       } catch (err) {
+        setScriptQaChain(null);
         pushToast({
           tone: 'error',
           title: '启动 AI 失败',
@@ -655,8 +823,10 @@ export const EpisodeStudioPage: React.FC = () => {
     },
     [projectId, seasonId, episodeId, attachRunStream, pushToast]
   );
+  startAiRunRef.current = handleStartAiRun;
 
   const handleCancelAiRun = useCallback(async () => {
+    setScriptQaChain(null);
     const run = aiActiveRunRef.current;
     if (!run) return;
     try {
@@ -1185,6 +1355,7 @@ export const EpisodeStudioPage: React.FC = () => {
             aiProgress={aiProgress}
             executingElapsedLabel={runningElapsedLabel}
             executingPromptTaskNo={executingPromptTaskNo}
+            scriptQaChainStage={scriptQaChain?.stage ?? null}
             onOpenAiTab={() => {
               setInspectorTab('ai');
               setInspectorOpen(true);
@@ -1229,6 +1400,7 @@ export const EpisodeStudioPage: React.FC = () => {
             aiProgress={aiProgress}
             aiEvents={aiEvents}
             aiRuns={aiRuns}
+            scriptQaChainStage={scriptQaChain?.stage ?? null}
             onStartAiRun={handleStartAiRun}
             onCancelAiRun={() => void handleCancelAiRun()}
             onLoadRuns={loadRuns}

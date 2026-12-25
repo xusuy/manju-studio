@@ -295,11 +295,14 @@ export interface ExecutingCanvasTarget {
   columnBadgeText: string;
 }
 
+export type ScriptQaChainStage = 'writing' | 'repairing' | 'qa';
+
 export function resolveExecutingCanvasTarget(
   run: AgentRunRecord | null,
   shots: StoryboardShotItem[],
   tasks: HappyWanTaskItem[],
-  executingPromptTaskNo?: string | null
+  executingPromptTaskNo?: string | null,
+  scriptQaChainStage?: ScriptQaChainStage | null
 ): ExecutingCanvasTarget | null {
   if (!run) return null;
 
@@ -315,24 +318,31 @@ export function resolveExecutingCanvasTarget(
   }
 
   if (run.step === 2) {
+    const isRepair = scriptQaChainStage === 'repairing';
+    const isChained = scriptQaChainStage === 'writing' || isRepair;
     return {
       nodeIds: new Set([SCRIPT_QA_NODE_ID]),
       columnIndex: 1,
       columnBannerOnly: false,
       primaryScrollNodeId: SCRIPT_QA_NODE_ID,
-      actionLabel: 'AI 撰写剧本中',
-      columnBadgeText: '撰稿中',
+      actionLabel: isRepair
+        ? '①/2 AI 自动修正规则中'
+        : isChained
+        ? '①/2 AI 撰写剧本中'
+        : 'AI 撰写剧本中',
+      columnBadgeText: isRepair ? '1/2 修正' : isChained ? '1/2 撰稿' : '撰稿中',
     };
   }
 
   if (run.step === 3) {
+    const isChained = scriptQaChainStage === 'qa';
     return {
       nodeIds: new Set([SCRIPT_QA_NODE_ID]),
       columnIndex: 1,
       columnBannerOnly: false,
       primaryScrollNodeId: SCRIPT_QA_NODE_ID,
-      actionLabel: 'AI 独立质检中',
-      columnBadgeText: '质检中',
+      actionLabel: isChained ? '②/2 AI 独立质检中' : 'AI 独立质检中',
+      columnBadgeText: isChained ? '2/2 质检' : '质检中',
     };
   }
 

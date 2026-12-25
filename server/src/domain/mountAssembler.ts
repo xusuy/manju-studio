@@ -15,6 +15,9 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
   ] : step === 1 && ep.detail.episodeNumber > 1 ? [
     ...mountTemplates,
     {pathTemplate:'{{seasonDir}}/分集产出/第01集/第01集_节拍表.md',label:'第01集开篇总蓝图',readOnly:true,optional:true}
+  ] : step === 2 ? [
+    ...mountTemplates,
+    {pathTemplate:'{{episodeDir}}/{{episodeId}}_质检报告.md',label:'上轮独立质检报告',readOnly:true,optional:true}
   ] : mountTemplates;
   const files = templates.flatMap(m => {
     const file = readFile(ep.root,expand(m.pathTemplate,ep));

@@ -66,6 +66,7 @@ import {
   shotNodeId,
   videoNodeId,
   type InspectorTab,
+  type ScriptQaChainStage,
 } from './canvasTypes';
 import { MediaVersionManager } from './MediaVersionManager';
 
@@ -162,6 +163,7 @@ interface NodeInspectorDrawerProps {
   aiProgress: AgentProgressPayload | null;
   aiEvents: AgentStreamEvent[];
   aiRuns: AgentRunRecord[];
+  scriptQaChainStage?: ScriptQaChainStage | null;
   onStartAiRun: (params: {
     step: StepNumber;
     taskKind?: AgentTaskKind;
@@ -212,6 +214,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   aiProgress,
   aiEvents,
   aiRuns,
+  scriptQaChainStage = null,
   onStartAiRun,
   onCancelAiRun,
   onLoadRuns,
@@ -730,11 +733,16 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </span>
           </div>
 
-          {/* 2-Step Guided Checklist */}
+          {/* 2-Step Auto Pipeline Checklist */}
           <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-zinc-200">① 单集剧本</span>
-              {!beatApproved ? (
+              {aiStreaming && aiActiveRun?.step === 2 ? (
+                <span className="inline-flex items-center gap-1 font-medium text-[#edd08a]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  {scriptQaChainStage === 'repairing' ? '自动修正规则中…' : 'AI 撰稿中…'}
+                </span>
+              ) : !beatApproved ? (
                 <span className="text-zinc-400">待节拍拍板</span>
               ) : !hasScript ? (
                 <span className="text-[#edd08a]">待生成</span>
@@ -751,14 +759,21 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <div className="h-px bg-white/[0.06]" />
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-zinc-200">② 独立终审质检</span>
-              {circuitTripped ? (
+              {aiStreaming && aiActiveRun?.step === 3 ? (
+                <span className="inline-flex items-center gap-1 font-medium text-[#edd08a]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  新会话质检中…
+                </span>
+              ) : aiStreaming && aiActiveRun?.step === 2 && scriptQaChainStage ? (
+                <span className="text-zinc-400">成稿后自动接力</span>
+              ) : circuitTripped ? (
                 <span className="text-[#FCA5A5]">已熔断，需人工修订</span>
               ) : qaPassed ? (
                 <span className="text-[#6EE7B7]">PASS · 已解锁分镜</span>
               ) : qaFailed ? (
                 <span className="text-[#FCA5A5]">FAIL · 请修订后重检</span>
               ) : qaLocked ? (
-                <span className="text-zinc-500">剧本就绪后解锁</span>
+                <span className="text-zinc-500">自动跟随剧本执行</span>
               ) : (
                 <span className="text-[#edd08a]">待质检</span>
               )}
@@ -769,7 +784,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           {!beatApproved ? (
             <div className="space-y-2.5">
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
-                请先在「01 · 节拍策划」完成节拍表并点击「确认拍板」，即可解锁剧本生成。
+                请先在「01 · 节拍策划」完成节拍表并点击「确认拍板」，即可解锁剧本生成与自动质检。
               </div>
               <button
                 type="button"
@@ -780,29 +795,27 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               </button>
             </div>
           ) : !hasScript ? (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <button
                 type="button"
                 disabled={aiStreaming}
                 onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
               >
-                {aiStreaming && aiActiveRun?.step === 2 ? (
+                {aiStreaming && (aiActiveRun?.step === 2 || aiActiveRun?.step === 3) ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                {aiStreaming && aiActiveRun?.step === 2 ? 'AI 正在撰写剧本…' : '① AI 生成单集剧本'}
+                {aiStreaming && aiActiveRun?.step === 3
+                  ? '②/2 AI 正在独立质检…'
+                  : aiStreaming && aiActiveRun?.step === 2
+                  ? '①/2 AI 正在撰写剧本…'
+                  : 'AI 生成剧本并自动质检'}
               </button>
-
-              <button
-                type="button"
-                disabled
-                className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] py-2 text-xs text-zinc-500"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                ② 独立质检（生成剧本后解锁）
-              </button>
+              <p className="text-center text-xs leading-relaxed text-zinc-400">
+                自动分两步完成：先撰写卡秒剧本，再开独立新会话终审质检，全程无需手动点质检。
+              </p>
 
               <button
                 type="button"
@@ -857,7 +870,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
                 >
                   <Sparkles className="h-3 w-3" />
-                  重写剧本
+                  重写并重检
                 </button>
                 <button
                   type="button"
@@ -866,37 +879,14 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
                 >
                   <ShieldCheck className="h-3 w-3" />
-                  重新质检
+                  仅重检
                 </button>
               </div>
             </div>
           ) : scriptFailed || qaLocked ? (
             <div className="space-y-2">
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
-                剧本未通过基础规则校验（字数 / 时长 / 红线禁词），修复后再启动独立质检。
-              </div>
-              <button
-                type="button"
-                onClick={onOpenScriptQaView}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
-              >
-                <Layers className="h-3.5 w-3.5" />
-                进入双栏查看报错并修改
-              </button>
-              <button
-                type="button"
-                disabled={aiStreaming}
-                onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 重新生成剧本
-              </button>
-            </div>
-          ) : qaFailed ? (
-            <div className="space-y-2">
-              <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/15 px-3 py-2 text-xs leading-relaxed text-[#FCA5A5]">
-                独立质检未通过（FAIL），建议先修订剧本再重新提交质检。
+                剧本未通过基础规则校验（字数 / 时长 / 红线禁词），可让 AI 自动修复并顺流质检，或进双栏手动修改。
               </div>
               <button
                 type="button"
@@ -904,8 +894,50 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 重新修订剧本
+                {aiStreaming && (aiActiveRun?.step === 2 || aiActiveRun?.step === 3) ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                AI 修复剧本并自动质检
+              </button>
+              <button
+                type="button"
+                onClick={onOpenScriptQaView}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                进入双栏查看报错并修改
+              </button>
+            </div>
+          ) : qaFailed ? (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/15 px-3 py-2 text-xs leading-relaxed text-[#FCA5A5]">
+                独立质检未通过（FAIL），点击下方按钮将自动按质检意见修订剧本并开新会话重检。
+              </div>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() =>
+                  onStartAiRun({
+                    step: 2,
+                    dryRun: dryRunPreview,
+                    userInstruction:
+                      '请先读取已挂载的上轮独立质检报告，逐项修复其中的全部 FAIL/问题项并覆写目标剧本文件。',
+                  })
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                {aiStreaming && (aiActiveRun?.step === 2 || aiActiveRun?.step === 3) ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {aiStreaming && aiActiveRun?.step === 3
+                  ? '②/2 AI 正在重新质检…'
+                  : aiStreaming && aiActiveRun?.step === 2
+                  ? '①/2 AI 正在按意见修订…'
+                  : 'AI 按质检意见修订并自动重检'}
               </button>
               <button
                 type="button"
@@ -919,10 +951,10 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 type="button"
                 disabled={aiStreaming}
                 onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-[#e2b354]/45 hover:text-[#edd08a] disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-400 transition hover:border-white/[0.2] hover:text-zinc-200 disabled:opacity-50"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                重新启动独立会话质检
+                手动改完仅重跑质检
               </button>
             </div>
           ) : (
@@ -938,7 +970,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 ) : (
                   <ShieldCheck className="h-3.5 w-3.5" />
                 )}
-                {aiStreaming && aiActiveRun?.step === 3 ? 'AI 正在独立质检…' : '② 启动独立会话质检'}
+                {aiStreaming && aiActiveRun?.step === 3 ? '②/2 AI 正在独立质检…' : '启动独立会话质检'}
               </button>
 
               <button
@@ -957,7 +989,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                AI 重新生成剧本
+                AI 重写剧本并自动质检
               </button>
             </div>
           )}

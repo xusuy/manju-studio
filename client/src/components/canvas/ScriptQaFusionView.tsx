@@ -342,53 +342,55 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => onTriggerAiRewrite()}
+                    onClick={() =>
+                      onTriggerAiRewrite(
+                        qaVerdict === 'fail'
+                          ? '请先读取已挂载的上轮独立质检报告，逐项修复其中的全部 FAIL/问题项并覆写目标剧本文件。'
+                          : undefined
+                      )
+                    }
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition',
-                      !hasScript || qaVerdict === 'fail'
+                      !hasScript || qaVerdict === 'fail' || (scriptReport !== null && !scriptReport.passed)
                         ? 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
                         : 'border border-sky-500/35 bg-sky-500/15 font-medium text-sky-300 hover:bg-sky-500/25'
                     )}
                   >
                     <Wand2 className="h-3.5 w-3.5" />
                     {dryRunPreview
-                      ? '演练：AI 生成剧本'
+                      ? '演练：AI 生成并质检'
                       : !hasScript
-                      ? '① AI 生成单集剧本'
+                      ? 'AI 生成剧本并自动质检'
                       : qaVerdict === 'fail'
-                      ? 'AI 按质检意见重写'
-                      : 'AI 精修/重写剧本'}
+                      ? 'AI 按质检意见修订并重检'
+                      : 'AI 精修并自动质检'}
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={qaDisabled}
-                    onClick={onTriggerAiQa}
-                    title={
-                      !hasScript
-                        ? '请先生成或填写剧本'
-                        : scriptReport && !scriptReport.passed
-                        ? '请先修复剧本红线/时长/字数报错'
-                        : undefined
-                    }
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition disabled:cursor-not-allowed disabled:opacity-45',
-                      qaIsPrimary
-                        ? 'bg-[#e2b354] font-semibold text-[#090a0d] hover:brightness-110'
-                        : 'border border-white/[0.14] bg-white/[0.04] font-medium text-zinc-200 hover:bg-white/[0.09]'
-                    )}
-                  >
-                    {qaDisabled ? (
-                      <Lock className="h-3.5 w-3.5" />
-                    ) : (
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                    )}
-                    {dryRunPreview
-                      ? '演练：独立质检'
-                      : !hasScript
-                      ? '② 独立质检（待生成剧本）'
-                      : '② 启动独立会话质检'}
-                  </button>
+                  {hasScript && (
+                    <button
+                      type="button"
+                      disabled={qaDisabled}
+                      onClick={onTriggerAiQa}
+                      title={
+                        scriptReport && !scriptReport.passed
+                          ? '请先修复剧本红线/时长/字数报错'
+                          : '仅对当前剧本运行独立会话质检（适合手动修改保存后）'
+                      }
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition disabled:cursor-not-allowed disabled:opacity-45',
+                        qaIsPrimary
+                          ? 'bg-[#e2b354] font-semibold text-[#090a0d] hover:brightness-110'
+                          : 'border border-white/[0.14] bg-white/[0.04] font-medium text-zinc-200 hover:bg-white/[0.09]'
+                      )}
+                    >
+                      {qaDisabled ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      )}
+                      {dryRunPreview ? '演练：仅独立质检' : '仅重跑独立质检'}
+                    </button>
+                  )}
                 </>
               );
             })()}
@@ -464,7 +466,7 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
               <Sparkles className="h-8 w-8 text-[#e2b354]/70" />
               <h3 className="mt-3 text-base font-semibold text-white">尚未生成本集剧本</h3>
               <p className="mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
-                请确认节拍已拍板后，点击上方「AI 编剧生成/精修」生成卡秒剧本，或切换至「源码」模式直接撰写。
+                点击下方按钮将由 AI 自动分两步完成：先撰写卡秒剧本，再开独立新会话终审质检，全程无需手动点质检。
               </p>
               <button
                 type="button"
@@ -472,7 +474,7 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                 className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-[#e2b354] px-5 py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                立即让 AI 撰写剧本
+                AI 生成剧本并自动质检
               </button>
             </div>
           ) : (
