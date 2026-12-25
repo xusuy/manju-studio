@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   Film,
   Image as ImageIcon,
@@ -135,6 +137,7 @@ export const SeriesHomePage: React.FC = () => {
   const [heroClips, setHeroClips] = useState<MediaAssetItem[]>([]);
   const [clipsLoading, setClipsLoading] = useState(false);
   const [activeClipIdx, setActiveClipIdx] = useState(0);
+  const [clipMenuOpen, setClipMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFoundError, setNotFoundError] = useState<string | null>(null);
   const [assetTab, setAssetTab] = useState<AssetTab>('scenes');
@@ -205,6 +208,7 @@ export const SeriesHomePage: React.FC = () => {
       if (!nextSeasonId) return;
       setSelectedSeasonId(nextSeasonId);
       setActiveClipIdx(0);
+      setClipMenuOpen(false);
       setHoveredBackdropUrl(null);
       clearRestoreTimer();
       setSearchParams({ season: nextSeasonId }, { replace: true });
@@ -347,11 +351,13 @@ export const SeriesHomePage: React.FC = () => {
     }));
   }, [selectedSeason]);
 
-  // Fetch generated video clips strictly for the currently selected season
+  // Fetch curated showcase clips for the selected season (prefer 1080P final film per episode,
+  // exclude 480P dry voice-casting tests, and cap to a sleek highlight reel so 60-episode seasons never bloat).
   useEffect(() => {
     if (!project || !selectedSeason) {
       setHeroClips([]);
       setActiveClipIdx(0);
+      setClipMenuOpen(false);
       setClipsLoading(false);
       return;
     }
@@ -359,6 +365,7 @@ export const SeriesHomePage: React.FC = () => {
     let cancelled = false;
     setHeroClips([]);
     setActiveClipIdx(0);
+    setClipMenuOpen(false);
 
     const clipEps = selectedSeason.episodes.filter((e) => e.hasVideoClip);
     if (clipEps.length === 0) {
@@ -368,7 +375,7 @@ export const SeriesHomePage: React.FC = () => {
 
     setClipsLoading(true);
     Promise.all(
-      clipEps.slice(-3).map((e) =>
+      clipEps.slice(-6).reverse().map((e) =>
         api
           .getEpisode(project.projectId, selectedSeason.seasonId, e.episodeId)
           .catch(() => null)
@@ -378,14 +385,32 @@ export const SeriesHomePage: React.FC = () => {
         if (cancelled) return;
         const collected: MediaAssetItem[] = [];
         const seen = new Set<string>();
+        const pushUnique = (clip: MediaAssetItem) => {
+          if (seen.has(clip.url)) return;
+          seen.add(clip.url);
+          collected.push(clip);
+        };
+
         for (const ed of epDetails) {
-          for (const clip of ed?.videoClips ?? []) {
-            if (seen.has(clip.url)) continue;
-            seen.add(clip.url);
-            collected.push(clip);
+          if (!ed) continue;
+          // Prefer exported 1080P final film as the episode's single showcase reel
+          if (ed.postEdit?.finalFilm) {
+            pushUnique(ed.postEdit.finalFilm);
+            continue;
           }
+          // Otherwise pick active main story clips (skip 480P voice-casting clips like 任务91/92)
+          const mainClips = (ed.videoClips ?? []).filter(
+            (c) => !/^任务9\d_/.test(c.name) && !/音色定音|首次开声定音/.test(c.name)
+          );
+          const candidates = mainClips.length > 0 ? mainClips : (ed.videoClips ?? []);
+          // Keep at most the first 4 main segments from the latest unfinished episode, or 1 highlight from older episodes
+          const limit = epDetails.indexOf(ed) === 0 ? 4 : 1;
+          for (const clip of candidates.slice(0, limit)) {
+            pushUnique(clip);
+          }
+          if (collected.length >= 8) break;
         }
-        setHeroClips(collected);
+        setHeroClips(collected.slice(0, 8));
       })
       .finally(() => {
         if (!cancelled) setClipsLoading(false);
@@ -552,6 +577,9 @@ export const SeriesHomePage: React.FC = () => {
   const getClipShortLabel = (clip: MediaAssetItem, idx: number): string => {
     const epMatch = clip.relPath?.match(/第(\d+)集/);
     const epTag = epMatch ? `E${epMatch[1].padStart(2, '0')} ` : '';
+    if (clip.relPath?.includes('剪映成片/') || clip.name.includes('成片')) {
+      return `${epTag}1080P 成片`;
+    }
     const voiceMatch = clip.name.match(/(?:音色定音|首次开声定音)[·・_\-\s]+([^\s_./]+)/);
     if (voiceMatch) return `${epTag}定音·${voiceMatch[1]}`;
     const taskMatch = clip.name.match(/任务(\d{2})/);
@@ -573,6 +601,10 @@ export const SeriesHomePage: React.FC = () => {
   }, [activeHeroClip, heroVideoName]);
 
   const videoClipLabel = useMemo(() => {
+    if (activeHeroClip?.relPath?.includes('剪映成片/') || heroVideoName.includes('成片')) {
+      const epMatch = activeHeroClip?.relPath?.match(/第(\d+)集/);
+      return epMatch ? `第 ${epMatch[1].padStart(2, '0')} 集 · 1080P 成片` : '1080P 成片预览';
+    }
     const taskMatch = heroVideoName.match(/任务(\d{2})/);
     const voiceMatch = heroVideoName.match(/(?:音色定音|首次开声定音)[·・_\-\s]+([^\s_./]+)/);
     if (voiceMatch) return `音色定音 · ${voiceMatch[1]}`;
@@ -580,7 +612,7 @@ export const SeriesHomePage: React.FC = () => {
     if (taskMatch && shotMatch) return `任务${taskMatch[1]} · ${shotMatch[0]}`;
     if (taskMatch) return `任务${taskMatch[1]} · 实拍底片`;
     return shotMatch ? `${shotMatch[0]} · 实拍底片` : '片场实拍预览';
-  }, [heroVideoName]);
+  }, [activeHeroClip, heroVideoName]);
 
   return (
     <div className="relative min-h-screen bg-[#060608] text-zinc-100">
@@ -1029,25 +1061,94 @@ export const SeriesHomePage: React.FC = () => {
                         </div>
 
                         {heroClips.length > 1 && (
-                          <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
-                            {heroClips.map((clip, idx) => {
-                              const active = idx === activeClipIdx;
-                              return (
-                                <button
-                                  key={clip.id || clip.url}
-                                  type="button"
-                                  onClick={() => setActiveClipIdx(idx)}
+                          <div className="relative mt-3 flex items-center justify-between gap-2 rounded-full border border-white/[0.1] bg-[#0B0C12]/80 px-2 py-1.5 backdrop-blur-xl">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveClipIdx((prev) => (prev - 1 + heroClips.length) % heroClips.length)
+                                }
+                                aria-label="上一条精选片段"
+                                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95"
+                              >
+                                <ChevronLeft className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveClipIdx((prev) => (prev + 1) % heroClips.length)
+                                }
+                                aria-label="下一条精选片段"
+                                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95"
+                              >
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Single-row scrollable Reel Selector Popover (scales cleanly to 60+ episodes) */}
+                            <div className="relative min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => setClipMenuOpen((v) => !v)}
+                                className="flex w-full items-center justify-between gap-2 rounded-full px-2.5 py-1 text-left text-xs text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
+                              >
+                                <span className="truncate font-medium">
+                                  精选样片 · {getClipShortLabel(activeHeroClip!, activeClipIdx)}
+                                </span>
+                                <ChevronDown
                                   className={cn(
-                                    'rounded-full border px-3 py-1 text-xs font-medium backdrop-blur-md transition duration-200 active:scale-95',
-                                    active
-                                      ? 'border-[#E2B354]/70 bg-[#E2B354]/20 text-[#FFF0C2] shadow-[0_0_16px_-4px_rgba(226,179,84,0.65)]'
-                                      : 'border-white/[0.12] bg-[#0D0E13]/80 text-zinc-300 hover:border-white/30 hover:text-white'
+                                    'h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
+                                    clipMenuOpen && 'rotate-180 text-[#E2B354]'
                                   )}
-                                >
-                                  {getClipShortLabel(clip, idx)}
-                                </button>
-                              );
-                            })}
+                                />
+                              </button>
+
+                              {clipMenuOpen && (
+                                <>
+                                  <div
+                                    className="fixed inset-0 z-30"
+                                    onClick={() => setClipMenuOpen(false)}
+                                  />
+                                  <div className="animate-cinema-in absolute bottom-10 right-0 z-40 w-64 overflow-hidden rounded-2xl border border-white/15 bg-[#12141C]/95 p-1.5 shadow-2xl shadow-black/90 backdrop-blur-2xl">
+                                    <div className="px-2.5 py-1.5 font-mono text-xs text-zinc-400">
+                                      本季精选样片（最近 {heroClips.length} 条）
+                                    </div>
+                                    <div className="max-h-52 space-y-0.5 overflow-y-auto scrollbar-thin">
+                                      {heroClips.map((clip, idx) => {
+                                        const active = idx === activeClipIdx;
+                                        return (
+                                          <button
+                                            key={clip.id || clip.url}
+                                            type="button"
+                                            onClick={() => {
+                                              setActiveClipIdx(idx);
+                                              setClipMenuOpen(false);
+                                            }}
+                                            className={cn(
+                                              'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition',
+                                              active
+                                                ? 'bg-[#E2B354]/15 font-semibold text-[#FFF0C2]'
+                                                : 'text-zinc-200 hover:bg-white/[0.06]'
+                                            )}
+                                          >
+                                            <span className="truncate">
+                                              {getClipShortLabel(clip, idx)}
+                                            </span>
+                                            <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
+                                              {pad2(idx + 1)}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+
+                            <span className="shrink-0 pr-2 font-mono text-xs tabular-nums text-[#E2B354]">
+                              {pad2(activeClipIdx + 1)}/{pad2(heroClips.length)}
+                            </span>
                           </div>
                         )}
                       </>
