@@ -82,6 +82,7 @@ interface PipelineCanvasViewProps {
   scriptQaChainStage?: ScriptQaChainStage | null;
   storyboardChainStage?: StoryboardChainStage | null;
   newlyGeneratedAssets?: GeneratedAssetItem[] | null;
+  focusRequest?: { nodeId: string; seq: number } | null;
   onOpenAiTab?: () => void;
 }
 
@@ -111,6 +112,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   scriptQaChainStage = null,
   storyboardChainStage = null,
   newlyGeneratedAssets = null,
+  focusRequest = null,
   onOpenAiTab,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -296,6 +298,21 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
     });
     return () => cancelAnimationFrame(raf);
   }, [agentRunning, aiActiveRun, executingTarget, scrollToCanvasTarget]);
+
+  // Auto-scroll smoothly to the active in-progress node when entering an episode
+  useEffect(() => {
+    if (!focusRequest?.nodeId) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        scrollToCanvasTarget(focusRequest.nodeId, getNodeColIndex(focusRequest.nodeId));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [focusRequest, scrollToCanvasTarget]);
 
   // Measure node positions inside unscaled world coordinates to draw smooth cubic Bezier wires
   const recomputeWires = useCallback(() => {

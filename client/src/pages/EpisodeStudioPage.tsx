@@ -37,7 +37,7 @@ import { RuleLibraryModal } from '../components/RuleLibraryModal';
 import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
-  BEAT_NODE_ID,
+  resolveDefaultFocusNodeId,
   shotNodeId,
   type InspectorTab,
   type MainViewMode,
@@ -75,7 +75,9 @@ export const EpisodeStudioPage: React.FC = () => {
 
   // View & selection state
   const [viewMode, setViewMode] = useState<MainViewMode>('canvas');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(BEAT_NODE_ID);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [canvasFocusReq, setCanvasFocusReq] = useState<{ nodeId: string; seq: number } | null>(null);
+  const initialFocusedRouteRef = useRef<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('node');
   const [epMenuOpen, setEpMenuOpen] = useState(false);
@@ -394,36 +396,69 @@ export const EpisodeStudioPage: React.FC = () => {
   }, [projectId, seasonId]);
 
   const refreshReports = useCallback(
-    async (ep?: EpisodeDetail) => {
-      if (!projectId || !seasonId || !episodeId) return;
+    async (
+      ep?: EpisodeDetail
+    ): Promise<{
+      sb: StoryboardValidationReport | null;
+      hw: HappyWanValidationReport | null;
+    }> => {
+      if (!projectId || !seasonId || !episodeId) return { sb: null, hw: null };
       const targetEp = ep ?? episode;
       const hasScript = targetEp?.steps.find((s) => s.step === 2)?.fileExists;
       const hasSb = targetEp?.steps.find((s) => s.step === 4)?.fileExists;
       const hasHw = targetEp?.steps.find((s) => s.step === 5)?.fileExists;
 
-      await Promise.all([
+      const [, sb, hw] = await Promise.all([
         hasScript
           ? api
               .validateScript(projectId, seasonId, episodeId, {
                 spec: targetEp?.scriptSpec,
                 rhythmMode: targetEp?.rhythmMode,
               })
-              .then(setScriptReport)
-              .catch(() => setScriptReport(null))
-          : Promise.resolve(setScriptReport(null)),
+              .then((r) => {
+                setScriptReport(r);
+                return r;
+              })
+              .catch(() => {
+                setScriptReport(null);
+                return null;
+              })
+          : Promise.resolve().then(() => {
+              setScriptReport(null);
+              return null;
+            }),
         hasSb
           ? api
               .validateStoryboard(projectId, seasonId, episodeId, {})
-              .then(setStoryboardReport)
-              .catch(() => setStoryboardReport(null))
-          : Promise.resolve(setStoryboardReport(null)),
+              .then((r) => {
+                setStoryboardReport(r);
+                return r;
+              })
+              .catch(() => {
+                setStoryboardReport(null);
+                return null;
+              })
+          : Promise.resolve().then(() => {
+              setStoryboardReport(null);
+              return null;
+            }),
         hasHw
           ? api
               .validateHappyWan(projectId, seasonId, episodeId, {})
-              .then(setHappywanReport)
-              .catch(() => setHappywanReport(null))
-          : Promise.resolve(setHappywanReport(null)),
+              .then((r) => {
+                setHappywanReport(r);
+                return r;
+              })
+              .catch(() => {
+                setHappywanReport(null);
+                return null;
+              })
+          : Promise.resolve().then(() => {
+              setHappywanReport(null);
+              return null;
+            }),
       ]);
+      return { sb, hw };
     },
     [projectId, seasonId, episodeId, episode]
   );
@@ -453,7 +488,28 @@ export const EpisodeStudioPage: React.FC = () => {
             void loadFileIntoBuffer(s.primaryFileRelPath, Boolean(existing));
           }
         }
-        void refreshReports(ep);
+        const { sb, hw } = await refreshReports(ep);
+        if (reqId !== loadReqIdRef.current) return;
+
+        // On first load of this episode, automatically focus the current in-progress node & open its inspector
+        if (initialFocusedRouteRef.current !== routeKeyRef.current) {
+          initialFocusedRouteRef.current = routeKeyRef.current;
+          let runningRecord = aiActiveRunRef.current;
+          if (!runningRecord && ep.activeRunId) {
+            runningRecord = await api.getAgentRun(ep.activeRunId).catch(() => null);
+          }
+          if (reqId !== loadReqIdRef.current) return;
+          const focusId = resolveDefaultFocusNodeId(
+            ep,
+            sb?.shots ?? [],
+            hw?.tasks ?? [],
+            runningRecord
+          );
+          setSelectedNodeId(focusId);
+          setInspectorTab('node');
+          setInspectorOpen(true);
+          setCanvasFocusReq((prev) => ({ nodeId: focusId, seq: (prev?.seq ?? 0) + 1 }));
+        }
       } catch (err) {
         if (reqId !== loadReqIdRef.current) return;
         setError(err instanceof Error ? err.message : '加载剧集工作台失败');
@@ -494,7 +550,9 @@ export const EpisodeStudioPage: React.FC = () => {
     setExecutingPromptTaskNo(null);
     setMappingPreview(null);
     setFiles({});
-    setSelectedNodeId(BEAT_NODE_ID);
+    initialFocusedRouteRef.current = null;
+    setSelectedNodeId(null);
+    setCanvasFocusReq(null);
     void refreshAllData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, seasonId, episodeId]);
@@ -1477,6 +1535,7 @@ export const EpisodeStudioPage: React.FC = () => {
             scriptQaChainStage={scriptQaChain?.stage ?? null}
             storyboardChainStage={storyboardChain?.stage ?? null}
             newlyGeneratedAssets={newlyGeneratedAssets?.assets ?? null}
+            focusRequest={canvasFocusReq}
             onOpenAiTab={() => {
               setInspectorTab('ai');
               setInspectorOpen(true);
@@ -1501,7 +1560,9 @@ export const EpisodeStudioPage: React.FC = () => {
             onUpdateSettings={handleUpdateSettings}
             onRefreshEpisode={refreshEpisodeOnly}
             onRefreshAssets={refreshAssets}
-            onRefreshReports={() => refreshReports()}
+            onRefreshReports={async () => {
+              await refreshReports();
+            }}
             onValidateStoryboard={handleValidateStoryboardDraft}
             onValidateHappyWan={handleValidateHappyWanDraft}
             onReloadFile={(p) => loadFileIntoBuffer(p, true)}

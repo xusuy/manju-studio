@@ -1,5 +1,6 @@
 import type {
   AgentRunRecord,
+  EpisodeDetail,
   HappyWanTaskItem,
   MediaAssetItem,
   ProjectAssetsPayload,
@@ -459,4 +460,52 @@ export function resolveExecutingCanvasTarget(
     actionLabel: run.step === 6 ? 'AI 回写三文件账本中' : 'AI 核验确权归档中',
     columnBadgeText: run.step === 6 ? '回写中' : '归档中',
   };
+}
+
+/**
+ * Determine the active / in-progress canvas node to focus automatically when entering an episode.
+ */
+export function resolveDefaultFocusNodeId(
+  episode: EpisodeDetail,
+  shots: StoryboardShotItem[],
+  tasks: HappyWanTaskItem[],
+  activeRun?: AgentRunRecord | null
+): string {
+  // 1. If an AI run is actively running, focus its executing node
+  if (activeRun && activeRun.status === 'running') {
+    const execTarget = resolveExecutingCanvasTarget(activeRun, shots, tasks);
+    if (execTarget?.primaryScrollNodeId) return execTarget.primaryScrollNodeId;
+  }
+
+  const s1 = episode.steps.find((s) => s.step === 1);
+  const s2 = episode.steps.find((s) => s.step === 2);
+  const s3 = episode.steps.find((s) => s.step === 3);
+  const s4 = episode.steps.find((s) => s.step === 4);
+  const s5 = episode.steps.find((s) => s.step === 5);
+
+  // 2. Step 1 Beat planning / approval
+  if (s1?.status !== 'completed') return BEAT_NODE_ID;
+
+  // 3. Step 2 Script & Step 3 Isolated QA
+  if (s2?.status !== 'completed' || s3?.status !== 'completed') return SCRIPT_QA_NODE_ID;
+
+  // 4. Step 4 Storyboard & missing image assets
+  if (s4?.status !== 'completed') {
+    if (shots.length === 0) return EMPTY_SHOT_NODE_ID;
+    const missingShot = shots.find((sh) => sh.resolvedAssets.some((a) => !a.existsOnDisk));
+    return shotNodeId((missingShot ?? shots[0]).shotNo);
+  }
+
+  // 5. Step 5 HappyWan Prompt compilation
+  if (s5?.status !== 'completed') {
+    if (tasks.length === 0) return EMPTY_PROMPT_NODE_ID;
+    return promptNodeId(tasks[0].taskNo);
+  }
+
+  // 6. Video rendering (first unrendered non-skip video task)
+  const nextVideoTask = tasks.find((t) => !t.isSkip && !t.videoUrl);
+  if (nextVideoTask) return videoNodeId(nextVideoTask.taskNo);
+
+  // 7. Ledger sync & archive
+  return ARCHIVE_NODE_ID;
 }
