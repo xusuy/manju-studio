@@ -539,61 +539,115 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 gap-2">
-            <button
-              type="button"
-              disabled={aiStreaming}
-              onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
-            >
-              {aiStreaming && aiActiveRun?.step === 1 ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-200">① 节拍表草案</span>
+              {hasBeatContent ? (
+                <span className="text-[#6EE7B7]">已生成</span>
               ) : (
-                <Sparkles className="h-3.5 w-3.5" />
+                <span className="text-[#edd08a]">待生成</span>
               )}
-              {aiStreaming && aiActiveRun?.step === 1
-                ? 'AI 正在生成节拍表…'
-                : hasBeatContent
-                ? 'AI 重新生成节拍表'
-                : 'AI 生成节拍表'}
-            </button>
-
-            {beatRelPath && (
-              <button
-                type="button"
-                onClick={() => onOpenFileModal('节拍表源码编辑', beatRelPath, 'visual')}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
-              >
-                <FileCode2 className="h-3.5 w-3.5" />
-                打开全屏节拍表编辑器
-                {beatBuf && beatBuf.content !== beatBuf.savedContent && (
-                  <span className="h-2 w-2 rounded-full bg-[#e2b354]" />
-                )}
-              </button>
-            )}
+            </div>
+            <div className="h-px bg-white/[0.06]" />
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-200">② 主创拍板解锁</span>
+              {approved ? (
+                <span className="text-[#6EE7B7]">已拍板 · 剧本已解锁</span>
+              ) : hasBeatContent ? (
+                <span className="text-[#edd08a]">待确认拍板</span>
+              ) : (
+                <span className="text-zinc-500">生成后解锁</span>
+              )}
+            </div>
           </div>
 
-          {/* Approval gate */}
-          <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
-            <div className="text-xs font-semibold text-zinc-100">主创拍板闸门</div>
-            {approved ? (
-              <>
-                <div className="flex items-center gap-1.5 text-xs text-[#6EE7B7]">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>节拍已拍板，Step 2 剧本已解锁</span>
-                </div>
+          {!hasBeatContent ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
+              >
+                {aiStreaming && aiActiveRun?.step === 1 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {aiStreaming && aiActiveRun?.step === 1 ? 'AI 正在生成节拍表…' : '① AI 生成节拍表'}
+              </button>
+
+              <button
+                type="button"
+                disabled
+                className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] py-2 text-xs text-zinc-500"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                ② 确认拍板（生成节拍表后解锁）
+              </button>
+
+              {beatRelPath && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFileModal('节拍表源码编辑', beatRelPath, 'visual')}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.09] hover:text-white"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  打开全屏编辑器手动撰写
+                </button>
+              )}
+            </div>
+          ) : approved ? (
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => onSelectNode(SCRIPT_QA_NODE_ID)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] py-2.5 text-xs font-semibold text-[#060608] transition hover:brightness-110"
+              >
+                <span>前往 02 · 剧本 × 独立质检</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+
+              {beatRelPath && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFileModal('节拍表源码编辑', beatRelPath, 'visual')}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  查看 / 编辑节拍表全文
+                  {beatBuf && beatBuf.content !== beatBuf.savedContent && (
+                    <span className="h-2 w-2 rounded-full bg-[#e2b354]" />
+                  )}
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  重新生成
+                </button>
                 <button
                   type="button"
                   disabled={beatSubmitting}
                   onClick={() => void handleApproveBeat(false)}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.04] py-2 text-xs text-zinc-200 transition hover:bg-white/[0.09]"
+                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
                 >
-                  <Undo2 className="h-3.5 w-3.5" />
+                  <Undo2 className="h-3 w-3" />
                   撤回拍板
                 </button>
-              </>
-            ) : (
-              <>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Approval gate primary card */}
+              <div className="space-y-2.5 rounded-xl border border-[#34D399]/30 bg-[#11131a] p-3.5">
+                <div className="text-xs font-semibold text-zinc-100">② 主创拍板闸门</div>
                 <textarea
                   value={beatNote}
                   onChange={(e) => setBeatNote(e.target.value)}
@@ -605,14 +659,44 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   type="button"
                   disabled={beatSubmitting}
                   onClick={() => void handleApproveBeat(true)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] py-2 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  确认拍板，解锁剧本创作
+                  ② 确认拍板，解锁剧本创作
                 </button>
-              </>
-            )}
-          </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                {beatRelPath && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFileModal('节拍表源码编辑', beatRelPath, 'visual')}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09]"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" />
+                    审阅 / 编辑节拍表全文
+                    {beatBuf && beatBuf.content !== beatBuf.savedContent && (
+                      <span className="h-2 w-2 rounded-full bg-[#e2b354]" />
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                >
+                  {aiStreaming && aiActiveRun?.step === 1 ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {aiStreaming && aiActiveRun?.step === 1 ? 'AI 正在生成节拍表…' : 'AI 重新生成节拍表'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
@@ -984,16 +1068,25 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             )}
           </div>
 
-          {taskNo && (
+          {taskNo ? (
             <button
               type="button"
               onClick={() => onSelectNode(promptNodeId(taskNo))}
-              className="flex w-full items-center justify-between rounded-lg border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
+              className="flex w-full items-center justify-between rounded-lg border border-amber-500/35 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20"
             >
               <span>跳转归属提示词：任务 {taskNo}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
-          )}
+          ) : tasks.length === 0 ? (
+            <button
+              type="button"
+              onClick={() => onSelectNode(EMPTY_PROMPT_NODE_ID)}
+              className="flex w-full items-center justify-between rounded-lg bg-[#e2b354] px-3 py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+            >
+              <span>前往 04A · 编译视频提示词</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
 
           {/* Bound Assets List */}
           <div className="space-y-2">
@@ -1001,14 +1094,27 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               <span className="text-xs font-semibold text-zinc-200">
                 已绑定资产母图（{selectedShot.resolvedAssets.length}）
               </span>
-              <button
-                type="button"
-                disabled={aiStreaming}
-                onClick={() => onStartAiRun({ step: 4, taskKind: 'image_gen', dryRun: dryRunPreview })}
-                className="text-xs text-[#7DD3FC] hover:underline disabled:opacity-50"
-              >
-                批量补齐缺图
-              </button>
+              {(() => {
+                const missingCount = shots.reduce(
+                  (acc, s) => acc + s.resolvedAssets.filter((a) => !a.existsOnDisk).length,
+                  0
+                );
+                return (
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() =>
+                      onStartAiRun({ step: 4, taskKind: 'image_gen', dryRun: dryRunPreview })
+                    }
+                    className={cn(
+                      'text-xs hover:underline disabled:opacity-50',
+                      missingCount > 0 ? 'font-semibold text-[#edd08a]' : 'text-[#7DD3FC]'
+                    )}
+                  >
+                    {missingCount > 0 ? `Codex 补齐缺图（${missingCount}处）` : '批量检查/补图'}
+                  </button>
+                );
+              })()}
             </div>
 
             {selectedShot.resolvedAssets.length === 0 ? (
@@ -1112,7 +1218,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               type="button"
               disabled={validatingSb}
               onClick={() => void handleValidateStoryboard()}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/12 px-3 py-2 text-xs text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-2 text-xs text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
             >
               <RefreshCw className={cn('h-3.5 w-3.5', validatingSb && 'animate-spin')} />
               校验
@@ -1209,9 +1315,18 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <button
               type="button"
               onClick={() => onSelectNode(videoNodeId(selectedPromptTask.taskNo))}
-              className="flex w-full items-center justify-between rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
+              className={cn(
+                'flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs font-semibold transition',
+                selectedPromptTask.videoUrl
+                  ? 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+              )}
             >
-              <span>查看对应视频成片节点</span>
+              <span>
+                {selectedPromptTask.videoUrl
+                  ? '查看对应已生成视频成片'
+                  : '前往 04B · 生成视频成片'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
@@ -1416,24 +1531,6 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 )}
               </div>
             )}
-
-            {!selectedPromptTask.isSkip && (
-              <button
-                type="button"
-                disabled={aiStreaming}
-                onClick={() =>
-                  onStartAiRun({
-                    step: 5,
-                    dryRun: dryRunPreview,
-                    userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。`,
-                  })
-                }
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 重新编译并过 8 项门禁
-              </button>
-            )}
           </div>
 
           {/* Prompt text preview */}
@@ -1500,16 +1597,36 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </div>
           )}
 
-          {hwRelPath && (
-            <button
-              type="button"
-              onClick={() => onOpenFileModal('HappyWan 提示词完整编辑', hwRelPath, 'source')}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
-            >
-              <FileCode2 className="h-3.5 w-3.5" />
-              打开完整提示词源码编辑器
-            </button>
-          )}
+          <div className="space-y-2">
+            {!selectedPromptTask.isSkip && (
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() =>
+                  onStartAiRun({
+                    step: 5,
+                    dryRun: dryRunPreview,
+                    userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。`,
+                  })
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI 重新编译并过 8 项门禁
+              </button>
+            )}
+
+            {hwRelPath && (
+              <button
+                type="button"
+                onClick={() => onOpenFileModal('HappyWan 提示词完整编辑', hwRelPath, 'source')}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] py-2 text-xs text-zinc-200 hover:bg-white/[0.09]"
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                打开完整提示词源码编辑器
+              </button>
+            )}
+          </div>
         </div>
       );
     }
@@ -1691,127 +1808,234 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     // 8. Archive Node
     if (selectedNodeId === ARCHIVE_NODE_ID) {
       const step6Done = step6?.status === 'completed';
+      const step6Locked = step6?.status === 'locked';
       const step7Done = episode.episodeArchiveDone;
+      const step7Locked = step7?.status === 'locked' || !step6Done;
+
+      const nextUpstreamNode =
+        step1?.status !== 'completed'
+          ? { id: BEAT_NODE_ID, label: '前往 01 · 节拍策划' }
+          : step2?.status !== 'completed' || step3?.status !== 'completed'
+          ? { id: SCRIPT_QA_NODE_ID, label: '前往 02 · 剧本 × 独立质检' }
+          : step4?.status !== 'completed'
+          ? {
+              id: shots.length > 0 ? shotNodeId(shots[0].shotNo) : EMPTY_SHOT_NODE_ID,
+              label: '前往 03 · 分镜拆解',
+            }
+          : {
+              id: tasks.length > 0 ? promptNodeId(tasks[0].taskNo) : EMPTY_PROMPT_NODE_ID,
+              label: '前往 04A · 视频提示词',
+            };
+
       return (
         <div className="space-y-4">
-          <div className="rounded border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-xs font-semibold text-teal-200 w-fit">
+          <div className="w-fit rounded border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-xs font-semibold text-teal-200">
             05 · 账本回写 &amp; 确权归档
           </div>
 
-          {/* Tri-file editors */}
-          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
-            <div className="text-xs font-semibold text-zinc-100">三文件账本回写</div>
-            {triFiles.map((tf) => {
-              const buf = filesMap[tf.relPath];
-              const isDirty = Boolean(buf && buf.content !== buf.savedContent);
-              return (
-                <button
-                  key={tf.id}
-                  type="button"
-                  onClick={() => onOpenFileModal(tf.label, tf.relPath, 'source')}
-                  className="flex w-full items-center justify-between rounded-lg border border-white/[0.1] bg-[#0b0c10] px-3 py-2 text-left text-xs text-zinc-200 transition hover:border-[#e2b354]/50"
-                >
-                  <span className="flex items-center gap-2 truncate font-mono">
-                    {tf.label}
-                    {isDirty && <span className="h-2 w-2 rounded-full bg-[#e2b354]" />}
-                  </span>
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                </button>
-              );
-            })}
-
-            {anyTriDirty && (
-              <div className="text-xs text-[#edd08a]">有未保存修改，请先保存后再确认回写。</div>
-            )}
-
-            <button
-              type="button"
-              disabled={markingStep === 6 || (!step6Done && anyTriDirty)}
-              onClick={() => void handleMarkStep(6, !step6Done)}
-              className={cn(
-                'flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-45',
-                step6Done
-                  ? 'border border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
-                  : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
-              )}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {step6Done ? '已完成回写（点击撤销）' : '确认三文件回写完成'}
-            </button>
-          </div>
-
-          {/* Step 7 Archive & Evidences */}
-          <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-100">
-                红果预检与确权证物（{episode.projectSharedEvidences.length}）
-              </span>
-              {archiveRelPath && (
-                <button
-                  type="button"
-                  onClick={() => onOpenFileModal('归档指南编辑', archiveRelPath, 'visual')}
-                  className="text-xs text-[#7DD3FC] hover:underline"
-                >
-                  编辑归档指南
-                </button>
+          {/* 2-Step Guided Checklist */}
+          <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-200">① 三文件账本回写</span>
+              {step6Done ? (
+                <span className="text-[#6EE7B7]">已完成</span>
+              ) : step6Locked ? (
+                <span className="text-zinc-500">上游未完成</span>
+              ) : (
+                <span className="text-[#edd08a]">待回写确认</span>
               )}
             </div>
-
-            {episode.projectSharedEvidences.length > 0 && (
-              <div className="grid grid-cols-2 gap-2">
-                {episode.projectSharedEvidences.map((ev) => (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={() =>
-                      onOpenLightbox({
-                        kind: ev.ext.toLowerCase() === '.pdf' ? 'pdf' : 'image',
-                        url: ev.url,
-                        title: ev.name,
-                        relPath: ev.relPath,
-                      })
-                    }
-                    className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0c10] text-left transition hover:border-[#e2b354]/50"
-                  >
-                    <div className="aspect-video bg-black/40">
-                      {ev.ext.toLowerCase() === '.pdf' ? (
-                        <div className="flex h-full items-center justify-center text-xs text-zinc-300">
-                          PDF 证物
-                        </div>
-                      ) : (
-                        <img src={ev.url} alt={ev.name} className="h-full w-full object-cover" />
-                      )}
-                    </div>
-                    <div className="truncate px-2 py-1 text-xs text-zinc-200">{ev.name}</div>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={markingStep === 7}
-              onClick={() => void handleMarkStep(7, !step7Done)}
-              className={cn(
-                'flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition disabled:opacity-45',
-                step7Done
-                  ? 'border border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
-                  : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+            <div className="h-px bg-white/[0.06]" />
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-zinc-200">② 红果预检与确权归档</span>
+              {step7Done ? (
+                <span className="text-[#6EE7B7]">已归档</span>
+              ) : step7Locked ? (
+                <span className="text-zinc-500">账本回写后解锁</span>
+              ) : (
+                <span className="text-[#edd08a]">待确认归档</span>
               )}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {step7Done ? '已归档完成（点击撤销）' : '确认本集归档确权完成'}
-            </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onCreateOrEnterNextEpisode}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#34D399]/40 bg-[#34D399]/15 py-2.5 text-xs font-semibold text-[#6EE7B7] transition hover:bg-[#34D399]/25"
-          >
-            <span>{episode.nextEpisodeId ? '进入下一集' : '开启下一集生产'}</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          {step6Locked ? (
+            <div className="space-y-2.5">
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
+                请先完成前面步骤（节拍 → 剧本与独立质检 → 分镜 → 视频提示词编译），即可解锁三文件账本回写与归档。
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectNode(nextUpstreamNode.id)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
+              >
+                <span>{nextUpstreamNode.label}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Tri-file ledger sync */}
+              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-100">① 三文件账本回写</span>
+                  {step6Done && (
+                    <button
+                      type="button"
+                      disabled={markingStep === 6}
+                      onClick={() => void handleMarkStep(6, false)}
+                      className="text-xs text-zinc-400 hover:text-zinc-200"
+                    >
+                      撤销完成
+                    </button>
+                  )}
+                </div>
+
+                {!step6Done && (
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 6 ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {aiStreaming && aiActiveRun?.step === 6
+                      ? 'AI 正在回写三文件账本…'
+                      : 'AI 自动回写三文件账本'}
+                  </button>
+                )}
+
+                {triFiles.map((tf) => {
+                  const buf = filesMap[tf.relPath];
+                  const isDirty = Boolean(buf && buf.content !== buf.savedContent);
+                  return (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      onClick={() => onOpenFileModal(tf.label, tf.relPath, 'source')}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.1] bg-[#0b0c10] px-3 py-2 text-left text-xs text-zinc-200 transition hover:border-[#e2b354]/50"
+                    >
+                      <span className="flex items-center gap-2 truncate font-mono">
+                        {tf.label}
+                        {isDirty && <span className="h-2 w-2 rounded-full bg-[#e2b354]" />}
+                      </span>
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    </button>
+                  );
+                })}
+
+                {anyTriDirty && (
+                  <div className="text-xs text-[#edd08a]">有未保存修改，请先保存后再确认回写。</div>
+                )}
+
+                {!step6Done && (
+                  <button
+                    type="button"
+                    disabled={markingStep === 6 || anyTriDirty}
+                    onClick={() => void handleMarkStep(6, true)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-45"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    确认三文件回写完成
+                  </button>
+                )}
+              </div>
+
+              {/* Step 7 Archive & Evidences */}
+              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-100">
+                    ② 红果预检与确权证物（{episode.projectSharedEvidences.length}）
+                  </span>
+                  {archiveRelPath && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFileModal('归档指南编辑', archiveRelPath, 'visual')}
+                      className="text-xs text-[#7DD3FC] hover:underline"
+                    >
+                      编辑归档指南
+                    </button>
+                  )}
+                </div>
+
+                {episode.projectSharedEvidences.length > 0 && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {episode.projectSharedEvidences.map((ev) => (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() =>
+                          onOpenLightbox({
+                            kind: ev.ext.toLowerCase() === '.pdf' ? 'pdf' : 'image',
+                            url: ev.url,
+                            title: ev.name,
+                            relPath: ev.relPath,
+                          })
+                        }
+                        className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#0b0c10] text-left transition hover:border-[#e2b354]/50"
+                      >
+                        <div className="aspect-video bg-black/40">
+                          {ev.ext.toLowerCase() === '.pdf' ? (
+                            <div className="flex h-full items-center justify-center text-xs text-zinc-300">
+                              PDF 证物
+                            </div>
+                          ) : (
+                            <img src={ev.url} alt={ev.name} className="h-full w-full object-cover" />
+                          )}
+                        </div>
+                        <div className="truncate px-2 py-1 text-xs text-zinc-200">{ev.name}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {step7Locked ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] py-2 text-xs text-zinc-500"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    确认归档确权（账本回写后解锁）
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={markingStep === 7}
+                    onClick={() => void handleMarkStep(7, !step7Done)}
+                    className={cn(
+                      'flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-semibold transition disabled:opacity-45',
+                      step7Done
+                        ? 'border border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
+                        : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+                    )}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {step7Done ? '已归档完成（点击撤销）' : '确认本集归档确权完成'}
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onCreateOrEnterNextEpisode}
+                className={cn(
+                  'flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition',
+                  step6Done && step7Done
+                    ? 'bg-[#34D399] text-[#060608] hover:brightness-110'
+                    : step6Done
+                    ? 'border border-[#34D399]/40 bg-[#34D399]/15 text-[#6EE7B7] hover:bg-[#34D399]/25'
+                    : 'border border-white/[0.1] bg-white/[0.03] text-zinc-400 hover:border-white/[0.2] hover:text-zinc-200'
+                )}
+              >
+                <span>{episode.nextEpisodeId ? '进入下一集' : '开启下一集生产'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </>
+          )}
 
           {looseVideoClips.length > 0 && (
             <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">

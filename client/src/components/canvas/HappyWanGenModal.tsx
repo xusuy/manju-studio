@@ -152,7 +152,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`AI 重新生成视频 · 任务${taskNo}`}
+      aria-label={`AI 生成视频 · 任务${taskNo}`}
     >
       <div
         className="animate-cinema-in flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#12141b] shadow-cinema-card"
@@ -161,12 +161,12 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2B354]/40 bg-[#E2B354]/12 text-[#EDD08A]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2B354]/40 bg-[#E2B354]/15 text-[#EDD08A]">
               <Film className="h-4 w-4" />
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">
-                AI 重新生成视频 · 任务{taskNo}
+                AI 生成视频 · 任务{taskNo}
               </h2>
               <p className="text-xs text-zinc-400">
                 生成前自动检查素材与预估 HappyWan 积分消耗
@@ -205,7 +205,7 @@ export const HappyWanGenModal: React.FC<HappyWanGenModalProps> = ({
                   className={cn(
                     'rounded-xl border px-3 py-2.5 font-mono text-xs font-semibold transition',
                     resolution === res
-                      ? 'border-[#E2B354] bg-[#E2B354]/16 text-[#EDD08A]'
+                      ? 'border-[#E2B354] bg-[#E2B354]/15 text-[#EDD08A]'
                       : 'border-white/[0.1] bg-[#0b0c10] text-zinc-300 hover:border-white/[0.22]'
                   )}
                 >

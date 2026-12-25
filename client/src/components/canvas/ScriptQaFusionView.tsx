@@ -16,6 +16,7 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react';
+import { SCRIPT_SPEC_LABELS, SCRIPT_SPEC_OPTIONS } from '@manju/shared';
 import type {
   EpisodeDetail,
   EpisodeSettingsReq,
@@ -26,7 +27,6 @@ import { api } from '../../api/client';
 import { cn } from '../../utils/format';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
 import { MarkdownViewer } from '../MarkdownViewer';
-import { RhythmModeBar } from '../RhythmModeBar';
 import { useToast } from '../Toast';
 import type { FileBufferState } from '../steps/types';
 
@@ -329,36 +329,103 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
               <span>演练模式</span>
             </label>
 
-            <button
-              type="button"
-              onClick={() => onTriggerAiRewrite()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
-            >
-              <Wand2 className="h-3.5 w-3.5" />
-              {dryRunPreview ? '演练：AI 编剧生成' : 'AI 编剧生成/精修'}
-            </button>
+            {(() => {
+              const hasScript = Boolean(scriptContent.trim());
+              const step3 = episode.steps.find((s) => s.step === 3);
+              const qaDisabled =
+                !hasScript ||
+                episode.circuitBreakerTripped ||
+                step3?.status === 'locked' ||
+                (scriptReport !== null && !scriptReport.passed);
+              const qaIsPrimary = hasScript && !qaDisabled && qaVerdict !== 'pass';
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onTriggerAiRewrite()}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition',
+                      !hasScript || qaVerdict === 'fail'
+                        ? 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+                        : 'border border-sky-500/35 bg-sky-500/15 font-medium text-sky-300 hover:bg-sky-500/25'
+                    )}
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    {dryRunPreview
+                      ? '演练：AI 生成剧本'
+                      : !hasScript
+                      ? '① AI 生成单集剧本'
+                      : qaVerdict === 'fail'
+                      ? 'AI 按质检意见重写'
+                      : 'AI 精修/重写剧本'}
+                  </button>
 
-            <button
-              type="button"
-              onClick={onTriggerAiQa}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#e2b354] px-3 py-1.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {dryRunPreview ? '演练：独立质检' : '启动独立会话质检'}
-            </button>
+                  <button
+                    type="button"
+                    disabled={qaDisabled}
+                    onClick={onTriggerAiQa}
+                    title={
+                      !hasScript
+                        ? '请先生成或填写剧本'
+                        : scriptReport && !scriptReport.passed
+                        ? '请先修复剧本红线/时长/字数报错'
+                        : undefined
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition disabled:cursor-not-allowed disabled:opacity-45',
+                      qaIsPrimary
+                        ? 'bg-[#e2b354] font-semibold text-[#090a0d] hover:brightness-110'
+                        : 'border border-white/[0.14] bg-white/[0.04] font-medium text-zinc-200 hover:bg-white/[0.09]'
+                    )}
+                  >
+                    {qaDisabled ? (
+                      <Lock className="h-3.5 w-3.5" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    {dryRunPreview
+                      ? '演练：独立质检'
+                      : !hasScript
+                      ? '② 独立质检（待生成剧本）'
+                      : '② 启动独立会话质检'}
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
 
-        <RhythmModeBar
-          rhythmMode={episode.rhythmMode}
-          scriptSpec={episode.scriptSpec}
-          saving={settingsSaving}
-          onChangeMode={(rhythmMode) => void onUpdateSettings({ rhythmMode })}
-          onChangeSpec={(scriptSpec) => void onUpdateSettings({ scriptSpec })}
-        />
+        {/* Compact Duration Spec Selector (65-70s / 90s / 120s) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-zinc-400">单集目标时长：</span>
+            <div className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#0b0c10] p-0.5">
+              {SCRIPT_SPEC_OPTIONS.map((spec) => {
+                const active = episode.scriptSpec === spec;
+                return (
+                  <button
+                    key={spec}
+                    type="button"
+                    disabled={settingsSaving}
+                    onClick={() => void onUpdateSettings({ scriptSpec: spec })}
+                    className={cn(
+                      'rounded-full px-3 py-1 font-mono text-xs tabular-nums transition disabled:opacity-60',
+                      active
+                        ? 'bg-[#e2b354] font-semibold text-[#090a0d]'
+                        : 'text-zinc-400 hover:text-zinc-100'
+                    )}
+                  >
+                    {SCRIPT_SPEC_LABELS[spec]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {settingsSaving && <span className="font-mono text-[#e2b354]">正在同步时长规格…</span>}
+        </div>
 
         {scriptFile?.conflictMessage && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/12 px-3 py-2 text-xs text-[#FCA5A5]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 px-3 py-2 text-xs text-[#FCA5A5]">
             <span className="flex items-center gap-1.5">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               {scriptFile.conflictMessage}

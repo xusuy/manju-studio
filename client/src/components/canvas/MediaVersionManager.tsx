@@ -36,17 +36,17 @@ function sourceLabel(source: MediaVersionSource): { label: string; className: st
     case 'codex':
       return {
         label: 'Codex 重绘',
-        className: 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]',
+        className: 'border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#7DD3FC]',
       };
     case 'happywan':
       return {
         label: 'HappyWan',
-        className: 'border-[#E2B354]/35 bg-[#E2B354]/12 text-[#EDD08A]',
+        className: 'border-[#E2B354]/35 bg-[#E2B354]/15 text-[#EDD08A]',
       };
     case 'upload':
       return {
         label: '本地导入',
-        className: 'border-[#A855F7]/35 bg-[#A855F7]/12 text-purple-300',
+        className: 'border-[#A855F7]/35 bg-[#A855F7]/15 text-purple-300',
       };
     case 'original':
     default:
@@ -268,7 +268,11 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
               className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E2B354] px-3 py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              {isGenerating ? 'Codex 正在重绘中…' : 'Codex 重新生图'}
+              {isGenerating
+                ? 'Codex 正在生图中…'
+                : versions.length > 0
+                ? 'Codex 重新生图'
+                : 'Codex 生成图片'}
             </button>
           </div>
         )}
@@ -281,7 +285,11 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E2B354] px-3 py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {isGenerating ? 'AI 视频生成中…' : 'AI 重新生成视频（HappyWan）'}
+            {isGenerating
+              ? 'AI 视频生成中…'
+              : versions.length > 0
+              ? 'AI 重新生成视频（HappyWan）'
+              : 'AI 生成视频（HappyWan）'}
           </button>
         )}
 
@@ -426,7 +434,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
                         {src.label}
                       </span>
                       {ver.isActive && (
-                        <span className="inline-flex items-center gap-0.5 rounded border border-[#34D399]/35 bg-[#34D399]/12 px-1.5 py-0.5 text-xs font-medium text-[#6EE7B7]">
+                        <span className="inline-flex items-center gap-0.5 rounded border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-xs font-medium text-[#6EE7B7]">
                           <CheckCircle2 className="h-3 w-3" />
                           生效中
                         </span>
@@ -453,7 +461,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleActivate(ver)}
-                          className="rounded border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-2 py-0.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-50"
+                          className="rounded border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2 py-0.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/25 disabled:opacity-50"
                         >
                           {busy ? '处理中…' : '设为生效'}
                         </button>
