@@ -309,14 +309,14 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Reading / Source Switch */}
-            <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#0b0c10] p-0.5">
+            <div className="inline-flex rounded-full border border-white/[0.1] bg-[#090a0f] p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('reading')}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                  'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition active:scale-95',
                   viewMode === 'reading'
-                    ? 'bg-[#e2b354]/20 text-[#edd08a]'
+                    ? 'bg-[#e2b354]/20 text-[#fff0c2] ring-1 ring-[#e2b354]/40'
                     : 'text-zinc-400 hover:text-white'
                 )}
               >
@@ -327,9 +327,9 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                 type="button"
                 onClick={() => setViewMode('source')}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition',
+                  'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition active:scale-95',
                   viewMode === 'source'
-                    ? 'bg-[#e2b354]/20 text-[#edd08a]'
+                    ? 'bg-[#e2b354]/20 text-[#fff0c2] ring-1 ring-[#e2b354]/40'
                     : 'text-zinc-400 hover:text-white'
                 )}
               >
@@ -396,10 +396,10 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                       )
                     }
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition',
+                      'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-[0.97]',
                       !hasScript || qaVerdict === 'fail' || (scriptReport !== null && !scriptReport.passed)
-                        ? 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
-                        : 'border border-sky-500/35 bg-sky-500/15 font-medium text-sky-300 hover:bg-sky-500/25'
+                        ? 'hub-cta-gold bg-gradient-to-r from-[#e2b354] via-[#f2d388] to-[#d9a23e] text-[#090a0d] shadow-[0_8px_20px_-8px_rgba(226,179,84,0.7)] hover:brightness-110'
+                        : 'border border-sky-500/35 bg-sky-500/15 font-medium text-sky-200 hover:bg-sky-500/25'
                     )}
                   >
                     <Wand2 className="h-3.5 w-3.5" />

@@ -2928,11 +2928,29 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     return null;
   };
 
+  const drawerAccentHex = useMemo(() => {
+    if (selectedNodeId === BEAT_NODE_ID) return '#E2B354';
+    if (selectedNodeId === SCRIPT_QA_NODE_ID) return '#A855F7';
+    if (selectedNodeId?.startsWith('shot:')) return '#38BDF8';
+    if (selectedNodeId?.startsWith('prompt:')) return '#F59E0B';
+    if (selectedNodeId?.startsWith('video:')) return '#34D399';
+    if (selectedNodeId === ARCHIVE_NODE_ID) return '#2DD4BF';
+    return '#E2B354';
+  }, [selectedNodeId]);
+
   return (
-    <aside className="absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.08] bg-[#0d0e13] shadow-2xl sm:relative sm:w-[400px] sm:shadow-none xl:w-[420px]">
+    <aside className="studio-drawer-shell absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.09] sm:relative sm:w-[410px] xl:w-[432px]">
+      {/* Subtle stage-colored ambient top accent glow */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-[2px] opacity-85 transition-all duration-300"
+        style={{
+          background: `linear-gradient(90deg, transparent 0%, ${drawerAccentHex} 50%, transparent 100%)`,
+        }}
+      />
+
       {/* Drawer Header Tabs */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/[0.08] px-3">
-        <div className="flex items-center gap-1">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0a0b10]/70 px-3 backdrop-blur-xl">
+        <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#07080c]/85 p-0.5">
           {(
             [
               { id: 'node', label: '当前节点', Icon: Layers },
@@ -2945,13 +2963,13 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               type="button"
               onClick={() => onTabChange(id)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition active:scale-[0.97]',
                 tab === id
-                  ? 'bg-[#e2b354]/15 text-[#edd08a]'
-                  : 'text-zinc-300 hover:text-white'
+                  ? 'bg-gradient-to-r from-[#e2b354]/25 to-[#e2b354]/15 text-[#fff0c2] ring-1 ring-[#e2b354]/45'
+                  : 'text-zinc-300 hover:bg-white/[0.05] hover:text-white'
               )}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className={cn('h-3.5 w-3.5', tab === id ? 'text-[#e2b354]' : 'text-zinc-400')} />
               <span>{label}</span>
               {id === 'ai' && effectiveStreaming && (
                 <span className="h-2 w-2 animate-pulse rounded-full bg-[#e2b354]" />
@@ -2963,10 +2981,10 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+          className="rounded-full border border-white/[0.1] bg-white/[0.04] p-1.5 text-zinc-400 transition hover:border-white/[0.22] hover:bg-white/[0.1] hover:text-white active:scale-95"
           title="收起检视面板"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
 

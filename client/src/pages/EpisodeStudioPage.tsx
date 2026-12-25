@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clapperboard,
   FileCheck2,
   GitBranch,
   Lock,
@@ -1411,29 +1412,39 @@ export const EpisodeStudioPage: React.FC = () => {
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
-      {/* Top 56px Cinema Header */}
-      <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0b0c10]/95 px-3 backdrop-blur-md sm:px-5">
+      <div className="film-grain" />
+
+      {/* Top 56px Director's Mastering Console Header */}
+      <header className="relative z-40 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-gradient-to-b from-[#10121a]/95 to-[#090a0f]/95 px-3 shadow-[0_10px_30px_-16px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:px-5">
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px opacity-75"
+          style={{
+            background:
+              'linear-gradient(90deg, transparent 0%, rgba(226,179,84,0.35) 28%, rgba(255,244,209,0.45) 50%, rgba(56,189,248,0.3) 72%, transparent 100%)',
+          }}
+        />
         {/* Left: Back + Project / Episode Switcher */}
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={handleNavigateBack}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.04] text-zinc-200 transition hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white"
+            className="group inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.05] text-zinc-200 transition hover:border-[#e2b354]/50 hover:bg-white/[0.1] hover:text-white active:scale-95"
             title="返回剧目主殿"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5" />
           </button>
 
-          <div className="relative flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="hidden max-w-[140px] truncate font-semibold text-zinc-300 md:inline">
-              {project?.name ?? projectId}
+          <div className="relative flex min-w-0 items-center gap-2 text-xs">
+            <span className="hidden max-w-[150px] items-center gap-1.5 truncate font-display text-[13px] font-semibold tracking-[0.04em] text-zinc-200 md:inline-flex">
+              <Clapperboard className="h-3.5 w-3.5 shrink-0 text-[#e2b354]" />
+              <span className="truncate">{project?.name ?? projectId}</span>
             </span>
             <span className="hidden text-zinc-600 md:inline">/</span>
             <button
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
               title={currentEpisodeLabel}
-              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1 font-medium text-zinc-100 transition hover:bg-white/[0.09] xl:max-w-[300px]"
+              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#0e1017]/90 px-3 py-1 font-medium text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-[#e2b354]/45 hover:bg-white/[0.09] xl:max-w-[300px]"
             >
               <span className="truncate font-mono text-xs tabular-nums">
                 {currentEpisodeLabel}
@@ -1546,14 +1557,14 @@ export const EpisodeStudioPage: React.FC = () => {
         </div>
 
         {/* Center: 2 Core Main Views Switcher */}
-        <nav className="flex shrink-0 items-center rounded-xl border border-white/[0.08] bg-[#13151c] p-1">
+        <nav className="flex shrink-0 items-center rounded-full border border-white/[0.1] bg-[#0a0b10]/90 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <button
             type="button"
             onClick={() => setViewMode('canvas')}
             className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+              'flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition active:scale-[0.97]',
               viewMode === 'canvas'
-                ? 'bg-[#e2b354] text-[#090a0d] shadow-sm'
+                ? 'bg-gradient-to-r from-[#e2b354] via-[#f2d388] to-[#d9a23e] text-[#090a0d] shadow-[0_6px_18px_-6px_rgba(226,179,84,0.7)]'
                 : 'text-zinc-300 hover:text-white'
             )}
           >
@@ -1564,9 +1575,9 @@ export const EpisodeStudioPage: React.FC = () => {
             type="button"
             onClick={() => setViewMode('script-qa')}
             className={cn(
-              'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+              'flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition active:scale-[0.97]',
               viewMode === 'script-qa'
-                ? 'bg-[#e2b354] text-[#090a0d] shadow-sm'
+                ? 'bg-gradient-to-r from-[#e2b354] via-[#f2d388] to-[#d9a23e] text-[#090a0d] shadow-[0_6px_18px_-6px_rgba(226,179,84,0.7)]'
                 : 'text-zinc-300 hover:text-white'
             )}
           >
@@ -1594,17 +1605,18 @@ export const EpisodeStudioPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setAgentConfigOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
+            className="group inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-[#e2b354]/45 hover:bg-white/[0.1] hover:text-white active:scale-[0.97]"
             title="AI 引擎自动配置"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[#edd08a]" />
+            <Sparkles className="h-3.5 w-3.5 text-[#edd08a] transition duration-300 group-hover:rotate-12" />
             <span className="hidden sm:inline">AI</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
           </button>
 
           <button
             type="button"
             onClick={() => setRulesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.09] hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-white/[0.26] hover:bg-white/[0.1] hover:text-white active:scale-[0.97]"
           >
             <BookOpen className="h-3.5 w-3.5 text-zinc-300" />
             <span className="hidden sm:inline">规则库</span>
@@ -1621,12 +1633,12 @@ export const EpisodeStudioPage: React.FC = () => {
               }
             }}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition',
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-[0.97]',
               anyLiveStreaming
-                ? 'border-[#e2b354]/55 bg-[#e2b354]/15 text-[#edd08a]'
+                ? 'border-[#e2b354]/60 bg-[#e2b354]/15 text-[#f6dfa2] shadow-[0_0_18px_-6px_rgba(226,179,84,0.55)]'
                 : viewMode === 'canvas' && inspectorOpen
                 ? 'border-[#e2b354]/45 bg-[#e2b354]/10 text-[#edd08a]'
-                : 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-white'
+                : 'border-white/[0.14] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] hover:text-white'
             )}
           >
             <PanelRight className="h-3.5 w-3.5" />

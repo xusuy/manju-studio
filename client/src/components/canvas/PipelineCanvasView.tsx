@@ -718,13 +718,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Sub-toolbar: 5-Stage Quick Jump + Zoom + AI Status */}
-      <div className="z-20 flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.06] bg-[#0b0c10]/90 px-3 sm:px-5 no-scrollbar">
+      <div className="z-20 flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.07] bg-[#0a0b10]/90 px-3 backdrop-blur-xl sm:px-5 no-scrollbar">
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="mr-1 hidden text-xs text-zinc-400 sm:inline">快速定位:</span>
+          <span className="mr-1 hidden font-mono text-xs uppercase tracking-[0.12em] text-zinc-400 sm:inline">
+            STAGE:
+          </span>
           <button
             type="button"
             onClick={() => focusColumn(0)}
-            className="rounded-md border border-[#e2b354]/30 bg-[#e2b354]/15 px-2.5 py-1 text-xs font-medium text-[#e2b354] transition hover:bg-[#e2b354]/25"
+            className="rounded-full border border-[#e2b354]/35 bg-[#e2b354]/15 px-3 py-1 text-xs font-medium text-[#f6dfa2] transition hover:border-[#e2b354]/65 hover:bg-[#e2b354]/25 active:scale-95"
           >
             01 节拍
           </button>
@@ -732,7 +734,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(1)}
-            className="rounded-md border border-purple-500/30 bg-purple-500/15 px-2.5 py-1 text-xs font-medium text-purple-300 transition hover:bg-purple-500/25"
+            className="rounded-full border border-purple-500/35 bg-purple-500/15 px-3 py-1 text-xs font-medium text-purple-200 transition hover:border-purple-400/65 hover:bg-purple-500/25 active:scale-95"
           >
             02 剧本×质检
           </button>
@@ -740,7 +742,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(2)}
-            className="rounded-md border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
+            className="rounded-full border border-sky-500/35 bg-sky-500/15 px-3 py-1 text-xs font-medium text-sky-200 transition hover:border-sky-400/65 hover:bg-sky-500/25 active:scale-95"
           >
             03 分镜拆解
           </button>
@@ -748,7 +750,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(3)}
-            className="rounded-md border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-500/25"
+            className="rounded-full border border-amber-500/35 bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-200 transition hover:border-amber-400/65 hover:bg-amber-500/25 active:scale-95"
           >
             04 提示词→AI视频
           </button>
@@ -756,7 +758,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           <button
             type="button"
             onClick={() => focusColumn(5)}
-            className="rounded-md border border-teal-500/30 bg-teal-500/15 px-2.5 py-1 text-xs font-medium text-teal-300 transition hover:bg-teal-500/25"
+            className="rounded-full border border-teal-500/35 bg-teal-500/15 px-3 py-1 text-xs font-medium text-teal-200 transition hover:border-teal-400/65 hover:bg-teal-500/25 active:scale-95"
           >
             05 后期剪辑与成片
           </button>
@@ -890,8 +892,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   d={w.d}
                   fill="none"
                   stroke={w.executing ? '#e2b354' : w.color}
-                  strokeOpacity={w.executing ? 0.96 : w.active ? 0.92 : w.dimmed ? 0.08 : 0.18}
-                  strokeWidth={w.executing ? 2.8 : w.active ? 2.5 : 1.5}
+                  strokeOpacity={w.executing ? 0.98 : w.active ? 0.94 : w.dimmed ? 0.08 : 0.25}
+                  strokeWidth={w.executing ? 3 : w.active ? 2.6 : 1.6}
                   strokeLinecap="round"
                   className={w.executing ? 'wire-executing' : w.active ? 'wire-active' : undefined}
                 />
@@ -905,15 +907,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
           >
             {/* Col 0: Beat */}
             <div ref={setColRef(0)} className="space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-[#e2b354]/25 px-1 pb-2">
+              <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[#e2b354]/20 font-mono text-xs font-bold text-[#e2b354]">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md border border-[#e2b354]/40 bg-[#e2b354]/20 font-mono text-xs font-bold text-[#f6dfa2]">
                     01
                   </span>
-                  <span className="text-xs font-semibold text-zinc-100">节拍策划</span>
+                  <span className="text-xs font-semibold tracking-[0.02em] text-white">节拍策划</span>
                 </div>
                 {renderColumnExecutingPill(0) ?? (
-                  <span className="rounded bg-[#e2b354]/15 px-1.5 py-0.5 text-xs text-[#e2b354]">
+                  <span className="rounded-full bg-[#e2b354]/15 px-2 py-0.5 text-xs text-[#f6dfa2]">
                     AI生成+拍板
                   </span>
                 )}
@@ -963,15 +965,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 1: Script x QA Fusion */}
             <div ref={setColRef(1)} className="space-y-4">
-              <div className="flex items-center justify-between gap-2 border-b border-purple-500/25 px-1 pb-2">
+              <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-purple-500/20 font-mono text-xs font-bold text-purple-300">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md border border-purple-400/40 bg-purple-500/20 font-mono text-xs font-bold text-purple-200">
                     02
                   </span>
-                  <span className="text-xs font-semibold text-zinc-100">剧本×独立质检</span>
+                  <span className="text-xs font-semibold tracking-[0.02em] text-white">剧本×独立质检</span>
                 </div>
                 {renderColumnExecutingPill(1) ?? (
-                  <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-xs text-purple-300">
+                  <span className="rounded-full bg-purple-500/15 px-2 py-0.5 text-xs text-purple-200">
                     编审分离
                   </span>
                 )}
@@ -1081,21 +1083,21 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 2: Storyboard Shots */}
             <div ref={setColRef(2)} className="space-y-3.5">
-              <div className="flex items-center justify-between gap-2 border-b border-sky-500/25 px-1 pb-2">
+              <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sky-500/20 font-mono text-xs font-bold text-sky-300">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/20 font-mono text-xs font-bold text-sky-200">
                     03
                   </span>
-                  <span className="text-xs font-semibold text-zinc-100">AI 分镜拆解</span>
+                  <span className="text-xs font-semibold tracking-[0.02em] text-white">AI 分镜拆解</span>
                 </div>
                 {renderColumnExecutingPill(2) ?? (
                   <div className="flex items-center gap-1.5">
                     {missingAssetCount > 0 && (
-                      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-xs text-amber-200">
                         缺 {missingAssetCount} 图
                       </span>
                     )}
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-300">
+                    <span className="rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-xs text-sky-200">
                       {shots.length} 镜
                     </span>
                   </div>
@@ -1215,15 +1217,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 3: HappyWan Prompts */}
             <div ref={setColRef(3)} className="space-y-5">
-              <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 px-1 pb-2">
+              <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-amber-500/20 font-mono text-xs font-bold text-amber-300">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md border border-amber-400/40 bg-amber-500/20 font-mono text-xs font-bold text-amber-200">
                     04A
                   </span>
-                  <span className="text-xs font-semibold text-zinc-100">视频提示词编译</span>
+                  <span className="text-xs font-semibold tracking-[0.02em] text-white">视频提示词编译</span>
                 </div>
                 {renderColumnExecutingPill(3) ?? (
-                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs text-amber-300">
+                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-xs text-amber-200">
                     {happywanReport
                       ? `${happywanReport.gates.filter((g) => g.status === 'pass').length}/8 门禁`
                       : '8项门禁'}
@@ -1358,12 +1360,12 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
             {/* Col 4: AI Video Clips */}
             <div ref={setColRef(4)} className="space-y-5">
-              <div className="flex items-center justify-between gap-2 border-b border-emerald-500/30 px-1 pb-2">
+              <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/20 font-mono text-xs font-bold text-emerald-300">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-md border border-emerald-400/40 bg-emerald-500/20 font-mono text-xs font-bold text-emerald-200">
                     04B
                   </span>
-                  <span className="text-xs font-semibold text-zinc-100">AI 视频成片</span>
+                  <span className="text-xs font-semibold tracking-[0.02em] text-white">AI 视频成片</span>
                 </div>
                 {renderColumnExecutingPill(4) ?? (() => {
                   const seedTasks = videoTasks.filter((t) => Boolean(parseVoiceSeedChar(t.shots)));
@@ -1371,7 +1373,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   const mainDone = mainTasks.filter((t) => Boolean(t.videoUrl)).length;
                   const seedDone = seedTasks.filter((t) => Boolean(t.videoUrl)).length;
                   return (
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-xs text-emerald-200">
                       {seedTasks.length > 0
                         ? `正片 ${mainDone}/${mainTasks.length} · 定音 ${seedDone}/${seedTasks.length}`
                         : `${mainDone}/${mainTasks.length} 已生成`}
@@ -1528,15 +1530,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 const badgeText = film ? '已出成片' : pe?.draftReady ? '草稿就绪' : '剪映精剪';
                 return (
                   <>
-                    <div className="flex items-center justify-between gap-2 border-b border-teal-500/30 px-1 pb-2">
+                    <div className="studio-column-header flex items-center justify-between gap-2 px-3 py-2.5">
                       <div className="flex items-center gap-2">
-                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-teal-500/20 font-mono text-xs font-bold text-teal-300">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-md border border-teal-400/40 bg-teal-500/20 font-mono text-xs font-bold text-teal-200">
                           05
                         </span>
-                        <span className="text-xs font-semibold text-zinc-100">后期剪辑与成片</span>
+                        <span className="text-xs font-semibold tracking-[0.02em] text-white">后期剪辑与成片</span>
                       </div>
                       {renderColumnExecutingPill(5) ?? (
-                        <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-xs text-teal-300">
+                        <span className="rounded-full bg-teal-500/15 px-2 py-0.5 text-xs text-teal-200">
                           {badgeText}
                         </span>
                       )}
@@ -1689,7 +1691,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
 
       {/* Floating Bottom Lineage Breadcrumb Bar (pinned outside horizontal scroll viewport) */}
       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
-        <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-2xl border border-[#e2b354]/40 bg-[#11131a]/95 px-4 py-2 shadow-2xl shadow-black/70 backdrop-blur-xl">
+        <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-2xl border border-[#e2b354]/40 bg-[#0d0f17]/95 px-4 py-2.5 shadow-[0_22px_50px_-14px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,244,209,0.16)] backdrop-blur-2xl">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-zinc-300">
               <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[#e2b354]">
                 <Radar className="h-3.5 w-3.5" />
