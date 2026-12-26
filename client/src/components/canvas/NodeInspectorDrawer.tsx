@@ -2575,7 +2575,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 : !hasAnyVideoClips
                 ? '请先在 04B 生成视频底片'
                 : pe?.draftReady
-                ? '重新预装剪映草稿（自动递增 _v2，不覆盖）'
+                ? '重新预装剪映草稿（直接覆盖最新版）'
                 : 'AI 生成剪映专业版多轨草稿'}
             </button>
 
