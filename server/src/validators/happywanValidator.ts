@@ -119,7 +119,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     })) fail(5,prefix+'检查干声、音色绑定和沉默角色');
     const props = referenced.flatMap(s => s.assetRefs).filter(r => /^道具\d/.test(r) &&
       !assets.some(a => a.name.startsWith(r+'_') && a.name.includes('绿幕')));
-    const people = new Set(uploads.filter(a => a.fileName.startsWith('角色')).map(a=>a.fileName.split('_')[1])).size;
+    const people = new Set(uploads.filter(a => /^(?:角色|客串)/.test(a.fileName)).map(a=>a.fileName.split('_')[1])).size;
     if (props.some(r => !uploads.some(a => a.fileName.startsWith(r+'_'))) ||
         (people > 1 && (!/左/.test(design) || !/右/.test(design) || (voices.length < people && !/闭口|沉默/.test(design)))) ||
         (/账单|半屏/.test(prompt) && routeA && !/左[\s\S]*右[\s\S]*留白/.test(design)))

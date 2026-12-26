@@ -4,7 +4,7 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
   const shots: StoryboardValidationReport['shots'] = [];
   const issues: ValidationIssue[] = [];
   const tierSummary = {S:0, A:0, B:0, other:0};
-  const assetCode = /(?:场景|角色|道具UI_|道具)\d+[A-Z]?/g;
+  const assetCode = /(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?/g;
   const index = new Set(JSON.stringify(ledger.已建视觉资产编号索引 ?? {}).match(assetCode));
   for (const [i, row] of content.split(/\r?\n/).entries()) {
     if (!/^\s*\|/.test(row)) continue;
@@ -18,7 +18,7 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
     const resolvedAssets = assetRefs.map(ref => {
       const matches = assets.filter(a => a.name.startsWith(ref+'_'));
       const file = matches.find(a => a.category === 'character_front') ?? matches[0];
-      const registered = index.has(ref);
+      const registered = index.has(ref) || (ref.startsWith('客串') && !!file);
       if (!file || !registered) issues.push({severity:'warn', rule:'ASSET',lineNo:i+1,
         message:shotNo+' '+ref+(!file ? ' 缺少文件':' 未登记')});
       return {ref, name:file?.name, url:file?.url, registered, existsOnDisk:!!file};

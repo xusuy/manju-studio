@@ -92,11 +92,15 @@ it('审核结论不从正文推断，拒绝多条相互冲突的结论',()=>{
   expect(qaConclusion('- **审核结论**：FAIL\n- **审核结论**：PASS')).toBeUndefined();
 });
 
-it('分镜缺动作、资产缺失与账本登记分别展示',()=>{
+it('分镜缺动作、资产缺失与账本登记分别展示，客串角色存在磁盘文件即放行',()=>{
   const board = validateStoryboard('| 镜01 | 00:00—00:05 | 5s | 近景 | 角色01 | | 无 | 无 | S |',[],
     {已建视觉资产编号索引:{角色:['角色01·甲']}});
   expect(board.passed).toBe(false);
   expect(board.shots[0].resolvedAssets[0]).toMatchObject({registered:true,existsOnDisk:false});
+  const guest = {id:'g1',name:'客串01_小混混_正面定妆.png',relPath:'客串01_小混混_正面定妆.png',category:'guest' as const,url:'/g1',size:1,mtime:'',ext:'.png'};
+  const guestBoard = validateStoryboard('| 镜01 | 00:00—00:05 | 5s | 近景 | 客串01 | 踹门叫嚣 | 无 | 无 | A |',[guest],{});
+  expect(guestBoard.shots[0].resolvedAssets[0]).toMatchObject({ref:'客串01',registered:true,existsOnDisk:true});
+  expect(guestBoard.issues.filter(i=>i.rule==='ASSET')).toEqual([]);
 });
 
 it('缺图独立判错，明确开启混响与零混响区别处理',()=>{
