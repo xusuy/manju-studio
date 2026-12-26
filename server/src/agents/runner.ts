@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { mediaTarget, commitGeneratedVersion } from '../domain/mediaVersions.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
 import { confirmHappywanTask, runHappywanTask, saveHappywanJob } from './happywanRunner.js';
@@ -170,11 +171,10 @@ export class Runner {
         '你是漫剧后期导剪与剪映草稿预装引擎（具备原生音视频理解能力）。目标：亲眼看画面、亲耳听每条 AI 底片的原生音轨，帮后期剪辑师在剪映专业版中生成「纯净未切主轨 + 精修透明全息 UI 合成卡 + 全时长 BGM 配乐规划轨 + 精简必补音效规划轨（彻底过滤原片自带音效）」，绝不越权乱切视频、绝不混入旧版本废片、绝不生成粗糙字幕。',
         `工作目录：${projectAbs}`,
         `当前集：${seasonId} ${episodeId}（${episodeKey}），构建模式：${postEditMode === 'rough_only' ? 'rough_only（仅纯净未切主轨+隐藏规划轨）' : 'full（纯净主轨+精修全息UI卡+全时长BGM规划轨+必补音效规划轨+库音自动铺轨）'}`,
-        '请按以下 4 步顺序执行：',
+        '请按以下 3 步顺序执行：',
         `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}" --skip-asr，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条当前生效主视频底片的实测时长、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
         '2) 对本集每一条生效主视频底片调用内置 video_understanding（先 get_metadata 再 video_view，务必传入 modalities: ["frames", "audio"]），亲眼核对动作落点与避脸空域、亲耳听出 AI 原片已经自带了哪些环境/动作音效及每句台词的真实起止秒数。',
-        `3) 结合亲耳听音看画的结果、已挂载定稿剧本/分镜表/提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}。硬规范：① mainClips 只列当前生效主视频与 SKIP 黑屏，一刀不切、严禁挂载 .versions 备选轨；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 使用 cardSpec（scroll_debt / warning_modal / ad_popup / pink_bill / watermark）由工具合成 2x 精修透明 RGBA 卡并避开画面实测人脸空域、配剪映进出场动画；④ nativeAudioAudit 逐任务记录你亲耳听出的原片自带音效与台词区间，标明哪些原声保留不动；⑤ bgmArcs 按真实完整起止时长（startSec→endSec）输出全集配乐情绪段落（mode:"music" 含 mood/title/entryExit/volumeHint/assetStem/jianyingKeyword/dialogueDuckRanges；喜剧冷场或真空死寂段显式用 mode:"silence" 标明禁铺BGM）；⑥ cueMarkers 严控数量，只放亲耳听完确认缺失或偏弱的 🔴 必补招牌音效/UI音/混响切断/死寂切点（标明 priority:"must"|"optional" 与 volumeHint），严禁把原片已自带的风雷/环境/普通动作声塞进轨道！`,
-        `4) 在项目根目录运行：python 工具/剪映草稿构建工具.py build "${postEditPlanRel}" --mode ${postEditMode}，自动生成并注册剪映专业版 6 轨草稿与《${episodeId}_导剪操作单.json》（${postEditCueRel}）。`,
+        `3) 结合亲耳听音看画的结果、已挂载定稿剧本/分镜表/提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（写完即可结束，片场宿主机后端会自动执行 剪映草稿构建工具.py build 将草稿注册到剪映专业版草稿箱，无需在沙箱内跨盘写入剪映目录）。硬规范：① mainClips 只列当前生效主视频与 SKIP 黑屏，一刀不切、严禁挂载 .versions 备选轨；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 使用 cardSpec（scroll_debt / warning_modal / ad_popup / pink_bill / watermark）由工具合成 2x 精修透明 RGBA 卡并避开画面实测人脸空域、配剪映进出场动画；④ nativeAudioAudit 逐任务记录你亲耳听出的原片自带音效与台词区间，标明哪些原声保留不动；⑤ bgmArcs 按真实完整起止时长（startSec→endSec）输出全集配乐情绪段落（mode:"music" 含 mood/title/entryExit/volumeHint/assetStem/jianyingKeyword/dialogueDuckRanges；喜剧冷场或真空死寂段显式用 mode:"silence" 标明禁铺BGM）；⑥ cueMarkers 严控数量，只放亲耳听完确认缺失或偏弱的 🔴 必补招牌音效/UI音/混响切断/死寂切点（标明 priority:"must"|"optional" 与 volumeHint），严禁把原片已自带的风雷/环境/普通动作声塞进轨道！`,
         '硬铁律：严禁修改 规则库/ 与 AGENTS.md；禁止删除或覆盖已有剪映草稿（脚本会自动递增 _v2/_v3）；禁止修改剧本/分镜/提示词文档。',
         ...files,
         ...plan.extraNotes,
@@ -315,11 +315,25 @@ export class Runner {
         record.generatedAssets = generated;
         if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
       }
-      if (postEdit && !abort.signal.aborted && !result.error && result.exitCode===0) {
+      if (postEdit && mode==='cli' && !abort.signal.aborted && !result.error && result.exitCode===0) {
+        const planPath = resolveSafeProjectPath(ep.root, postEditPlanRel);
+        const builderPath = resolveSafeProjectPath(ep.root, '工具/剪映草稿构建工具.py');
         const cuePath = resolveSafeProjectPath(ep.root, postEditCueRel);
-        if (!fs.existsSync(cuePath)) {
+        if (fs.existsSync(planPath) && fs.existsSync(builderPath)) {
+          progress('validating',94,'正在向剪映专业版草稿箱注册多轨工程','宿主机执行剪映草稿构建工具（自动递增版本，绝不覆盖手修草稿）');
+          const built = spawnSync('python',[builderPath,'build',planPath,'--mode',postEditMode],{
+            cwd:ep.root,encoding:'utf8',windowsHide:true,timeout:120000,
+            env:{...process.env,PYTHONIOENCODING:'utf-8'},
+          });
+          if (built.stdout) output('stdout',built.stdout);
+          if (built.stderr) output('stderr',built.stderr);
+          if (built.status !== 0) {
+            result.error = `剪映草稿构建失败（退出码 ${built.status}）：${(built.stderr || built.stdout || '').trim().slice(-240)}`;
+          }
+        }
+        if (!result.error && !fs.existsSync(cuePath)) {
           result.error = `后期剪辑已结束但未生成导剪操作单（${postEditCueRel}）`+(stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
-        } else {
+        } else if (!result.error) {
           try {
             const parsed = JSON.parse(fs.readFileSync(cuePath, 'utf8').replace(/^\uFEFF/, ''));
             if (!parsed?.draftName) result.error = '导剪操作单缺少 draftName 字段';
