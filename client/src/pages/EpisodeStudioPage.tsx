@@ -1046,12 +1046,86 @@ export const EpisodeStudioPage: React.FC = () => {
               return;
             }
 
-            if (finishedKind === 'post_edit') {
+            if (finishedStep === 5 && finishedKind === 'general') {
+              void (async () => {
+                try {
+                  const latestEp = await api.getEpisode(projectId, seasonId, episodeId);
+                  const s5 = latestEp.steps.find((s) => s.step === 5);
+                  const s6 = latestEp.steps.find((s) => s.step === 6);
+                  if (
+                    initialRun.mode === 'cli' &&
+                    s5?.status === 'completed' &&
+                    s6 &&
+                    s6.status !== 'completed' &&
+                    s6.status !== 'locked'
+                  ) {
+                    pushToast({
+                      tone: 'success',
+                      title: '视频提示词编译通过，正在后台自动回写定稿账本',
+                      description: '不阻塞视频生成，您可直接提交 04B 视频任务。',
+                    });
+                    await startAiRunRef.current?.({
+                      step: 6,
+                      taskKind: 'general',
+                      dryRun: false,
+                      keepChain: true,
+                    });
+                    return;
+                  }
+                } catch {
+                  // ignore auto-chain fallback
+                }
+                pushToast({
+                  tone: 'success',
+                  title: '视频提示词编译完成',
+                  description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                });
+              })();
+              return;
+            }
+
+            if (finishedStep === 6 && finishedKind === 'general') {
               pushToast({
                 tone: 'success',
-                title: '剪映多轨草稿已预装完成',
-                description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 可直接打开剪映专业版与右侧操作单`,
+                title: '定稿账本已由 AI 自动回写完成',
+                description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 本集进度已更新并解锁下一集`,
               });
+              return;
+            }
+
+            if (finishedKind === 'post_edit') {
+              void (async () => {
+                try {
+                  const latestEp = await api.getEpisode(projectId, seasonId, episodeId);
+                  const s6 = latestEp.steps.find((s) => s.step === 6);
+                  if (
+                    initialRun.mode === 'cli' &&
+                    s6 &&
+                    s6.status !== 'completed' &&
+                    s6.status !== 'locked'
+                  ) {
+                    pushToast({
+                      tone: 'success',
+                      title: '剪映多轨草稿已预装，正在自动回写定稿账本',
+                      description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 账本写完将自动标为完结`,
+                    });
+                    await startAiRunRef.current?.({
+                      step: 6,
+                      taskKind: 'general',
+                      dryRun: false,
+                      keepChain: true,
+                    });
+                    return;
+                  }
+                } catch {
+                  // ignore auto-chain fallback
+                }
+                pushToast({
+                  tone: 'success',
+                  title: '剪映多轨草稿已预装完成',
+                  description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 可直接打开剪映专业版与右侧操作单`,
+                });
+              })();
               return;
             }
 
@@ -1547,7 +1621,7 @@ export const EpisodeStudioPage: React.FC = () => {
                             >
                               <span className="truncate">{rowLabel}</span>
                               <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-                                {ep.completedSteps}/7
+                                {ep.completedSteps}/{ep.totalSteps}
                               </span>
                             </button>
                           );

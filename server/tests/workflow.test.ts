@@ -665,3 +665,43 @@ it('图库优先本季和共享场景，再用正面定妆图补足四张，排�
   expect(data.coverGallery.map((url:string)=>decodeURIComponent(url).split('/').at(-1)))
     .toEqual(['本季.JPG','共享.webp','02正面.png','03正面.jpeg']);
 });
+
+it('总步数按 6 步核心生产流程统计，Step 6 AI 回写有效账本后自动确认完成',async()=>{
+  const id = '自动账本';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const epUrl = episode.replace(base,projectUrl);
+  const epDir = path.join(root,id,dir);
+  fs.writeFileSync(path.join(epDir,'第01集_节拍表.md'),'# 第01集节拍');
+  await api.post(epUrl+'/gates/approve-beat').send({approved:true}).expect(200);
+  fs.writeFileSync(path.join(epDir,'第01集_剧本.md'),'## 二、正文\n### 【第1拍】00:00—01:30\n**甲**（说）：“核实身份，按规清算。”');
+  await api.patch(epUrl+'/settings').send({rhythmMode:'continuity'}).expect(200);
+  fs.writeFileSync(path.join(epDir,'第01集_质检报告.md'),'- **审核结论**：PASS');
+  fs.writeFileSync(path.join(epDir,'第01集_分镜表.md'),'| 镜01 | 00:00—01:30 | 90s | 中景 | 场景01 | 人物出场 | 无 | 无 | A |');
+  fs.writeFileSync(path.join(root,id,'共享资产库/03_常驻场景母图/场景01_测试.png'),'');
+  fs.writeFileSync(path.join(epDir,'第01集_HappyWan提示词.md'),
+    '### 任务 01｜对应镜号：[镜01]\n自定义时长 10 秒 分辨率 720P 音轨 开启\n- @图片1：场景01_测试.png\n'+
+    '```text\n【概要】\n测试\n【参考素材绑定】\n@图片1\n【整体设定】\n3D国漫CG，非真人摄影，非2D，保留环境声。\n【分镜设计】\n甲说出：「核实身份，按规清算。」\n```');
+  const beforeProj = (await api.get(projectUrl).expect(200)).body.data;
+  expect(beforeProj.seasons[0].episodes[0]).toMatchObject({totalSteps:6,completedSteps:5});
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const node = {id:'ledger-node',name:'账本测试节点',runnerType:'node',role:'primary',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([node]));
+  const launch = vi.spyOn(adapter,'runCli').mockImplementation((epObj,_step,_id,_profile,_prompt,_output,validating)=>{
+    const ledgerFile = path.join(epObj.root,'状态库/06_实时状态账本.json');
+    const json = JSON.parse(fs.readFileSync(ledgerFile,'utf8'));
+    json.已完成集数 = 1;
+    fs.writeFileSync(ledgerFile,JSON.stringify(json,null,2));
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{launch.mockRestore();});
+  const start = await api.post(runs).send({projectId:id,seasonId,episodeId,step:6,mode:'cli',profileId:'ledger-node'}).expect(200);
+  const streamRes = await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200);
+  expect(events(streamRes.text).find(e=>e.type==='done')?.data.status).toBe('completed');
+  const afterProj = (await api.get(projectUrl).expect(200)).body.data;
+  expect(afterProj.seasons[0].episodes[0]).toMatchObject({totalSteps:6,completedSteps:6});
+  const afterEp = (await api.get(epUrl).expect(200)).body.data;
+  expect(afterEp.steps[5].status).toBe('completed');
+  expect(afterEp.canCreateNextEpisode).toBe(true);
+});

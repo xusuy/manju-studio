@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mediaTarget, commitGeneratedVersion } from '../domain/mediaVersions.js';
+import { readFile } from '../domain/files.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
 import { confirmHappywanTask, runHappywanTask, saveHappywanJob } from './happywanRunner.js';
 import { randomUUID } from 'node:crypto';
@@ -83,6 +84,7 @@ export class Runner {
     const {targetAssetRelPath,happywanTaskNo} = input;
     const video = taskKind==='video_gen';
     const postEdit = taskKind==='post_edit';
+    const ledgerSync = !video && !postEdit && taskKind==='general' && step===6;
     requireInput(targetAssetRelPath===undefined || (taskKind==='image_gen' && typeof targetAssetRelPath==='string' && targetAssetRelPath));
     requireInput(taskKind==='general' || taskKind==='image_gen' || video || postEdit,'任务类型不合法');
     requireInput(postEditMode==='full' || postEditMode==='rough_only','后期剪辑模式不合法');
@@ -91,10 +93,13 @@ export class Runner {
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
     const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
     if (video) {
-      if (epActive.some(r=>r.taskKind!=='video_gen'))
+      if (epActive.some(r=>r.taskKind!=='video_gen' && !(r.taskKind==='general' && r.step===6)))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集主流程任务运行中，请等待完成后再生成视频');
-      if (epActive.length >= 5)
+      if (epActive.filter(r=>r.taskKind==='video_gen').length >= 5)
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','当前已有 5 个视频任务并行生成中，请等待任一完成后再提交');
+    } else if (ledgerSync) {
+      if (epActive.some(r=>r.taskKind!=='video_gen'))
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
     } else if (epActive.length) {
       throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
     }
@@ -136,6 +141,9 @@ export class Runner {
         ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
         : '剧本格式要求：正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:20`、`0:20-0:45`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
+    const step6LedgerNote = ledgerSync
+      ? `定稿账本自动回写要求（当前完成集：${seasonId} ${episodeId}，第 ${ep.detail.episodeNumber} 集）：请阅读本集定稿剧本，直接用 write_file 原地更新以下三份文件，并在完成后立即结束：① 状态库/06_实时状态账本.json（必须为合法 UTF-8 JSON，保留原有完整结构与「角色状态账本」数组，同步本集角色欠款、身份/岗位、衣着与道具变更、更新「下集开场无缝衔接」「当前单元进度」「最近更新日期」，并将「已完成集数」更新为至少 ${ep.detail.episodeNumber}）；② ${ep.seasonDir}/07_本季单元点子池与暗线排期.md（更新本集所属弧线与单元状态）；③ PROGRESS.md（更新第 ${ep.detail.episodeNumber} 集进度行与最近更新时间）。严禁修改 规则库/ 与 AGENTS.md。`
+      : undefined;
     const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp']);
     const snapshotImageAssets = (targetEp: ReturnType<typeof getEpisode>) => {
       const snap = new Map<string, { size: number; mtimeMs: number }>();
@@ -189,7 +197,7 @@ export class Runner {
       `工作目录：${projectAbs}`,
       '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
       '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
-      ...files,...plan.extraNotes,step2FormatNote,outputNote,userInstruction]).filter(Boolean).join('\n');
+      ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
     const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : undefined,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
@@ -240,6 +248,12 @@ export class Runner {
       if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
       const beforeImages = image ? snapshotImageAssets(ep) : undefined;
+      const ledgerRelPaths = ledgerSync
+        ? ['状态库/06_实时状态账本.json', `${ep.seasonDir}/07_本季单元点子池与暗线排期.md`, 'PROGRESS.md']
+        : undefined;
+      const beforeLedgerHashes = ledgerRelPaths
+        ? Object.fromEntries(ledgerRelPaths.map((rel) => [rel, readFile(ep.root, rel).sha256]))
+        : undefined;
       if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
       const cli = runCli(ep,step,runId,profile,prompt,output,validating);
       const details = postEdit
@@ -339,6 +353,37 @@ export class Runner {
             if (!parsed?.draftName) result.error = '导剪操作单缺少 draftName 字段';
           } catch {
             result.error = '导剪操作单 JSON 格式无效';
+          }
+        }
+      }
+      if (ledgerSync && mode==='cli' && !abort.signal.aborted && !result.error && result.exitCode===0) {
+        const ledgerAbs = resolveSafeProjectPath(ep.root, '状态库/06_实时状态账本.json');
+        let parsedLedger: Record<string, unknown> | null = null;
+        try {
+          const raw = fs.readFileSync(ledgerAbs, 'utf8').replace(/^\uFEFF/, '');
+          const obj = JSON.parse(raw);
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('账本根节点必须为 JSON 对象');
+          if ('角色状态账本' in obj && !Array.isArray(obj.角色状态账本)) throw new Error('角色状态账本必须为数组');
+          parsedLedger = obj as Record<string, unknown>;
+        } catch (err) {
+          result.error = '账本 JSON 校验未通过：' + (err instanceof Error ? err.message : String(err));
+        }
+        if (!result.error && ledgerRelPaths && beforeLedgerHashes) {
+          const anyChanged = ledgerRelPaths.some((rel) => readFile(ep.root, rel).sha256 !== beforeLedgerHashes[rel]);
+          const doneCount = Number(parsedLedger?.已完成集数 ?? 0);
+          if (!anyChanged && doneCount < ep.detail.episodeNumber) {
+            result.error = 'AI 已结束但未检测到三文件账本更新' + (stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
+          } else {
+            await withProjectLock(projectId, () => {
+              const locked = getEpisode(projectId, seasonId, episodeId);
+              locked.state.step6Committed = true;
+              (locked.state.history ??= []).push({
+                at: new Date().toISOString(),
+                action: 'auto-commit-ledger',
+                note: 'AI 自动回写定稿账本并自动确认完成',
+              });
+              recordStep(locked, 6);
+            });
           }
         }
       }

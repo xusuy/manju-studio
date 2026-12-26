@@ -255,9 +255,10 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       detail.steps = buildSteps(ep,run?.step);
       detail.canCreateNextEpisode = !detail.nextEpisodeId && detail.steps[5].status === 'completed';
       if (!detail.canCreateNextEpisode) detail.nextEpisodeBlockReason = detail.nextEpisodeId ? '下一集已存在' : '请先确认账本与进度回写';
-      season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,totalSteps:detail.steps.length,
-        completedSteps:detail.steps.filter(s=>s.status==='completed').length,
-        currentStep:detail.steps.find(s=>s.status!=='completed')?.step ?? 7,stepStatuses:detail.steps.map(s=>s.status),hasVideoClip:!!videoClips.length});
+      const coreSteps = detail.steps.slice(0,6);
+      season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,totalSteps:coreSteps.length,
+        completedSteps:coreSteps.filter(s=>s.status==='completed').length,
+        currentStep:coreSteps.find(s=>s.status!=='completed')?.step ?? 6,stepStatuses:detail.steps.map(s=>s.status),hasVideoClip:!!videoClips.length});
     }
   }
   seasons.sort((a,b)=>a.seasonNumber-b.seasonNumber);

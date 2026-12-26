@@ -1701,28 +1701,28 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                         <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2">
                           <span className="inline-flex items-center gap-1 text-zinc-300">
                             <Archive className="h-3.5 w-3.5 text-teal-300" />
-                            定稿账本 &amp; 确权
+                            定稿账本回写
                           </span>
                           <span
                             className={cn(
                               'font-medium',
-                              step6?.status === 'completed' && episode.episodeArchiveDone
-                                ? 'text-[#6EE7B7]'
+                              liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general')
+                                ? 'text-sky-300'
                                 : step6?.status === 'completed'
-                                ? 'text-teal-300'
+                                ? 'text-[#6EE7B7]'
                                 : 'text-zinc-400'
                             )}
                           >
-                            {step6?.status === 'completed' && episode.episodeArchiveDone
-                              ? '已完结'
+                            {liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general')
+                              ? 'AI 自动回写中…'
                               : step6?.status === 'completed'
-                              ? '账本已回写'
-                              : '定稿后收尾'}
+                              ? '已自动回写 · 完结'
+                              : '待 AI 自动回写'}
                           </span>
                         </div>
                       </div>
 
-                      {(step6?.status === 'completed' || step7?.status === 'completed') && (
+                      {step6?.status === 'completed' && (
                         <div className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-2 text-xs text-[#6EE7B7]">
                           {episode.nextEpisodeId ? '下一集已就绪，点击右侧检视器前往' : '可开启下一集生产'}
                         </div>

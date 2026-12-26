@@ -3066,21 +3066,25 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               <div className="flex items-center gap-2">
                 <Archive className="h-4 w-4 text-teal-300" />
                 <span className="text-xs font-semibold text-zinc-100">
-                  ③ 定稿完结区（三文件账本 &amp; 红果确权）
+                  ③ 定稿账本自动回写与归档
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 <span
                   className={cn(
                     'text-xs font-medium',
-                    step6Done && step7Done
-                      ? 'text-[#6EE7B7]'
+                    liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general')
+                      ? 'text-sky-300'
                       : step6Done
-                      ? 'text-teal-300'
+                      ? 'text-[#6EE7B7]'
                       : 'text-zinc-400'
                   )}
                 >
-                  {step6Done && step7Done ? '已完结' : step6Done ? '账本已回写' : '待收尾'}
+                  {liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general')
+                    ? 'AI 回写中…'
+                    : step6Done
+                    ? '已完结'
+                    : '待回写'}
                 </span>
                 {wrapUpOpen ? (
                   <ChevronUp className="h-4 w-4 text-zinc-400" />
@@ -3110,9 +3114,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   <>
                     {/* Tri-file ledger sync */}
                     <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0c10] p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-zinc-100">三文件账本回写</span>
-                        {step6Done && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-zinc-100">三文件定稿账本</span>
+                        {step6Done ? (
                           <button
                             type="button"
                             disabled={markingStep === 6}
@@ -3121,31 +3125,52 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                           >
                             撤销完成
                           </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={markingStep === 6 || anyTriDirty}
+                            onClick={() => void handleMarkStep(6, true)}
+                            className="text-xs text-zinc-400 hover:text-zinc-200 disabled:opacity-45"
+                          >
+                            手动标记完成
+                          </button>
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={aiStreaming}
-                        onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
-                        className={cn(
-                          'flex w-full items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-medium transition disabled:opacity-50',
-                          step6Done
-                            ? 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-200'
-                            : 'border-sky-500/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/20'
-                        )}
-                      >
-                        {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
-                        {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit'
-                          ? 'AI 正在回写三文件账本…'
-                          : step6Done
-                          ? 'AI 重新同步三文件账本'
-                          : 'AI 自动回写三文件账本'}
-                      </button>
+                      <p className="text-xs leading-relaxed text-zinc-400">
+                        AI 将自动更新实时账本、单元排期表与进度日志，并在校验 JSON 合法后自动标记本集完结（6/6），无需再次手工确认。
+                      </p>
+
+                      {(() => {
+                        const ledgerRunning =
+                          liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general') ||
+                          (aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit');
+                        const nonVideoBusy = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+                        return (
+                          <button
+                            type="button"
+                            disabled={ledgerRunning || nonVideoBusy}
+                            onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
+                            className={cn(
+                              'flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-semibold transition disabled:opacity-50',
+                              step6Done
+                                ? 'border border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-200'
+                                : 'bg-[#e2b354] text-[#090a0d] hover:brightness-110'
+                            )}
+                          >
+                            {ledgerRunning ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            {ledgerRunning
+                              ? 'AI 正在自动回写定稿账本…'
+                              : step6Done
+                              ? 'AI 重新自动回写三文件账本'
+                              : 'AI 一键自动回写并完成定稿账本'}
+                          </button>
+                        );
+                      })()}
 
                       {triFiles.map((tf) => {
                         const buf = filesMap[tf.relPath];
@@ -3167,27 +3192,15 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       })}
 
                       {anyTriDirty && (
-                        <div className="text-xs text-[#edd08a]">有未保存修改，请先保存后再确认回写。</div>
-                      )}
-
-                      {!step6Done && (
-                        <button
-                          type="button"
-                          disabled={markingStep === 6 || anyTriDirty}
-                          onClick={() => void handleMarkStep(6, true)}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:opacity-45"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          确认三文件回写完成
-                        </button>
+                        <div className="text-xs text-[#edd08a]">有未保存修改，请先保存后再标记完成。</div>
                       )}
                     </div>
 
-                    {/* Step 7 Archive & Evidences */}
+                    {/* Optional Rights Archive & Evidences */}
                     <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0c10] p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-zinc-100">
-                          红果预检与确权证物（{episode.projectSharedEvidences.length}）
+                          红果预检与确权证物（可选 · {episode.projectSharedEvidences.length}）
                         </span>
                         {archiveRelPath && (
                           <button
@@ -3268,10 +3281,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             onClick={onCreateOrEnterNextEpisode}
             className={cn(
               'flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold transition',
-              step6Done && step7Done
+              step6Done
                 ? 'bg-[#34D399] text-[#060608] hover:brightness-110'
-                : step6Done
-                ? 'border border-[#34D399]/40 bg-[#34D399]/15 text-[#6EE7B7] hover:bg-[#34D399]/25'
                 : 'border border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:border-white/[0.2] hover:text-white'
             )}
           >

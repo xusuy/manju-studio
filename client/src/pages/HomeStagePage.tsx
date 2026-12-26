@@ -348,7 +348,7 @@ export const HomeStagePage: React.FC = () => {
             欢迎来到漫剧片场
           </h1>
           <p className="mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
-            当前工作区还没有挂载漫剧项目。创建首个项目后即可体验 7 步渐进式剧本、分镜、质检与视频提示词流水线。
+            当前工作区还没有挂载漫剧项目。创建首个项目后即可体验 6 步渐进式剧本、分镜、质检、视频与后期流水线。
           </p>
           <button
             type="button"
@@ -610,7 +610,7 @@ export const HomeStagePage: React.FC = () => {
                   分集生产胶片轨
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  点击任意剧集直达 7 步渐进式制作工作台
+                  点击任意剧集直达 6 步渐进式制作工作台
                 </p>
               </div>
               <span className="font-mono text-xs tabular-nums text-zinc-400">
@@ -652,7 +652,7 @@ export const HomeStagePage: React.FC = () => {
                       {ep.title || ep.episodeKey}
                     </div>
                     <div className="mt-4 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5" title="7 步流水线状态">
+                      <div className="flex items-center gap-1.5" title="6 步流水线状态">
                         {ep.stepStatuses.map((st, idx) => {
                           const meta = getStepStatusMeta(st);
                           return (
