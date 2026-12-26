@@ -218,10 +218,34 @@ export interface PostEditRoughCutTip {
   tip: string;
 }
 
+export interface PostEditBgmArc {
+  startSec: number;
+  endSec: number;
+  mode?: 'music' | 'silence';
+  mood: string;
+  title: string;
+  entryExit?: string;
+  volumeHint?: string;
+  assetStem?: string;
+  jianyingKeyword?: string;
+  dialogueDuckRanges?: Array<[number, number]>;
+  autoFilledFromLibrary?: string;
+}
+
+export interface PostEditNativeAudioAudit {
+  taskNo: string;
+  timeRange: string;
+  heardNativeSfx: string[];
+  heardDialogueSummary?: string;
+  actionNote: string;
+}
+
 export interface PostEditCueMarker {
   startSec: number;
   durationSec?: number;
   category: 'sfx' | 'bgm' | 'reverb' | 'rough_cut' | 'ui';
+  priority?: 'must' | 'optional';
+  volumeHint?: string;
   assetStem?: string;
   title: string;
   jianyingKeyword?: string;
@@ -245,8 +269,13 @@ export interface PostEditCueSheet {
     ttsClips: number;
     autoSfxFromLibrary: number;
     cueMarkers: number;
+    bgmArcs?: number;
+    bgmAutoFilled?: number;
+    nativeAudioAudited?: number;
   };
   roughCutTips: PostEditRoughCutTip[];
+  bgmArcs?: PostEditBgmArc[];
+  nativeAudioAudit?: PostEditNativeAudioAudit[];
   cueMarkers: PostEditCueMarker[];
 }
 

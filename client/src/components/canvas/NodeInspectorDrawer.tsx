@@ -272,6 +272,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [postEditInstruction, setPostEditInstruction] = useState('');
   const [openingFolder, setOpeningFolder] = useState<'draft' | 'output' | null>(null);
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
+  const [nativeAuditOpen, setNativeAuditOpen] = useState(false);
   const [copiedCueKey, setCopiedCueKey] = useState<string | null>(null);
   const cueStorageKey = `manju:cue-checks:${projectId}:${episode.episodeKey}`;
   const [checkedCues, setCheckedCues] = useState<Record<string, boolean>>({});
@@ -2254,18 +2255,22 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
         return `${mm}:${ss}`;
       };
 
+      const bgmArcs = cue?.bgmArcs ?? [];
+      const nativeAudioAudit = cue?.nativeAudioAudit ?? [];
       const soundCues = (cue?.cueMarkers ?? []).filter(
-        (m) => m.category === 'sfx' || m.category === 'bgm' || m.category === 'ui'
+        (m) => m.category === 'sfx' || m.category === 'ui' || (bgmArcs.length === 0 && m.category === 'bgm')
       );
       const rhythmCues = (cue?.cueMarkers ?? []).filter(
         (m) => m.category === 'reverb' || m.category === 'rough_cut'
       );
       const totalCheckItems =
-        (cue?.roughCutTips.length ?? 0) + (cue?.cueMarkers.length ?? 0);
+        bgmArcs.length + (cue?.roughCutTips.length ?? 0) + soundCues.length + rhythmCues.length;
       const checkedCount = cue
         ? [
+            ...bgmArcs.map((a, i) => `bgm:${i}:${a.startSec}`),
             ...cue.roughCutTips.map((_, i) => `tip:${i}`),
-            ...cue.cueMarkers.map((m, i) => `cue:${i}:${m.startSec}`),
+            ...soundCues.map((m) => `cue:${cue.cueMarkers.indexOf(m)}:${m.startSec}`),
+            ...rhythmCues.map((m) => `cue:${cue.cueMarkers.indexOf(m)}:${m.startSec}`),
           ].filter((k) => checkedCues[k]).length
         : 0;
 
@@ -2312,7 +2317,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </div>
 
             <p className="text-xs leading-relaxed text-zinc-300">
-              主视频轨保持生效正片完整不切、不混旧版本；自动精修合成透明全息 UI 弹窗（含无绿边精抠与进出场动画），并把音效/BGM 导剪路标挂在默认隐藏的时间轴轨上（0 遮挡画面）。字幕交由剪映自带「识别字幕」一键完成。
+              AI 亲眼看画面、亲耳听原片音轨：主视频轨保持完整不切并保留原片自带声效；自动合成精修透明全息 UI 弹窗，并拆出全时长「BGM 配乐规划轨」与精简「必补音效规划轨」（均默认隐藏 0 遮挡）。字幕交由剪映自带「识别字幕」一键完成。
             </p>
 
             {/* Mode Switch */}
@@ -2398,9 +2403,19 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
                       精修 UI {cue.stats.uiOverlays} 帧
                     </span>
-                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
-                      隐藏路标 {cue.stats.cueMarkers} 处
+                    {(cue.stats.bgmArcs ?? bgmArcs.length) > 0 && (
+                      <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-sky-200">
+                        BGM 长条 {cue.stats.bgmArcs ?? bgmArcs.length} 段
+                      </span>
+                    )}
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-200">
+                      必补音效 {cue.stats.cueMarkers} 处
                     </span>
+                    {nativeAudioAudit.length > 0 && (
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-zinc-300">
+                        原声核验 {nativeAudioAudit.length} 段
+                      </span>
+                    )}
                     {cue.stats.autoSfxFromLibrary > 0 && (
                       <span className="rounded bg-[#34D399]/15 px-1.5 py-0.5 text-[#6EE7B7]">
                         已铺库音 {cue.stats.autoSfxFromLibrary}
@@ -2431,7 +2446,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-teal-500/25 bg-teal-500/[0.08] px-2.5 py-2 text-xs leading-relaxed text-teal-200">
-                  「03_AI导剪路标_仅看时间轴」轨已默认隐藏（不遮画面、不进成片）；字幕请在剪映「文本 → 识别字幕」一键生成。
+                  「03_BGM配乐规划轨」按完整起止拉满蓝色长条（灰条为留白），拖歌到「05_BGM音频轨」吸附对齐即可；「04_必补音效规划轨」仅留原片缺失点，双轨均默认隐藏不遮画面。字幕请在剪映「识别字幕」一键生成。
                 </div>
               </div>
             )}
@@ -2449,62 +2464,116 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 </span>
               </div>
 
-              {/* A. Rough-cut & backup version tips */}
-              {cue.roughCutTips.length > 0 && (
+              {/* 0. Full-Span BGM Emotion Arcs (aligned to 03_BGM配乐规划轨) */}
+              {bgmArcs.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-[#edd08a]">
-                    ✂ 粗剪与备选版本建议（{cue.roughCutTips.length}）
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-sky-300">
+                    <Music className="h-3.5 w-3.5" />
+                    🎵 BGM 情绪段落（对照轨 03 整段长条对齐）
                   </div>
-                  {cue.roughCutTips.map((tip, idx) => {
-                    const key = `tip:${idx}`;
+                  {bgmArcs.map((arc, idx) => {
+                    const key = `bgm:${idx}:${arc.startSec}`;
                     const done = Boolean(checkedCues[key]);
+                    const isSilence = arc.mode === 'silence';
                     return (
-                      <button
+                      <div
                         key={key}
-                        type="button"
-                        onClick={() => toggleCueCheck(key)}
                         className={cn(
-                          'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition',
+                          'rounded-lg border px-2.5 py-2 text-xs transition',
                           done
                             ? 'border-[#34D399]/30 bg-[#34D399]/[0.06] text-zinc-400'
-                            : 'border-white/[0.08] bg-[#0b0c10] text-zinc-200 hover:border-white/[0.2]'
+                            : isSilence
+                            ? 'border-white/[0.08] bg-white/[0.02] text-zinc-300'
+                            : 'border-sky-500/25 bg-[#0b0f18] text-zinc-200'
                         )}
                       >
-                        <span
-                          className={cn(
-                            'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-                            done
-                              ? 'border-[#34D399] bg-[#34D399]/25 text-[#6EE7B7]'
-                              : 'border-white/25'
-                          )}
-                        >
-                          {done && <Check className="h-3 w-3" />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="font-mono text-xs font-semibold text-[#edd08a]">
-                            任务{tip.taskNo} · {tip.timeRange}
-                          </div>
-                          <div className={cn('mt-0.5 leading-relaxed', done && 'line-through')}>
-                            {tip.tip}
+                        <div className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleCueCheck(key)}
+                            className={cn(
+                              'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                              done
+                                ? 'border-[#34D399] bg-[#34D399]/25 text-[#6EE7B7]'
+                                : 'border-white/25 hover:border-white/50'
+                            )}
+                            aria-label="标记已完成"
+                          >
+                            {done && <Check className="h-3 w-3" />}
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-xs tabular-nums text-zinc-200">
+                                {formatSec(arc.startSec)}—{formatSec(arc.endSec)}
+                              </span>
+                              <span
+                                className={cn(
+                                  'rounded px-1.5 py-0.5 text-xs font-medium',
+                                  isSilence
+                                    ? 'bg-zinc-600/30 text-zinc-300'
+                                    : 'bg-sky-500/20 text-sky-200'
+                                )}
+                              >
+                                {isSilence ? `🔇 ${arc.mood}` : `🎵 ${arc.mood}`}
+                              </span>
+                              {arc.autoFilledFromLibrary && (
+                                <span className="rounded border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-xs text-[#6EE7B7]">
+                                  已铺库乐
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className={cn(
+                                'mt-1 leading-relaxed',
+                                done && 'line-through opacity-75'
+                              )}
+                            >
+                              {arc.title}
+                            </div>
+                            {(arc.entryExit || arc.volumeHint) && (
+                              <div className="mt-1 flex flex-wrap gap-1.5 text-xs text-zinc-400">
+                                {arc.entryExit && <span>切法：{arc.entryExit}</span>}
+                                {arc.volumeHint && <span>音量：{arc.volumeHint}</span>}
+                              </div>
+                            )}
+                            {!isSilence && arc.jianyingKeyword && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyKeyword(key, arc.jianyingKeyword!)}
+                                className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20"
+                              >
+                                {copiedCueKey === key ? (
+                                  <Check className="h-3 w-3 text-[#6EE7B7]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>
+                                  {copiedCueKey === key
+                                    ? '已复制搜索词'
+                                    : `剪映音乐搜：${arc.jianyingKeyword}`}
+                                </span>
+                              </button>
+                            )}
                           </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               )}
 
-              {/* B. SFX & BGM Spotting (with 1-click Copy Jianying Search Keyword!) */}
+              {/* B. Gap-Fill SFX & UI Sound Cues (native AI SFX already filtered out!) */}
               {soundCues.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-sky-300">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-amber-300">
                     <Music className="h-3.5 w-3.5" />
-                    音效与 BGM 卡点（点击复制剪映搜索词）
+                    🔊 必补音效清单（已过滤原片自带声，点击复制搜词）
                   </div>
                   {soundCues.map((m) => {
                     const globalIdx = cue.cueMarkers.indexOf(m);
                     const key = `cue:${globalIdx}:${m.startSec}`;
                     const done = Boolean(checkedCues[key]);
+                    const isOptional = m.priority === 'optional';
                     return (
                       <div
                         key={key}
@@ -2541,11 +2610,24 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                     ? 'bg-sky-500/20 text-sky-200'
                                     : m.category === 'ui'
                                     ? 'bg-teal-500/20 text-teal-200'
+                                    : isOptional
+                                    ? 'bg-zinc-600/30 text-zinc-200'
                                     : 'bg-amber-500/20 text-amber-200'
                                 )}
                               >
-                                {m.category === 'bgm' ? 'BGM' : m.category === 'ui' ? 'UI' : 'SFX'}
+                                {m.category === 'bgm'
+                                  ? 'BGM'
+                                  : m.category === 'ui'
+                                  ? 'UI 音'
+                                  : isOptional
+                                  ? '可选补强'
+                                  : '必补音效'}
                               </span>
+                              {m.volumeHint && (
+                                <span className="font-mono text-xs text-zinc-400">
+                                  {m.volumeHint}
+                                </span>
+                              )}
                               {m.autoFilledFromLibrary && (
                                 <span className="rounded border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-xs text-[#6EE7B7]">
                                   已铺库音
@@ -2564,7 +2646,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleCopyKeyword(key, m.jianyingKeyword!)}
-                                className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20"
+                                className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/20"
                               >
                                 {copiedCueKey === key ? (
                                   <Check className="h-3 w-3 text-[#6EE7B7]" />
@@ -2574,13 +2656,58 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                 <span>
                                   {copiedCueKey === key
                                     ? '已复制搜索词'
-                                    : `剪映搜：${m.jianyingKeyword}`}
+                                    : `剪映音效搜：${m.jianyingKeyword}`}
                                 </span>
                               </button>
                             )}
                           </div>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* A. Rough-cut tips */}
+              {cue.roughCutTips.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-[#edd08a]">
+                    ✂ 粗剪气口微调建议（{cue.roughCutTips.length}）
+                  </div>
+                  {cue.roughCutTips.map((tip, idx) => {
+                    const key = `tip:${idx}`;
+                    const done = Boolean(checkedCues[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => toggleCueCheck(key)}
+                        className={cn(
+                          'flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition',
+                          done
+                            ? 'border-[#34D399]/30 bg-[#34D399]/[0.06] text-zinc-400'
+                            : 'border-white/[0.08] bg-[#0b0c10] text-zinc-200 hover:border-white/[0.2]'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                            done
+                              ? 'border-[#34D399] bg-[#34D399]/25 text-[#6EE7B7]'
+                              : 'border-white/25'
+                          )}
+                        >
+                          {done && <Check className="h-3 w-3" />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-xs font-semibold text-[#edd08a]">
+                            任务{tip.taskNo} · {tip.timeRange}
+                          </div>
+                          <div className={cn('mt-0.5 leading-relaxed', done && 'line-through')}>
+                            {tip.tip}
+                          </div>
+                        </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -2629,6 +2756,58 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {/* D. Collapsible Native Audio Audit Proof (heard directly by AI) */}
+              {nativeAudioAudit.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0b0c10]">
+                  <button
+                    type="button"
+                    onClick={() => setNativeAuditOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs text-zinc-300 transition hover:bg-white/[0.04]"
+                  >
+                    <span className="font-medium text-[#6EE7B7]">
+                      ✓ 原片自带音效核验（AI 亲耳听出 {nativeAudioAudit.length} 段 · 勿重复叠音）
+                    </span>
+                    {nativeAuditOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    )}
+                  </button>
+                  {nativeAuditOpen && (
+                    <div className="space-y-2 border-t border-white/[0.08] p-2.5 text-xs">
+                      {nativeAudioAudit.map((row, idx) => (
+                        <div
+                          key={`${row.taskNo}-${idx}`}
+                          className="rounded-md border border-white/[0.06] bg-white/[0.02] p-2"
+                        >
+                          <div className="font-mono font-semibold text-zinc-200">
+                            任务{row.taskNo} · {row.timeRange}
+                          </div>
+                          {row.heardNativeSfx.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {row.heardNativeSfx.map((sfx, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  className="rounded bg-[#34D399]/10 px-1.5 py-0.5 text-xs text-[#6EE7B7]"
+                                >
+                                  已自带：{sfx}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {row.heardDialogueSummary && (
+                            <div className="mt-1 text-zinc-400">
+                              台词：{row.heardDialogueSummary}
+                            </div>
+                          )}
+                          <div className="mt-1 text-zinc-300">{row.actionNote}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
