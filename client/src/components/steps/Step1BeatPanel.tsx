@@ -67,7 +67,7 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
       setNote('');
       pushToast({
         tone: 'success',
-        title: nextApproved ? '已拍板解锁 Step 2 卡秒剧本' : '已撤销人工拍板',
+        title: nextApproved ? '已拍板解锁剧本创作' : '已撤销人工拍板',
       });
       await onRefreshEpisode();
     } catch (err) {
@@ -231,8 +231,8 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span className="font-medium">
                 {stepSummary.gateStatus === 'legacy_inferred'
-                  ? '历史集已推断通过拍板（Step 2 已解锁）'
-                  : '主创已拍板确认核心笑点（Step 2 已解锁）'}
+                  ? '历史集已推断通过拍板（剧本创作已解锁）'
+                  : '主创已拍板确认核心笑点（剧本创作已解锁）'}
               </span>
             </div>
             <button
@@ -250,7 +250,7 @@ export const Step1BeatPanel: React.FC<StepPanelProps> = ({
             <div className="flex items-center gap-2 text-[13px] text-[#E2B354]">
               <Sparkles className="h-4 w-4 shrink-0" />
               <span>
-                {blockedReason ?? '核对自动规划的本集笑点与节奏无误后，一键拍板解锁 Step 2 剧本创作'}
+                {blockedReason ?? '核对自动规划的本集笑点与节奏无误后，一键拍板解锁剧本创作'}
               </span>
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row">

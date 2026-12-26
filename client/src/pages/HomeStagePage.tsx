@@ -479,7 +479,7 @@ export const HomeStagePage: React.FC = () => {
                   <div className="flex items-center justify-between border-b border-white/[0.08] px-3 py-1.5 font-mono text-xs text-zinc-300">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
-                      MONITOR · LIVE
+                      实时画面
                     </span>
                     <span>点击有声全屏</span>
                   </div>

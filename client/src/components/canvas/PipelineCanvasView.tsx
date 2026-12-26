@@ -725,8 +725,8 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
       {/* Sub-toolbar: 5-Stage Quick Jump + Zoom + AI Status */}
       <div className="z-20 flex h-12 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-white/[0.07] bg-[#0a0b10]/90 px-3 backdrop-blur-xl sm:px-5 no-scrollbar">
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="mr-1 hidden font-mono text-xs uppercase tracking-[0.12em] text-zinc-400 sm:inline">
-            STAGE:
+          <span className="mr-1 hidden text-xs font-medium tracking-[0.06em] text-zinc-400 sm:inline">
+            阶段：
           </span>
           <button
             type="button"

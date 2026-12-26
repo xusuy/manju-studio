@@ -3743,12 +3743,12 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   onChange={(e) => setAiStep(Number(e.target.value) as StepNumber)}
                   className="rounded border border-white/[0.15] bg-[#0b0c10] px-2 py-1 text-xs text-zinc-100 outline-none"
                 >
-                  <option value={1}>Step 1 节拍策划</option>
-                  <option value={2}>Step 2 卡秒剧本</option>
-                  <option value={3}>Step 3 独立质检</option>
-                  <option value={4}>Step 4 分镜拆解</option>
-                  <option value={5}>Step 5 HappyWan 提示词</option>
-                  <option value={6}>Step 6 账本回写</option>
+                  <option value={1}>01 节拍策划</option>
+                  <option value={2}>02 卡秒剧本</option>
+                  <option value={3}>02 独立质检</option>
+                  <option value={4}>03 分镜拆解</option>
+                  <option value={5}>04A 视频提示词</option>
+                  <option value={6}>05 定稿账本回写</option>
                 </select>
               </div>
 

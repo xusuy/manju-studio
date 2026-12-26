@@ -1103,7 +1103,7 @@ export const PlatformHubPage: React.FC = () => {
               </>
             ) : null}
             <kbd className="rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-zinc-200">
-              ENTER
+              回车
             </kbd>
             <span>进入剧目主殿</span>
             <span className="text-zinc-600">·</span>

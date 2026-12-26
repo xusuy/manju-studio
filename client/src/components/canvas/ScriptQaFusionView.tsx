@@ -655,8 +655,8 @@ export const ScriptQaFusionView: React.FC<ScriptQaFusionViewProps> = ({
                 <h3 className="text-xs font-semibold text-purple-200">
                   编审分离 · 独立会话质检 AI
                 </h3>
-                <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-xs text-purple-300">
-                  Isolated
+                <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-xs text-purple-300">
+                  独立会话
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-zinc-400">
