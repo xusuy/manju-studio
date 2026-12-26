@@ -2264,23 +2264,26 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               />
               {/* Clickable shot duration segment bar (seeks videoRef) */}
               {assignedShots.length > 0 && (() => {
-                const segs: Array<{ sn: string; startSec: number; dur: number }> = [];
+                const segs: Array<{ sn: string; startSec: number; endSec: number; dur: number }> = [];
                 let acc = 0;
                 for (const sn of assignedShots) {
                   const matched = shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(sn));
                   const dur = matched?.durationSec || 1;
-                  segs.push({ sn, startSec: Math.round(acc * 10) / 10, dur });
+                  const startSec = Math.round(acc * 10) / 10;
                   acc += dur;
+                  const endSec = Math.round(acc * 10) / 10;
+                  segs.push({ sn, startSec, endSec, dur: Math.round(dur * 10) / 10 });
                 }
                 const total = acc || 1;
+                const fmtSec = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
                 return (
                   <div className="space-y-1.5">
-                    <div className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="flex h-5 w-full gap-0.5 overflow-hidden rounded-md bg-white/[0.06] p-0.5">
                       {segs.map((seg, idx) => (
                         <button
                           key={seg.sn}
                           type="button"
-                          title={`跳转到 ${seg.sn}（${seg.startSec}s）`}
+                          title={`点击播放跳转到 ${seg.sn}（${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}s，共 ${fmtSec(seg.dur)}s）`}
                           onClick={() => {
                             if (videoRef.current) {
                               videoRef.current.currentTime = seg.startSec;
@@ -2288,27 +2291,30 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                             }
                           }}
                           className={cn(
-                            'h-full transition hover:brightness-125',
+                            'flex h-full items-center justify-center truncate rounded-sm font-mono text-xs font-semibold text-[#060608] transition hover:brightness-110',
                             idx % 3 === 0
-                              ? 'bg-[#38bdf8]/80'
+                              ? 'bg-[#38bdf8]/85'
                               : idx % 3 === 1
-                              ? 'bg-[#e2b354]/80'
-                              : 'bg-[#34d399]/80'
+                              ? 'bg-[#e2b354]/85'
+                              : 'bg-[#34d399]/85'
                           )}
                           style={{ width: `${(seg.dur / total) * 100}%` }}
-                        />
+                        >
+                          {seg.dur / total >= 0.14 ? seg.sn : ''}
+                        </button>
                       ))}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-zinc-400">来源分镜：</span>
+                      <span className="text-xs text-zinc-400">来源分镜（段内区间）：</span>
                       {segs.map((seg) => (
                         <button
                           key={seg.sn}
                           type="button"
+                          title={`查看 ${seg.sn} 分镜详情（时长 ${fmtSec(seg.dur)}s）`}
                           onClick={() => onSelectNode(shotNodeId(seg.sn))}
                           className="rounded border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-sky-500/20"
                         >
-                          {seg.sn} ({seg.startSec}s)
+                          {seg.sn} · {fmtSec(seg.startSec)}–{fmtSec(seg.endSec)}s
                         </button>
                       ))}
                       <button
