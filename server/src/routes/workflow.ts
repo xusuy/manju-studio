@@ -146,6 +146,13 @@ export function workflowRoutes(runner:Runner) {
         if (step === 6) state.step6Committed = completed;
         else state.step7Archived = completed;
         recordStep(ep,step);
+      } else if (action === 'ack-stale') {
+        const rawSteps = Array.isArray(req.body.steps) ? req.body.steps : step !== undefined ? [step] : [];
+        requireInput(
+          rawSteps.length > 0 && rawSteps.every((s: unknown) => typeof s === 'number' && [2,3,4,5,6].includes(s)),
+          '请指定需要确认复核的步骤编号（2–6）'
+        );
+        for (const s of rawSteps as (2|3|4|5|6)[]) recordStep(ep,s);
       } else throw new ApiError(404,'NOT_FOUND','闸门不存在');
       res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
     }).catch(next);

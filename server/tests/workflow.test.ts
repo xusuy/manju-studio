@@ -619,6 +619,9 @@ it('V1 无规格指纹的基线或已有产物在切换时长、节奏后提示�
   const steps = (await api.get(url).expect(200)).body.data.steps;
   expect(steps[2].stale).toEqual(expected);
   for (const index of [1,3,4,5]) expect(steps[index].stale).toBeUndefined();
+  const acked = (await api.post(url+'/gates/ack-stale').send({steps:[3]}).expect(200)).body.data.steps;
+  expect(acked[2].stale).toBeUndefined();
+  await api.post(url+'/gates/ack-stale').send({steps:[1]}).expect(400);
 });
 
 it('120 秒修罗场的策划和剧本演练只推送本集任务目标',async()=>{

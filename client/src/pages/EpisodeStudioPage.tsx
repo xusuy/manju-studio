@@ -552,6 +552,29 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   }, [projectId, seasonId, episodeId, refreshReports]);
 
+  const handleAckStale = useCallback(
+    async (steps: StepNumber[]) => {
+      if (!projectId || !seasonId || !episodeId || steps.length === 0) return;
+      try {
+        const ep = await api.ackStale(projectId, seasonId, episodeId, { steps });
+        setEpisode(ep);
+        void refreshReports(ep);
+        pushToast({
+          tone: 'success',
+          title: '已确认复核',
+          description: '已同步最新上游版本基线。',
+        });
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: '确认复核失败',
+          description: err instanceof Error ? err.message : '请稍后重试',
+        });
+      }
+    },
+    [projectId, seasonId, episodeId, refreshReports, pushToast]
+  );
+
   useEffect(() => {
     if (projectId && seasonId) {
       setRememberedSeasonId(projectId, seasonId);
@@ -1762,6 +1785,7 @@ export const EpisodeStudioPage: React.FC = () => {
               setInspectorTab('ai');
               setInspectorOpen(true);
             }}
+            onAckStale={handleAckStale}
           />
 
           <NodeInspectorDrawer

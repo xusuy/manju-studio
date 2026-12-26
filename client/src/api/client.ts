@@ -220,6 +220,20 @@ export const api = {
       }
     ),
 
+  ackStale: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: { steps: StepNumber[]; note?: string }
+  ) =>
+    apiFetch<EpisodeDetail>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/gates/ack-stale`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
   // Validators
   validateScript: (
     projectId: string,

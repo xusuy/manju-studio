@@ -3,6 +3,7 @@ import { countChars } from './scriptValidator.js';
 
 export const normalizeShot = (shot:string) => '镜'+shot.replace(/^镜\s*/,'').replace(/^0+(?=\d)/,'').padStart(2,'0');
 export const taskHeadings = (content:string) => [...content.matchAll(/^###[ \t]*(?:任务[ \t]*(\d+)|SKIP)(.*)$/gm)];
+const hasBlackScreenCue = (text:string) => /纯黑屏/.test(text.replace(/(?:不|无|禁|非|无需|不需要|免|取消|严禁)[^，。；\n（）()]{0,6}纯黑屏/g,''));
 
 function parseShotNos(shotText:string) {
   const result:string[] = [];
@@ -33,6 +34,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   const post = lines.filter(l => /^(系统广播|广告语音)$/.test(l.speaker));
   if (post.length) gates[6].details.push('剪映后期通铺：' + post.map(l => l.speaker).join('、'));
   let dialogueIndex = 0;
+  let dialogueOffset = 0;
   function fail(id:number, message:string) {
     const gate = gates[id-1];
     gate.status = 'fail';
@@ -96,7 +98,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       continue;
     }
     if (!Number.isInteger(durationSec) || durationSec < 2 || durationSec > 45 || !resolution ||
-        /纯黑屏定格|静态结尾/.test(design) || referenced.some(s => /纯黑屏/.test(s.actionPrompt)))
+        /纯黑屏定格|静态结尾/.test(design) || referenced.some(s => hasBlackScreenCue(s.actionPrompt)))
       fail(2,prefix+'时长或分辨率不合法，或应标为 SKIP');
     const routeA = /路线\s*A/.test(match[2]) || referenced.some(s => s.assetRefs.some(r => r.startsWith('道具UI_')));
     if (uploads.some(a => /道具UI_|绿幕|花字|合规标识|水印/.test(a.fileName)) ||
@@ -123,9 +125,33 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       fail(6,prefix+'核对延续道具、左右站位、沉默或留白');
     let chars = 0;
     for (const quote of design.matchAll(/[：:]\s*[「“]([^」”]+)[」”]/g)) {
-      const line = expected[dialogueIndex++];
-      chars += countChars(quote[1]);
-      if (!line || line.text !== quote[1]) fail(7,prefix+'与定稿台词不一致：'+quote[1]);
+      const q = quote[1];
+      chars += countChars(q);
+      let line = expected[dialogueIndex];
+      if (line && line.text.startsWith(q, dialogueOffset)) {
+        dialogueOffset += q.length;
+        if (dialogueOffset >= line.text.length) {
+          dialogueIndex++;
+          dialogueOffset = 0;
+        }
+      } else {
+        if (dialogueOffset > 0) {
+          dialogueIndex++;
+          dialogueOffset = 0;
+          line = expected[dialogueIndex];
+        }
+        if (line && line.text.startsWith(q, 0)) {
+          dialogueOffset = q.length;
+          if (dialogueOffset >= line.text.length) {
+            dialogueIndex++;
+            dialogueOffset = 0;
+          }
+        } else {
+          fail(7,prefix+'与定稿台词不一致：'+q);
+          dialogueIndex++;
+          dialogueOffset = 0;
+        }
+      }
       if (line && !voices.some(a => a.fileName.includes(line.speaker))) {
         const voiceOnDisk = assets.some(a => a.category === 'voice' && a.name.includes(line.speaker));
         if (voiceOnDisk) fail(5,prefix+'已有音色母带但缺少说话人音色绑定：'+line.speaker);
@@ -133,7 +159,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       }
       const before = design.slice(0,quote.index).split('\n').at(-1)!;
       const span = before.match(/([\d.]+)\s*[–—-]\s*([\d.]+)秒/);
-      if (span && countChars(quote[1]) > 10*(+span[2]- +span[1])) fail(7,prefix+'单句超出发声窗口');
+      if (span && countChars(q) > 10*(+span[2]- +span[1])) fail(7,prefix+'单句超出发声窗口');
     }
     if (chars > durationSec*10 || (voices.length && !chars) ||
         (shotNos.length <= 1 && /\d+(?:\.\d+)?秒/.test(design) && !/硬切|快切|切镜|合并|多镜|场段|卡点|唱片急停|对轨|路线\s*A/.test(block)))
@@ -146,9 +172,9 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   const mainTasks = tasks.filter(t => !t.isSkip && !voiceSeedTaskNos.has(t.taskNo));
   const taskCount = mainTasks.length;
   if (!taskCount) fail(2,'未解析到生成任务');
-  if (shots.some(s => /纯黑屏/.test(s.actionPrompt) && !tasks.some(t => t.isSkip && t.shotNos.includes(normalizeShot(s.shotNo)))))
+  if (shots.some(s => hasBlackScreenCue(s.actionPrompt) && !tasks.some(t => t.isSkip && t.shotNos.includes(normalizeShot(s.shotNo)))))
     fail(2,'黑屏镜头未标记 SKIP');
-  if (dialogueIndex < expected.length) fail(7,'缺少定稿对白 '+(expected.length-dialogueIndex)+' 句');
+  if (dialogueIndex < expected.length || dialogueOffset > 0) fail(7,'缺少定稿对白 '+(expected.length-dialogueIndex)+' 句');
   const sum = (res?:string) => tasks.reduce((n,t) => n + (!voiceSeedTaskNos.has(t.taskNo) && (!res || t.resolution === res) ? t.durationSec : 0),0);
   const res1080Sec = sum('1080P'), res720Sec = sum('720P'), skipSec = sum('SKIP'), totalSec = sum();
   function declared(res:string) {

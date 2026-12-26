@@ -28,6 +28,7 @@ import type {
   GeneratedAssetItem,
   HappyWanTaskItem,
   HappyWanValidationReport,
+  StepNumber,
   StoryboardShotItem,
   StoryboardValidationReport,
 } from '@manju/shared';
@@ -89,6 +90,7 @@ interface PipelineCanvasViewProps {
   newlyGeneratedAssets?: GeneratedAssetItem[] | null;
   focusRequest?: { nodeId: string; seq: number } | null;
   onOpenAiTab?: () => void;
+  onAckStale?: (steps: StepNumber[]) => void | Promise<void>;
 }
 
 const WORLD_WIDTH = 2000;
@@ -140,6 +142,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   newlyGeneratedAssets = null,
   focusRequest = null,
   onOpenAiTab,
+  onAckStale,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -1061,9 +1064,26 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 </div>
 
                 {(step2?.stale?.isStale || step3?.stale?.isStale) && (
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[#e2b354]/35 bg-[#e2b354]/10 px-2.5 py-1.5 text-xs text-[#f2d898]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>上游已更新，建议复核</span>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#e2b354]/35 bg-[#e2b354]/10 px-2.5 py-1.5 text-xs text-[#f2d898]">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">上游已更新，建议复核</span>
+                    </span>
+                    {onAckStale && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const targets: StepNumber[] = [];
+                          if (step2?.stale?.isStale) targets.push(2);
+                          if (step3?.stale?.isStale) targets.push(3);
+                          void onAckStale(targets);
+                        }}
+                        className="shrink-0 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/20 px-2 py-0.5 text-xs font-medium text-[#fae2a8] transition hover:bg-[#e2b354]/30"
+                      >
+                        确认已复核
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -1105,6 +1125,27 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               </div>
 
               {renderColumnWideProgress(2)}
+
+              {step4?.stale?.isStale && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e2b354]/35 bg-[#e2b354]/10 px-3 py-2 text-xs text-[#f2d898]">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">上游剧本已变更，待复核</span>
+                  </span>
+                  {onAckStale && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onAckStale([4]);
+                      }}
+                      className="shrink-0 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/20 px-2 py-0.5 text-xs font-medium text-[#fae2a8] transition hover:bg-[#e2b354]/30"
+                    >
+                      确认已复核
+                    </button>
+                  )}
+                </div>
+              )}
 
               {shots.length === 0 ? (
                 <div
@@ -1202,13 +1243,6 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-zinc-300">
                         {shot.actionPrompt || shot.framing || '暂无动作描述'}
                       </p>
-
-                      {step4?.stale?.isStale && (
-                        <div className="mt-2 flex items-center gap-1 text-xs text-[#f2d898]">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span>上游剧本已变更，待复核</span>
-                        </div>
-                      )}
                     </div>
                   );
                 })
@@ -1234,6 +1268,27 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
               </div>
 
               {renderColumnWideProgress(3)}
+
+              {step5?.stale?.isStale && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e2b354]/35 bg-[#e2b354]/10 px-3 py-2 text-xs text-[#f2d898]">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">上游分镜已更新，待复核</span>
+                  </span>
+                  {onAckStale && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onAckStale([5]);
+                      }}
+                      className="shrink-0 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/20 px-2 py-0.5 text-xs font-medium text-[#fae2a8] transition hover:bg-[#e2b354]/30"
+                    >
+                      确认已复核
+                    </button>
+                  )}
+                </div>
+              )}
 
               {tasks.length === 0 ? (
                 <div
@@ -1345,13 +1400,6 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                       <p className="line-clamp-3 rounded-lg border border-white/[0.06] bg-[#0b0c10] px-2.5 py-2 text-xs leading-[1.6] text-zinc-300">
                         {task.promptText || '暂无提示词摘要，点击右侧检视器可展开完整源码编辑。'}
                       </p>
-
-                      {step5?.stale?.isStale && (
-                        <div className="flex items-center gap-1 text-xs text-[#f2d898]">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span>上游分镜已更新，待复核</span>
-                        </div>
-                      )}
                     </div>
                   );
                 })
