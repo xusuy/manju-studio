@@ -177,3 +177,58 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
   });
   return {stop,done};
 }
+
+export async function runOneShotCli(cwd:string, profile:AgentProfile, prompt:string, timeoutMs = 180_000) {
+  const checked = checkProfile(profile);
+  requireInput(checked.enabled && checked.resolvedPath);
+  const promptFile = path.join(DATA_ROOT, `oneshot_${Date.now()}_${Math.random().toString(16).slice(2, 8)}.txt`);
+  const values = {
+    '{{promptFile}}': promptFile,
+    '{{prompt}}': prompt,
+    '{{step}}': '0',
+    '{{projectDir}}': cwd,
+    '{{episodeDir}}': cwd,
+    '{{outputFile}}': cwd,
+  };
+  const args = checked.argsTemplate.map(a => a.replace(/\{\{\w+\}\}/g, key => values[key as keyof typeof values] ?? a));
+  if (checked.runnerType === 'agy' && !args.includes('--disable-slash-commands')) {
+    args.push('--disable-slash-commands');
+  }
+  if (checked.runnerType === 'agy' && checked.promptMode === 'file' && !args.includes('--add-dir')) {
+    args.push('--add-dir', DATA_ROOT);
+  }
+  const cmd = command(checked.resolvedPath, args);
+  if (checked.promptMode === 'file') fs.writeFileSync(promptFile, prompt, { flag: 'wx', mode: 0o600 });
+  const child = spawn(cmd.file, cmd.args, {
+    cwd,
+    env: environment(),
+    shell: false,
+    windowsHide: true,
+    windowsVerbatimArguments: cmd.verbatim,
+    detached: !windows,
+  });
+  return new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      if (child.pid && child.exitCode === null) {
+        if (windows) spawnSync(system('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ignore */ }
+      }
+      stderr += '\n执行超时';
+    }, timeoutMs);
+    child.stdout?.setEncoding('utf8').on('data', d => { stdout = (stdout + d).slice(-4000); });
+    child.stderr?.setEncoding('utf8').on('data', d => { stderr = (stderr + d).slice(-2000); });
+    child.once('error', err => {
+      clearTimeout(timer);
+      if (checked.promptMode === 'file') fs.rmSync(promptFile, { force: true });
+      reject(err);
+    });
+    child.once('close', code => {
+      clearTimeout(timer);
+      if (checked.promptMode === 'file') fs.rmSync(promptFile, { force: true });
+      resolve({ exitCode: code, stdout, stderr });
+    });
+    child.stdin?.end(checked.promptMode === 'stdin' ? prompt : undefined);
+  });
+}

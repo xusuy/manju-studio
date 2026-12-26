@@ -7,6 +7,7 @@ import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
 import { readState } from './runtimeStore.js';
+import { listPickups } from './pickupStore.js';
 import { buildSteps, circuitBlocked, episodeScriptConfig, expand, type Episode } from './pipelineState.js';
 import { mediaUrl, versionSummary } from './mediaVersions.js';
 import { list, readFile } from './files.js';
@@ -242,12 +243,13 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       const files = PIPELINE_STAGES.map(s=>readFile(root,expand(s.outputTemplate!,{episodeDir,seasonDir})));
       const videoClips = videos(projectId,episodeDir+'/视频底片');
       clips.push(...videoClips);
+      const pickups = listPickups(projectId,root,episodeDir);
       const postEdit = scanPostEdit(projectId,root,episodeDir,episodeId,videoClips,files[4]?.content ?? '');
       const run = active.find(r=>r.projectId===projectId && r.episodeKey===episodeKey);
       const title = resolveEpisodeTitle(seasonProgress,episodeId,episodeNumber,files);
       const detail:EpisodeDetail = {projectId,projectName,seasonId,seasonNumber,seasonTitle:season.title,episodeId,episodeNumber,
         episodeKey,title,rhythmMode,scriptSpec,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
-        circuitBreakerTripped:circuitBlocked(state),videoClips,postEdit,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
+        circuitBreakerTripped:circuitBlocked(state),videoClips,pickups,postEdit,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
         projectSharedEvidences:evidences,episodeArchiveDone:!!state.step7Archived,activeRunId:run?.runId,
         nextEpisodeId:dirs[i+1]?.name,canCreateNextEpisode:false};
       const ep:Episode = {root,seasonDir,episodeDir,ledger,state,files,assets:[...shared.flat(),...local],detail};

@@ -696,3 +696,56 @@ it('post_edit 任务在无底片时被门禁拦截，有底片时可走演练并
     if (existingClips.length === 0) fs.rmSync(file(epClipRel),{force:true});
   }
 });
+
+it('局部补镜支持创建瘦身草案、更新/切换剪映 01B 挂载、随集扫描与删除清理',async()=>{
+  const epClipRel = videoDir+'/任务03_镜01+镜02_720p.mp4';
+  write(epClipRel, mp4);
+  try {
+    const draft = (await api.post(episode+'/pickups/draft').send({
+      taskNo:'03',
+      shotNo:'镜01',
+      startSec:1.0,
+      endSec:4.5,
+      durationSec:4,
+      resolution:'720p',
+      instruction:'主角胸前严禁佩戴工牌',
+      usePrevFrame:false,
+    }).expect(200)).body.data;
+    expect(draft).toMatchObject({
+      taskNo:'03',
+      shotNo:'镜01',
+      startSec:1,
+      endSec:4.5,
+      durationSec:4,
+      resolution:'720p',
+      adopted:false,
+      status:'draft',
+    });
+    expect(draft.promptMarkdown).toContain('主角胸前严禁佩戴工牌');
+    expect(draft.promptMarkdown).toContain('自定义时长 `4` 秒');
+
+    // Episode detail hydrates pickups list
+    const epRes = await api.get(episode).expect(200);
+    expect(epRes.body.data.pickups).toEqual(
+      expect.arrayContaining([expect.objectContaining({pickupId:draft.pickupId, taskNo:'03'})])
+    );
+
+    // Update instruction & toggle adopted
+    const updated = (await api.patch(episode+'/pickups/'+draft.pickupId).send({
+      adopted:true,
+      durationSec:5,
+      instruction:'改用 5 秒精修',
+      rebuildPrompt:true,
+    }).expect(200)).body.data;
+    expect(updated).toMatchObject({adopted:true, durationSec:5, instruction:'改用 5 秒精修'});
+    expect(updated.promptMarkdown).toContain('自定义时长 `5` 秒');
+
+    // Delete removes index & directory
+    await api.delete(episode+'/pickups/'+draft.pickupId).expect(200);
+    const listAfter = (await api.get(episode+'/pickups').expect(200)).body.data;
+    expect(listAfter.some((x:{pickupId:string})=>x.pickupId===draft.pickupId)).toBe(false);
+  } finally {
+    fs.rmSync(file(epClipRel),{force:true});
+    fs.rmSync(file(videoDir+'/补镜'),{recursive:true,force:true});
+  }
+});

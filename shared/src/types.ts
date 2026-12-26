@@ -269,6 +269,7 @@ export interface PostEditCueSheet {
     ttsClips: number;
     autoSfxFromLibrary: number;
     cueMarkers: number;
+    pickupClips?: number;
     bgmArcs?: number;
     bgmAutoFilled?: number;
     nativeAudioAudited?: number;
@@ -290,6 +291,43 @@ export interface EpisodePostEditInfo {
   mainVideoTotalCount: number;
 }
 
+export interface PickupAssetBinding {
+  slot: string;
+  fileName: string;
+  kind: 'image' | 'audio';
+  relPath?: string;
+}
+
+export interface VideoPickupItem {
+  pickupId: string;
+  taskNo: string;
+  shotNo?: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  resolution: '480p' | '720p' | '1080p';
+  instruction: string;
+  usePrevFrame: boolean;
+  prevFrameRelPath?: string;
+  prevFrameUrl?: string;
+  afterFrameRelPath?: string;
+  afterFrameUrl?: string;
+  promptMarkdown: string;
+  assets: PickupAssetBinding[];
+  parentAssetCount?: { images: number; audios: number };
+  adopted: boolean;
+  status: 'draft' | 'running' | 'ready' | 'failed';
+  videoRelPath?: string;
+  videoUrl?: string;
+  videoPosterUrl?: string;
+  actualDurationSec?: number;
+  remoteTaskId?: string;
+  seed?: number;
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface EpisodeDetail {
   projectId: string;
   projectName: string;
@@ -307,6 +345,7 @@ export interface EpisodeDetail {
   maxQaRetries: number;
   circuitBreakerTripped: boolean;
   videoClips: MediaAssetItem[];
+  pickups?: VideoPickupItem[];
   postEdit?: EpisodePostEditInfo;
   progressDiscrepancies: string[];
   projectSharedEvidences: MediaAssetItem[];

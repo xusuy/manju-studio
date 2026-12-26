@@ -13,6 +13,7 @@ import { versions } from './routes/versions.js';
 import { media } from './routes/media.js';
 import { projectRoutes } from './routes/projects.js';
 import { workflowRoutes } from './routes/workflow.js';
+import { pickupRoutes } from './routes/pickups.js';
 import { agentRoutes } from './routes/agents.js';
 
 function startHappywanAutoRecovery(runner:Runner) {
@@ -50,7 +51,7 @@ export function createApp(options?:{autoRecoverHappywan?:boolean}) {
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
-  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),versions);
+  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(),versions);
   app.use('/api/media',media);
   app.use('/api/agents',agentRoutes(runner));
   app.use('/api',()=>{throw new ApiError(404,'NOT_FOUND','接口不存在');});

@@ -1547,6 +1547,18 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                               : `v${task.activeVersionNo ?? task.videoVersionCount} / ${task.videoVersionCount}版`}
                           </span>
                         )}
+
+                        {(() => {
+                          const adoptedPickupCount = (episode.pickups ?? []).filter(
+                            (p) => p.taskNo === task.taskNo && p.adopted && p.status === 'ready'
+                          ).length;
+                          if (!adoptedPickupCount) return null;
+                          return (
+                            <span className="absolute bottom-2 left-2 rounded border border-teal-400/50 bg-black/80 px-1.5 py-0.5 font-mono text-xs font-medium text-teal-200 backdrop-blur-md">
+                              ✂ 补镜覆轨 ×{adoptedPickupCount}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       {/* Embedded shot duration segment bar */}

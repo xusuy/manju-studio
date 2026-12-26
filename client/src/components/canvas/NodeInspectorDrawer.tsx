@@ -19,12 +19,14 @@ import {
   Loader2,
   Lock,
   Music,
+  Play,
   RefreshCw,
   Scissors,
   Search,
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   Undo2,
   Volume2,
   X,
@@ -47,6 +49,7 @@ import type {
   ProjectAssetsPayload,
   StepNumber,
   StoryboardValidationReport,
+  VideoPickupItem,
 } from '@manju/shared';
 import { api } from '../../api/client';
 import {
@@ -161,6 +164,16 @@ interface NodeInspectorDrawerProps {
   onOpenScriptQaView: () => void;
   onOpenLightbox: (media: LightboxMedia) => void;
   onOpenHappyWanModal: (taskNo: string, resolution?: string) => void;
+  onOpenPickupModal: (params: {
+    taskNo: string;
+    parentVideoUrl: string;
+    parentDurationSec: number;
+    shotRanges: Array<{ shotNo: string; startSec: number; endSec: number; durationSec: number }>;
+    initialShotNo?: string;
+    initialStartSec?: number;
+    initialEndSec?: number;
+    existingPickup?: VideoPickupItem | null;
+  }) => void;
   onCreateOrEnterNextEpisode: () => void;
   // Mapping preview callback for live SVG wires
   mappingPreview: { taskNo: string; shotNos: string[] } | null;
@@ -220,6 +233,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   onOpenScriptQaView,
   onOpenLightbox,
   onOpenHappyWanModal,
+  onOpenPickupModal,
   onCreateOrEnterNextEpisode,
   mappingPreview,
   onMappingPreviewChange,
@@ -266,6 +280,51 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [videoMetaOpen, setVideoMetaOpen] = useState(false);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [focusedPickupShot, setFocusedPickupShot] = useState<string | null>(null);
+  const [pickupBusyId, setPickupBusyId] = useState<string | null>(null);
+
+  const handleTogglePickupAdopt = async (item: VideoPickupItem) => {
+    setPickupBusyId(item.pickupId);
+    try {
+      const updated = await api.updatePickup(projectId, seasonId, episode.episodeId, item.pickupId, {
+        adopted: !item.adopted,
+      });
+      pushToast({
+        tone: 'success',
+        title: updated.adopted ? '已采纳进剪映 01B_补镜覆轨' : '已暂停挂载（保留补镜素材）',
+      });
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '切换补镜挂载失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setPickupBusyId(null);
+    }
+  };
+
+  const handleDeletePickup = async (item: VideoPickupItem) => {
+    if (!window.confirm(`确定删除 ${item.shotNo ?? `任务${item.taskNo}`}（${item.startSec.toFixed(1)}s–${item.endSec.toFixed(1)}s）的这条补镜记录与视频文件吗？`)) {
+      return;
+    }
+    setPickupBusyId(item.pickupId);
+    try {
+      await api.deletePickup(projectId, seasonId, episode.episodeId, item.pickupId);
+      pushToast({ tone: 'success', title: '已删除局部补镜记录' });
+      onBumpMediaRefresh();
+      await onRefreshEpisode();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '删除补镜失败',
+        description: err instanceof Error ? err.message : '未知错误',
+      });
+    } finally {
+      setPickupBusyId(null);
+    }
+  };
 
   // Step 05 Post-edit state (JianyingPro draft mode, checklist persistence, wrap-up collapse)
   const [postEditMode, setPostEditMode] = useState<'full' | 'rough_only'>('full');
@@ -2260,8 +2319,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 src={selectedVideoTask.videoUrl}
                 className="aspect-[16/9] w-full rounded-xl border border-white/[0.12] bg-black"
               />
-              {/* Clickable shot duration segment bar (seeks videoRef) */}
-              {assignedShots.length > 0 && (() => {
+              {/* Clickable shot duration segment bar (seeks videoRef) + Local Pickup Shot CTA */}
+              {(() => {
                 const segs: Array<{ sn: string; startSec: number; endSec: number; dur: number }> = [];
                 let acc = 0;
                 for (const sn of assignedShots) {
@@ -2284,48 +2343,231 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   'border-emerald-400/45 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/35',
                   'border-violet-400/45 bg-violet-500/20 text-violet-100 hover:bg-violet-500/35',
                 ];
-                return (
-                  <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-zinc-300">
-                        来源分镜（点击色块跳播）
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onSelectNode(promptNodeId(selectedVideoTask.taskNo))}
-                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
-                      >
-                        <span>提示词任务{selectedVideoTask.taskNo}</span>
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    </div>
+                const shotRangeOptions = segs.map((s) => ({
+                  shotNo: s.sn,
+                  startSec: s.startSec,
+                  endSec: s.endSec,
+                  durationSec: s.dur,
+                }));
+                const focusedSeg =
+                  segs.find((s) => s.sn === focusedPickupShot) ?? segs[0] ?? null;
+                const parentDur = selectedVideoTask.videoDurationSec ?? selectedVideoTask.durationSec;
+                const taskPickups = (episode.pickups ?? []).filter(
+                  (p) => p.taskNo === selectedVideoTask.taskNo
+                );
 
-                    <div className="flex w-full gap-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
-                      {segs.map((seg, idx) => (
-                        <button
-                          key={seg.sn}
-                          type="button"
-                          title={`点击跳播至 ${seg.sn}（${fmtSec(seg.startSec)}-${fmtSec(seg.endSec)}s，共 ${fmtSec(seg.dur)}s）`}
-                          onClick={() => {
-                            if (videoRef.current) {
-                              videoRef.current.currentTime = seg.startSec;
-                              void videoRef.current.play().catch(() => {});
-                            }
-                          }}
-                          className={cn(
-                            'flex min-w-[60px] flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 leading-tight transition',
-                            barPalette[idx % barPalette.length]
-                          )}
-                          style={{ flexGrow: seg.dur, flexBasis: 0 }}
-                        >
-                          <span className="text-xs font-semibold">{seg.sn}</span>
-                          <span className="mt-0.5 font-mono text-xs tabular-nums opacity-80">
-                            {fmtSec(seg.startSec)}-{fmtSec(seg.endSec)}s
+                return (
+                  <>
+                    {segs.length > 0 && (
+                      <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-zinc-300">
+                            来源分镜（点击色块跳播）
                           </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                          <button
+                            type="button"
+                            onClick={() => onSelectNode(promptNodeId(selectedVideoTask.taskNo))}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-200 transition hover:border-amber-400/55 hover:bg-amber-500/20"
+                          >
+                            <span>提示词任务{selectedVideoTask.taskNo}</span>
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        <div className="flex w-full gap-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
+                          {segs.map((seg, idx) => {
+                            const isPicked = focusedSeg?.sn === seg.sn;
+                            return (
+                              <button
+                                key={seg.sn}
+                                type="button"
+                                title={`点击跳播至 ${seg.sn}（${fmtSec(seg.startSec)}-${fmtSec(seg.endSec)}s，共 ${fmtSec(seg.dur)}s）`}
+                                onClick={() => {
+                                  setFocusedPickupShot(seg.sn);
+                                  if (videoRef.current) {
+                                    videoRef.current.currentTime = seg.startSec;
+                                    void videoRef.current.play().catch(() => {});
+                                  }
+                                }}
+                                className={cn(
+                                  'flex min-w-[60px] flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 leading-tight transition',
+                                  barPalette[idx % barPalette.length],
+                                  isPicked && 'ring-1 ring-white/60'
+                                )}
+                                style={{ flexGrow: seg.dur, flexBasis: 0 }}
+                              >
+                                <span className="text-xs font-semibold">{seg.sn}</span>
+                                <span className="mt-0.5 font-mono text-xs tabular-nums opacity-80">
+                                  {fmtSec(seg.startSec)}-{fmtSec(seg.endSec)}s
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!isVoiceSeed && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenPickupModal({
+                                taskNo: selectedVideoTask.taskNo,
+                                parentVideoUrl: selectedVideoTask.videoUrl!,
+                                parentDurationSec: parentDur,
+                                shotRanges: shotRangeOptions,
+                                initialShotNo: focusedSeg?.sn,
+                                initialStartSec: focusedSeg?.startSec,
+                                initialEndSec: focusedSeg?.endSec,
+                                existingPickup: null,
+                              })
+                            }
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-teal-400/40 bg-teal-500/12 px-3 py-2 text-xs font-medium text-teal-200 transition hover:border-teal-300/65 hover:bg-teal-500/20"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Scissors className="h-3.5 w-3.5 text-teal-300" />
+                              <span>
+                                局部补镜
+                                {focusedSeg
+                                  ? ` · 仅重拍 ${focusedSeg.sn}（${fmtSec(focusedSeg.startSec)}-${fmtSec(focusedSeg.endSec)}s）`
+                                  : '（只重拍问题区间）'}
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono text-xs text-teal-300/90">
+                              直挂剪映 01B
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Pickup Shot Overlay Track List for this Task */}
+                    {!isVoiceSeed && taskPickups.length > 0 && (
+                      <div className="space-y-2 rounded-xl border border-teal-500/25 bg-[#0f1618] p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-200">
+                            <Scissors className="h-3.5 w-3.5 text-teal-300" />
+                            本任务补镜覆轨（{taskPickups.length}）
+                          </span>
+                          <span className="text-xs text-zinc-400">
+                            已采纳 {taskPickups.filter((p) => p.adopted && p.status === 'ready').length} 条
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {taskPickups.map((pk) => {
+                            const busy = pickupBusyId === pk.pickupId;
+                            return (
+                              <div
+                                key={pk.pickupId}
+                                className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0b0d13] p-2.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    {pk.shotNo && (
+                                      <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-sky-200">
+                                        {pk.shotNo}
+                                      </span>
+                                    )}
+                                    <span className="font-mono text-zinc-200">
+                                      {pk.startSec.toFixed(1)}s–{pk.endSec.toFixed(1)}s
+                                    </span>
+                                    <span className="font-mono text-zinc-400">
+                                      ({(pk.actualDurationSec ?? pk.durationSec).toFixed(1)}s)
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={cn(
+                                      'shrink-0 rounded px-1.5 py-0.5 text-xs font-medium',
+                                      pk.status === 'ready'
+                                        ? 'bg-emerald-500/15 text-[#6EE7B7]'
+                                        : pk.status === 'running'
+                                        ? 'bg-[#e2b354]/20 text-[#f6dfa2]'
+                                        : pk.status === 'failed'
+                                        ? 'bg-red-500/15 text-[#FCA5A5]'
+                                        : 'bg-white/[0.08] text-zinc-300'
+                                    )}
+                                  >
+                                    {pk.status === 'ready'
+                                      ? '已出片'
+                                      : pk.status === 'running'
+                                      ? '生成中…'
+                                      : pk.status === 'failed'
+                                      ? '未成功'
+                                      : '草案'}
+                                  </span>
+                                </div>
+
+                                {pk.instruction && (
+                                  <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                                    {pk.instruction}
+                                  </p>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {pk.status === 'ready' && pk.videoUrl && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenLightbox({
+                                            kind: 'video',
+                                            url: pk.videoUrl!,
+                                            title: `局部补镜 · 任务${pk.taskNo} ${pk.shotNo ?? ''} (${pk.startSec.toFixed(1)}s–${pk.endSec.toFixed(1)}s)`,
+                                            relPath: pk.videoRelPath,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded border border-white/[0.14] bg-white/[0.05] px-2 py-1 text-xs text-zinc-100 hover:bg-white/[0.1]"
+                                      >
+                                        <Play className="h-3 w-3" />
+                                        预览
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void handleTogglePickupAdopt(pk)}
+                                        className={cn(
+                                          'inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition disabled:opacity-50',
+                                          pk.adopted
+                                            ? 'border-[#34D399]/50 bg-[#34D399]/15 text-[#6EE7B7]'
+                                            : 'border-white/[0.14] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]'
+                                        )}
+                                      >
+                                        <Check className="h-3 w-3" />
+                                        {pk.adopted ? '已挂剪映 01B' : '采纳挂轨'}
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenPickupModal({
+                                        taskNo: selectedVideoTask.taskNo,
+                                        parentVideoUrl: selectedVideoTask.videoUrl!,
+                                        parentDurationSec: parentDur,
+                                        shotRanges: shotRangeOptions,
+                                        existingPickup: pk,
+                                      })
+                                    }
+                                    className="rounded border border-[#e2b354]/40 bg-[#e2b354]/10 px-2 py-1 text-xs text-[#f6dfa2] hover:bg-[#e2b354]/20"
+                                  >
+                                    {pk.status === 'ready' ? '微调/重拍' : '继续编辑'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeletePickup(pk)}
+                                    className="ml-auto inline-flex items-center gap-1 rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-xs text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                                    title="删除此补镜"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 );
               })()}
 
@@ -2567,6 +2809,25 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               AI 亲眼看画面、亲耳听原片音轨：主视频轨保持完整不切并保留原片自带声效；自动合成精修透明全息 UI 弹窗，并拆出全时长「BGM 配乐规划轨」与精简「必补音效规划轨」（均默认隐藏 0 遮挡）。字幕交由剪映自带「识别字幕」一键完成。
             </p>
 
+            {(() => {
+              const adoptedPickups = (episode.pickups ?? []).filter(
+                (p) => p.adopted && p.status === 'ready'
+              );
+              if (adoptedPickups.length === 0) return null;
+              return (
+                <div className="rounded-lg border border-teal-400/35 bg-teal-500/10 px-3 py-2 text-xs leading-relaxed text-teal-100">
+                  <span className="font-semibold text-teal-200">
+                    ✂ 已采纳 {adoptedPickups.length} 条局部补镜：
+                  </span>
+                  预装草稿时将自动新建「01B_补镜覆轨」并精准对位（
+                  {adoptedPickups
+                    .map((p) => `任务${p.taskNo}${p.shotNo ? `·${p.shotNo}` : ''} ${p.startSec.toFixed(1)}s`)
+                    .join('、')}
+                  ），同时在主轨对应区间自动静音，主视频一刀不切。
+                </div>
+              );
+            })()}
+
             {/* Mode Switch */}
             <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0c10] p-1">
               <button
@@ -2647,6 +2908,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
                       主视频 {cue.stats.videoSubclips} 段（未切）
                     </span>
+                    {(cue.stats.pickupClips ?? 0) > 0 && (
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-teal-200">
+                        补镜覆轨 {cue.stats.pickupClips} 条
+                      </span>
+                    )}
                     <span className="rounded bg-white/[0.06] px-1.5 py-0.5">
                       精修 UI {cue.stats.uiOverlays} 帧
                     </span>

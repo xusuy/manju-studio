@@ -10,7 +10,7 @@ export function requireInput(valid: unknown, message = '请求参数不正确'):
   if (!valid) throw new ApiError(400, 'BAD_REQUEST', message);
 }
 
-export function found<T>(value: T | undefined): T {
-  if (value === undefined) throw new ApiError(404, 'NOT_FOUND', '未找到指定资源');
+export function found<T>(value: T | undefined, message = '未找到指定资源'): T {
+  if (value === undefined) throw new ApiError(404, 'NOT_FOUND', message);
   return value;
 }

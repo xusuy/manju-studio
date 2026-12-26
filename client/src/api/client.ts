@@ -30,6 +30,7 @@ import type {
   StartAgentRunReq,
   StepNumber,
   StoryboardValidationReport,
+  VideoPickupItem,
 } from '@manju/shared';
 
 export class ApiError extends Error {
@@ -450,6 +451,131 @@ export const api = {
     apiFetch<AgentRunRecord>(`/agents/runs/${enc(runId)}/cancel`, {
       method: 'POST',
     }),
+
+  // Pickup Shots (局部补镜 -> 剪映 01B_补镜覆轨)
+  listPickups: (projectId: string, seasonId: string, episodeId: string) =>
+    apiFetch<VideoPickupItem[]>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups`
+    ),
+
+  createPickupDraft: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    body: {
+      taskNo: string;
+      shotNo?: string;
+      startSec: number;
+      endSec: number;
+      durationSec?: number;
+      resolution?: '480p' | '720p' | '1080p';
+      instruction?: string;
+      usePrevFrame?: boolean;
+    }
+  ) =>
+    apiFetch<VideoPickupItem>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/draft`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  updatePickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string,
+    body: {
+      startSec?: number;
+      endSec?: number;
+      durationSec?: number;
+      resolution?: '480p' | '720p' | '1080p';
+      instruction?: string;
+      usePrevFrame?: boolean;
+      promptMarkdown?: string;
+      adopted?: boolean;
+      rebuildPrompt?: boolean;
+    }
+  ) =>
+    apiFetch<VideoPickupItem>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  aiPolishPickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string,
+    instruction?: string
+  ) =>
+    apiFetch<VideoPickupItem>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}/ai-polish`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ instruction }),
+      }
+    ),
+
+  estimatePickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string,
+    body?: { resolution?: '480p' | '720p' | '1080p'; seed?: number }
+  ) =>
+    apiFetch<HappyWanEstimateResult>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}/estimate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      }
+    ),
+
+  generatePickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string,
+    body?: { resolution?: '480p' | '720p' | '1080p'; seed?: number; dryRunOnly?: boolean }
+  ) =>
+    apiFetch<VideoPickupItem>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      }
+    ),
+
+  recoverPickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string
+  ) =>
+    apiFetch<VideoPickupItem>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}/recover`,
+      {
+        method: 'POST',
+      }
+    ),
+
+  deletePickup: (
+    projectId: string,
+    seasonId: string,
+    episodeId: string,
+    pickupId: string
+  ) =>
+    apiFetch<{ deleted: true; pickupId: string }>(
+      `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes/${enc(episodeId)}/pickups/${enc(pickupId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 };
 
 const STREAM_EVENT_TYPES: ReadonlyArray<AgentStreamEvent['type']> = [

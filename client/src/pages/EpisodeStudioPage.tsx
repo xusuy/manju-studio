@@ -28,6 +28,7 @@ import type {
   ScriptValidationReport,
   StepNumber,
   StoryboardValidationReport,
+  VideoPickupItem,
 } from '@manju/shared';
 import { ApiError, api, subscribeAgentRunStream } from '../api/client';
 import { AgentConfigModal } from '../components/AgentConfigModal';
@@ -54,6 +55,10 @@ import {
   HappyWanGenModal,
   type HappyWanConfirmPayload,
 } from '../components/canvas/HappyWanGenModal';
+import {
+  PickupShotModal,
+  type PickupShotRangeOption,
+} from '../components/canvas/PickupShotModal';
 import { NodeInspectorDrawer } from '../components/canvas/NodeInspectorDrawer';
 import { PipelineCanvasView } from '../components/canvas/PipelineCanvasView';
 import { ScriptQaFusionView } from '../components/canvas/ScriptQaFusionView';
@@ -112,6 +117,23 @@ export const EpisodeStudioPage: React.FC = () => {
     taskNo: string;
     resolution?: string;
   }>({ open: false, taskNo: '' });
+  const [pickupModal, setPickupModal] = useState<{
+    open: boolean;
+    taskNo: string;
+    parentVideoUrl: string;
+    parentDurationSec: number;
+    shotRanges: PickupShotRangeOption[];
+    initialShotNo?: string;
+    initialStartSec?: number;
+    initialEndSec?: number;
+    existingPickup?: VideoPickupItem | null;
+  }>({
+    open: false,
+    taskNo: '',
+    parentVideoUrl: '',
+    parentDurationSec: 0,
+    shotRanges: [],
+  });
 
   // Unified AI run state
   const [dryRunPreview, setDryRunPreview] = useState(false);
@@ -1930,6 +1952,12 @@ export const EpisodeStudioPage: React.FC = () => {
             onOpenHappyWanModal={(taskNo, resolution) =>
               setHwModal({ open: true, taskNo, resolution })
             }
+            onOpenPickupModal={(params) =>
+              setPickupModal({
+                open: true,
+                ...params,
+              })
+            }
             onCreateOrEnterNextEpisode={handleCreateOrEnterNextEpisode}
             mappingPreview={mappingPreview}
             onMappingPreviewChange={setMappingPreview}
@@ -2072,6 +2100,25 @@ export const EpisodeStudioPage: React.FC = () => {
         initialResolution={hwModal.resolution}
         onClose={() => setHwModal((prev) => ({ ...prev, open: false }))}
         onConfirm={handleConfirmHappyWan}
+      />
+      <PickupShotModal
+        open={pickupModal.open}
+        projectId={projectId}
+        seasonId={seasonId}
+        episodeId={episodeId}
+        taskNo={pickupModal.taskNo}
+        parentVideoUrl={pickupModal.parentVideoUrl}
+        parentDurationSec={pickupModal.parentDurationSec}
+        shotRanges={pickupModal.shotRanges}
+        initialShotNo={pickupModal.initialShotNo}
+        initialStartSec={pickupModal.initialStartSec}
+        initialEndSec={pickupModal.initialEndSec}
+        existingPickup={pickupModal.existingPickup}
+        onClose={() => setPickupModal((prev) => ({ ...prev, open: false }))}
+        onChanged={async () => {
+          setMediaRefreshKey((k) => k + 1);
+          await refreshEpisodeOnly();
+        }}
       />
       <SourceEditorModal
         open={fileModal.open}
