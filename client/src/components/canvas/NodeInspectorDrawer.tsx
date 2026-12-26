@@ -2492,16 +2492,58 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               label: '前往 04A · 视频提示词',
             };
 
+      const ledgerRunningTop =
+        liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general') ||
+        (aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit');
+      const nonVideoBusyTop = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+
       return (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="w-fit rounded border border-teal-500/35 bg-teal-500/15 px-2.5 py-1 text-xs font-semibold text-teal-200">
               05 · 后期剪辑与成片
             </div>
-            <span className="font-mono text-xs text-zinc-400">
-              底片 {pe?.mainVideoReadyCount ?? 0}/{pe?.mainVideoTotalCount ?? 0}
-            </span>
+            <div className="flex items-center gap-2">
+              {step6Done && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#34D399]/40 bg-[#34D399]/15 px-2 py-0.5 text-xs font-medium text-[#6EE7B7]">
+                  <CheckCircle2 className="h-3 w-3" />
+                  账本已完结
+                </span>
+              )}
+              <span className="font-mono text-xs text-zinc-400">
+                底片 {pe?.mainVideoReadyCount ?? 0}/{pe?.mainVideoTotalCount ?? 0}
+              </span>
+            </div>
           </div>
+
+          {/* Direct top-level CTA for pending ledger write-back (zero scrolling/expanding) */}
+          {!step6Locked && !step6Done && (
+            <div className="space-y-2.5 rounded-xl border border-[#e2b354]/40 bg-[#e2b354]/[0.08] p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#f6dfa2]">
+                  <Archive className="h-4 w-4 shrink-0 text-[#e2b354]" />
+                  <span>本集定稿账本待回写</span>
+                </div>
+                <span className="font-mono text-xs text-[#e2b354]/90">4/5 → 5/5</span>
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-300">
+                AI 自动同步实时账本、单元排期与进度表并直接完结，不阻塞 04B 视频生成，完成后自动解锁下一集。
+              </p>
+              <button
+                type="button"
+                disabled={ledgerRunningTop || nonVideoBusyTop}
+                onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] shadow-[0_8px_22px_-8px_rgba(226,179,84,0.75)] transition hover:brightness-110 disabled:opacity-50"
+              >
+                {ledgerRunningTop ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {ledgerRunningTop ? 'AI 正在自动回写定稿账本…' : 'AI 一键自动回写并完成定稿账本'}
+              </button>
+            </div>
+          )}
 
           {/* Stage ①: AI Pre-Assembly JianyingPro Multi-Track Draft */}
           <div className="space-y-3 rounded-xl border border-teal-500/25 bg-gradient-to-b from-[#101c1c] to-[#11131a] p-3.5">

@@ -38,6 +38,7 @@ import { RuleLibraryModal } from '../components/RuleLibraryModal';
 import type { FileBufferState } from '../components/steps/types';
 import { useToast } from '../components/Toast';
 import {
+  ARCHIVE_NODE_ID,
   EMPTY_PROMPT_NODE_ID,
   EMPTY_SHOT_NODE_ID,
   promptNodeId,
@@ -1860,6 +1861,12 @@ export const EpisodeStudioPage: React.FC = () => {
               setInspectorOpen(true);
             }}
             onAckStale={handleAckStale}
+            onStartLedgerSync={() => {
+              setSelectedNodeId(ARCHIVE_NODE_ID);
+              setInspectorTab('node');
+              setInspectorOpen(true);
+              void handleStartAiRun({ step: 6, taskKind: 'general', dryRun: dryRunPreview });
+            }}
           />
 
           <NodeInspectorDrawer

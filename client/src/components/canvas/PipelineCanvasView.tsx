@@ -91,6 +91,7 @@ interface PipelineCanvasViewProps {
   focusRequest?: { nodeId: string; seq: number } | null;
   onOpenAiTab?: () => void;
   onAckStale?: (steps: StepNumber[]) => void | Promise<void>;
+  onStartLedgerSync?: () => void;
 }
 
 const WORLD_WIDTH = 2000;
@@ -143,6 +144,7 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
   focusRequest = null,
   onOpenAiTab,
   onAckStale,
+  onStartLedgerSync,
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -1721,6 +1723,31 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {step6 && step6.status !== 'locked' && step6.status !== 'completed' && onStartLedgerSync && (() => {
+                        const ledgerRunning = liveRuns.some(
+                          (r) => r.run.step === 6 && r.run.taskKind === 'general'
+                        );
+                        const nonVideoBusy = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+                        return (
+                          <button
+                            type="button"
+                            disabled={ledgerRunning || nonVideoBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onStartLedgerSync();
+                            }}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] shadow-[0_6px_18px_-6px_rgba(226,179,84,0.65)] transition hover:brightness-110 disabled:opacity-50"
+                          >
+                            {ledgerRunning ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            {ledgerRunning ? 'AI 正在自动回写定稿账本…' : 'AI 自动回写定稿账本'}
+                          </button>
+                        );
+                      })()}
 
                       {step6?.status === 'completed' && (
                         <div className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-2 text-xs text-[#6EE7B7]">
