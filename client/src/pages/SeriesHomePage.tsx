@@ -891,13 +891,22 @@ export const SeriesHomePage: React.FC = () => {
                   style={{ animationDelay: '110ms' }}
                 >
                   <div
-                    className="inline-flex items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3.5 py-1 text-xs tracking-[0.12em] text-[#F2D48E] backdrop-blur-xl"
+                    className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3.5 py-1 text-xs tracking-[0.12em] text-[#F2D48E] backdrop-blur-xl"
                     title={project.visualStyle}
                   >
                     <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354] shadow-[0_0_10px_rgba(226,179,84,0.9)]" />
                     <span>
                       第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
                       {selectedSeason ? ` · ${formatSeasonTitleDisplay(selectedSeason.title)}` : ''}
+                    </span>
+                    <span className="text-zinc-500">/</span>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 font-medium',
+                        project.orientation === 'portrait' ? 'text-[#E9D5FF]' : 'text-[#BAE6FD]'
+                      )}
+                    >
+                      {project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9'}
                     </span>
                     <span className="text-zinc-500">/</span>
                     <span className="text-zinc-200">{compactStyleLabel(project.visualStyle)}</span>

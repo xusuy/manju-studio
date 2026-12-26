@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clapperboard, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { ProjectDetail } from '@manju/shared';
+import type { ProjectDetail, ScreenOrientation } from '@manju/shared';
 import { cn } from '../utils/format';
 
 interface CreateProjectModalProps {
@@ -21,6 +21,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
   const [seasonTitle, setSeasonTitle] = useState('第一季');
   const [targetEpisodes, setTargetEpisodes] = useState(60);
   const [visualStyle, setVisualStyle] = useState('暗黑国风 3D 漫剧');
+  const [orientation, setOrientation] = useState<ScreenOrientation>('landscape');
   const [template, setTemplate] = useState<'standard' | 'blank'>('standard');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
         seasonTitle: seasonTitle.trim() || '第一季',
         targetEpisodes: Math.max(1, Math.min(999, Number(targetEpisodes) || 60)),
         visualStyle: visualStyle.trim() || '电影感 3D 漫剧',
+        orientation,
         template,
       });
       setName('');
@@ -147,6 +149,63 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               placeholder="暗黑国风 3D 漫剧 / 赛博废土 / 仙侠轻喜剧"
               className="w-full rounded-lg border border-white/10 bg-[#0D0E12] px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-[#E5A93C]/60"
             />
+          </div>
+
+          <div>
+            <label className="mb-2 block text-xs font-medium text-zinc-300">成片画幅方向</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setOrientation('landscape')}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg border p-3 text-left transition',
+                  orientation === 'landscape'
+                    ? 'border-[#38BDF8]/65 bg-[#38BDF8]/10 text-zinc-100'
+                    : 'border-white/[0.08] bg-[#0D0E12] text-zinc-300 hover:border-white/20'
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-10 shrink-0 items-center justify-center rounded border font-mono text-xs',
+                    orientation === 'landscape'
+                      ? 'border-[#38BDF8]/70 bg-[#38BDF8]/15 text-[#BAE6FD]'
+                      : 'border-white/20 bg-white/[0.04] text-zinc-400'
+                  )}
+                >
+                  16:9
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">横屏漫剧</div>
+                  <div className="text-xs text-zinc-400">1920×1080 宽银幕</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOrientation('portrait')}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg border p-3 text-left transition',
+                  orientation === 'portrait'
+                    ? 'border-[#C084FC]/65 bg-[#C084FC]/10 text-zinc-100'
+                    : 'border-white/[0.08] bg-[#0D0E12] text-zinc-300 hover:border-white/20'
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-9 w-7 shrink-0 items-center justify-center rounded border font-mono text-xs',
+                    orientation === 'portrait'
+                      ? 'border-[#C084FC]/70 bg-[#C084FC]/15 text-[#E9D5FF]'
+                      : 'border-white/20 bg-white/[0.04] text-zinc-400'
+                  )}
+                >
+                  9:16
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">竖屏短剧</div>
+                  <div className="text-xs text-zinc-400">1080×1920 竖屏流</div>
+                </div>
+              </button>
+            </div>
           </div>
 
           <div>

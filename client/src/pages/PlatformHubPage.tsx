@@ -502,7 +502,9 @@ export const PlatformHubPage: React.FC = () => {
     hoveredSlot?.kind === 'empty'
       ? `${hoveredSlot.inspiration.enLabel} · ${hoveredSlot.inspiration.tag}`
       : focusedProject
-      ? `第 ${pad2(focusedProject.currentSeason)} 季 · ${compactStyleLabel(focusedProject.visualStyle)}`
+      ? `第 ${pad2(focusedProject.currentSeason)} 季 · ${
+          focusedProject.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9'
+        } · ${compactStyleLabel(focusedProject.visualStyle)}`
       : '导演片场 · 星环剧目展台';
 
   return (
@@ -806,6 +808,36 @@ export const PlatformHubPage: React.FC = () => {
                                   isCenter && 'tactile-layer-front'
                                 )}
                               >
+                                {/* Crisp Screen Orientation Spec Badge (横屏 16:9 / 竖屏 9:16) */}
+                                <div className="mb-2 flex items-center gap-2">
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium backdrop-blur-md',
+                                      slot.project.orientation === 'portrait'
+                                        ? 'border-[#C084FC]/45 bg-[#060608]/75 text-[#E9D5FF]'
+                                        : 'border-[#38BDF8]/40 bg-[#060608]/75 text-[#BAE6FD]'
+                                    )}
+                                  >
+                                    {slot.project.orientation === 'portrait' ? (
+                                      <span
+                                        className="inline-block h-3.5 w-2 rounded-[2px] border border-current bg-current/15"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <span
+                                        className="inline-block h-2.5 w-3.5 rounded-[2px] border border-current bg-current/15"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>
+                                      {slot.project.orientation === 'portrait' ? '竖屏' : '横屏'}
+                                    </span>
+                                    <span className="font-mono opacity-85">
+                                      {slot.project.aspectRatio || (slot.project.orientation === 'portrait' ? '9:16' : '16:9')}
+                                    </span>
+                                  </span>
+                                </div>
+
                                 <h2
                                   className={cn(
                                     'font-display font-semibold leading-tight tracking-[0.05em] text-white',

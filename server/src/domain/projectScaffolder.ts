@@ -19,6 +19,7 @@ function makeEpisode(root:string, seasonId:string, number:number) {
 
 export function createProject(input:CreateProjectReq) {
   const {name,seasonTitle,targetEpisodes,visualStyle,template} = input;
+  const orientation = input.orientation === 'portrait' ? 'portrait' : 'landscape';
   requireInput(typeof name === 'string' &&
     typeof seasonTitle === 'string' && typeof visualStyle === 'string' && Number.isSafeInteger(targetEpisodes) &&
     targetEpisodes > 0 && (template==='standard' || template==='blank'));
@@ -41,7 +42,7 @@ export function createProject(input:CreateProjectReq) {
   const templates = path.join(STUDIO_ROOT,'server/templates');
   for (const file of fs.readdirSync(templates).filter(n=>n.endsWith('.md')))
     write('规则库/'+file,template==='standard' ? fs.readFileSync(path.join(templates,file),'utf8') : '# '+file.slice(3,-3));
-  write(ledgerPath,JSON.stringify({项目名称:name,视觉路线:visualStyle,当前季数:1,已完成集数:0,目标集数:targetEpisodes,
+  write(ledgerPath,JSON.stringify({项目名称:name,视觉路线:visualStyle,画幅方向:orientation==='portrait' ? '竖屏 9:16' : '横屏 16:9',当前季数:1,已完成集数:0,目标集数:targetEpisodes,
     角色状态账本:[],已建视觉资产编号索引:{}},null,2));
   for (const rel of ['状态库/05_主角团人设与视觉锚点.md','状态库/11_场景母图提示词库.md',
     season+'/'+poolFile,'确权证物库/归档指南.md']) write(rel,'# '+path.basename(rel,'.md'));

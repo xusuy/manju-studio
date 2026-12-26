@@ -136,10 +136,14 @@ export interface SeasonSummary {
   seasonAssetCount: number;
 }
 
+export type ScreenOrientation = 'landscape' | 'portrait';
+
 export interface ProjectSummary {
   projectId: string;
   name: string;
   visualStyle: string;
+  orientation: ScreenOrientation;
+  aspectRatio: '16:9' | '9:16';
   currentSeason: number;
   completedEpisodes: number;
   targetEpisodes: number;
@@ -312,6 +316,7 @@ export interface CreateProjectReq {
   seasonTitle: string;
   targetEpisodes: number;
   visualStyle: string;
+  orientation?: ScreenOrientation;
   template: 'standard' | 'blank';
 }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ALLOWED_MEDIA_EXTS, MAX_QA_RETRIES, PIPELINE_STAGES, type AgentRunRecord, type EpisodeDetail,
   type EpisodePostEditInfo, type MediaAssetCategory, type MediaAssetItem, type PostEditCueSheet,
-  type ProjectAssetsPayload, type ProjectDetail, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
+  type ProjectAssetsPayload, type ProjectDetail, type ScreenOrientation, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
 import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
 import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
@@ -45,6 +45,43 @@ function seasonBlueprints(root:string, seasons:SeasonSummary[]):SeasonBlueprint[
       alreadyCreated:seasons.some(s=>s.seasonNumber===seasonNumber)});
   }
   return result;
+}
+
+function parseOrientationHint(text:string):ScreenOrientation | undefined {
+  if (!text) return undefined;
+  if (/竖屏|9\s*[:：]\s*16|1080\s*[×xX*]\s*1920|portrait/i.test(text)) return 'portrait';
+  if (/横屏|16\s*[:：]\s*9|1920\s*[×xX*]\s*1080|landscape/i.test(text)) return 'landscape';
+  return undefined;
+}
+
+function detectProjectOrientation(root:string, ledger:Record<string,unknown>):{
+  orientation:ScreenOrientation;
+  aspectRatio:'16:9' | '9:16';
+} {
+  const explicit = [ledger.画幅方向, ledger.画面比例, ledger.画幅, ledger.视频画幅, ledger.成片画幅]
+    .filter((v):v is string => typeof v === 'string')
+    .join(' ');
+  const fromExplicit = parseOrientationHint(explicit);
+  if (fromExplicit) return {orientation:fromExplicit, aspectRatio:fromExplicit==='portrait' ? '9:16' : '16:9'};
+
+  const fromStyle = parseOrientationHint(String(ledger.视觉路线 ?? ''));
+  if (fromStyle) return {orientation:fromStyle, aspectRatio:fromStyle==='portrait' ? '9:16' : '16:9'};
+
+  const specDocs = [
+    '规则库/09_分镜与3D视觉规范.md',
+    '规则库/11_视频提示词构建规范.md',
+    '规则库/01_合规与审片红线.md',
+    'AGENTS.md',
+  ];
+  let portraitScore = 0, landscapeScore = 0;
+  for (const rel of specDocs) {
+    const content = readFile(root, rel).content;
+    if (!content) continue;
+    portraitScore += (content.match(/竖屏|9\s*[:：]\s*16|1080\s*[×xX*]\s*1920/g) ?? []).length;
+    landscapeScore += (content.match(/横屏|16\s*[:：]\s*9|1920\s*[×xX*]\s*1080/g) ?? []).length;
+  }
+  const orientation:ScreenOrientation = portraitScore > landscapeScore ? 'portrait' : 'landscape';
+  return {orientation, aspectRatio:orientation==='portrait' ? '9:16' : '16:9'};
 }
 
 export function discoverProjects() {
@@ -246,7 +283,8 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
         : `第 ${pad(lastSeason.seasonNumber)} 季尚有未完成回写的剧集（已完成 ${doneInLast} / ${lastSeason.episodes.length} 集），需上一季完结后方可开启新一季`;
     }
   }
-  const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),currentSeason,
+  const {orientation, aspectRatio} = detectProjectOrientation(root, ledger);
+  const detail:ProjectDetail = {projectId,name:projectName,visualStyle:String(ledger.视觉路线 ?? ''),orientation,aspectRatio,currentSeason,
     coverGallery:[...new Set(covers)].slice(0,4),seasonBlueprints:seasonBlueprints(root,seasons),
     canCreateNextSeason,nextSeasonBlockReason,
     completedEpisodes,targetEpisodes,
