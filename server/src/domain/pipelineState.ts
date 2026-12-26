@@ -29,14 +29,17 @@ export function qaConclusion(content:string) {
   if (verdicts?.length === 1) return verdicts[0];
 }
 
-export function episodeScriptConfig(state:EpisodeState) {
-  const spec = state.scriptSpec ?? 90;
+export const defaultScriptSpec = (episodeNumber?:number):ScriptSpec =>
+  episodeNumber !== undefined && episodeNumber >= 4 ? 70 : 90;
+
+export function episodeScriptConfig(state:EpisodeState, episodeNumber?:number) {
+  const spec = state.scriptSpec ?? defaultScriptSpec(episodeNumber);
   const rhythmMode = state.rhythmMode ?? 'four_beat';
   return {spec,rhythmMode,configFingerprint:`${spec}:${rhythmMode}`};
 }
 
 export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:ScriptSpec, rhythmMode?:RhythmMode) {
-  const cfg = episodeScriptConfig(ep.state);
+  const cfg = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
   const script = validateScript(kind === 'script' && content !== undefined ? content : ep.files[1].content,
     spec ?? cfg.spec,rhythmMode ?? cfg.rhythmMode);
   if (kind === 'script') return script;
@@ -47,7 +50,7 @@ export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan
 
 export function buildSteps(ep:Episode, activeStep?:StepNumber) {
   const {state,files,detail,ledger} = ep;
-  const cfg = episodeScriptConfig(state);
+  const cfg = episodeScriptConfig(state, detail.episodeNumber);
   const script = validateScript(files[1].content,cfg.spec,cfg.rhythmMode);
   const board = validateStoryboard(files[3].content,ep.assets,ledger);
   const wan = files[4].exists && validateHappywan(files[4].content,ep.assets,script.extractedLines,board.shots,detail.videoClips);
@@ -97,8 +100,9 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
     const baseline = state.baselines?.[step] ?? {};
     // 第 6 步的账本全剧共享，只有本集已回写时才算本集产物。
     const hasOutput = file.exists && (step !== 6 || item.status === 'completed');
+    const defaultFp = `${defaultScriptSpec(detail.episodeNumber)}:four_beat`;
     if (step >= 2 && step <= 6 && baseline.__settings__ === undefined &&
-        (Object.keys(baseline).length || hasOutput) && cfg.configFingerprint !== '90:four_beat') {
+        (Object.keys(baseline).length || hasOutput) && cfg.configFingerprint !== defaultFp) {
       item.stale = {isStale:true,reason:'剧作规格或节奏模式已变更，请复核',upstreamFile:'剧作规格配置'};
     }
     for (const [rel,hash] of Object.entries(baseline)) {
@@ -121,7 +125,7 @@ export function recordStep(ep:Episode, step:StepNumber) {
     : step === 1 ? [files[0].relPath]
     : step === 4 || step === 5 ? [files[1].relPath,files[step-2].relPath] : [files[step-2].relPath];
   const baseline = Object.fromEntries(upstream.map(rel => [rel,readFile(ep.root,rel).sha256]));
-  if (step >= 2 && step <= 6) baseline.__settings__ = episodeScriptConfig(state).configFingerprint;
+  if (step >= 2 && step <= 6) baseline.__settings__ = episodeScriptConfig(state, detail.episodeNumber).configFingerprint;
   (state.baselines ??= {})[step] = baseline;
   if (step === 3) {
     const report = readFile(ep.root,files[2].relPath);

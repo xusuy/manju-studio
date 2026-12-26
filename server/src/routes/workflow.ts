@@ -114,6 +114,25 @@ export function workflowRoutes(runner:Runner) {
       if (scriptSpec !== undefined) state.scriptSpec = scriptSpec;
       (state.history ??= []).push({at:new Date().toISOString(),action:'settings',note:JSON.stringify(body)});
       saveState(projectId,detail.episodeKey,state);
+      if (scriptSpec !== undefined) {
+        const ep = getEpisode(projectId,seasonId,episodeId);
+        const beatFile = ep.files[0];
+        if (beatFile.exists && beatFile.content) {
+          const specLabel = scriptSpec === 70 ? '65–70 秒' : `${scriptSpec} 秒`;
+          const splitIdx = beatFile.content.search(/^##\s/m);
+          const head = splitIdx === -1 ? beatFile.content : beatFile.content.slice(0, splitIdx);
+          const tail = splitIdx === -1 ? '' : beatFile.content.slice(splitIdx);
+          const updatedHead = head.replace(
+            /(?:65\s*[–—\-~～]\s*70|(?:90|120)(?:\s*±\s*3)?)\s*秒/g,
+            specLabel
+          );
+          if (updatedHead !== head) {
+            const abs = resolveSafeProjectPath(ep.root, beatFile.relPath, { forWrite: true });
+            fs.writeFileSync(abs, updatedHead + tail);
+            if (state.step1Approved) recordStep(getEpisode(projectId,seasonId,episodeId), 1);
+          }
+        }
+      }
       res.json({ok:true,data:getEpisode(projectId,seasonId,episodeId,runner.active()).detail});
     }).catch(next);
   });

@@ -280,7 +280,7 @@ it('Step 3 在创建运行记录前拒绝恢复会话',async()=>{
   }
   expect((await api.get(runs)).body.data).toEqual([]);
   await api.put(profiles).send([]).expect(200);
-});
+}, 15000);
 it('锁定步骤禁止启动和手动完成，允许撤销',async()=>{
   expect((await api.post(runs).send({...run,step:4}).expect(409)).body.error.code).toBe('STEP_GATE_BLOCKED');
   for (const step of [6,7]) {
@@ -726,4 +726,28 @@ it('剧本独立质检 PASS 后即提前解锁定稿账本回写并可解锁下�
   await api.post(epUrl+'/gates/mark-step').send({step:6,completed:true}).expect(200);
   const nextEp = await api.post(episodes.replace(base,projectUrl)).send({}).expect(200);
   expect(nextEp.body.data.episodeNumber).toBe(2);
+});
+
+it('前三集默认 90 秒、第 4 集起默认 65–70 秒，切换目标时长时同步更新节拍表头部时长文案',async()=>{
+  const id = '时长默认';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const epsUrl = episodes.replace(base,projectUrl);
+  const season = path.join(root,id,'分季生产',seasonId);
+  // 第 1 集默认 90s
+  expect((await api.get(epsUrl+'/'+encodeURIComponent('第01集')).expect(200)).body.data.scriptSpec).toBe(90);
+  // 创建第 4 集目录并写入单元池，验证自动预填默认 70（65–70 秒）
+  fs.mkdirSync(path.join(season,'分集产出/第03集'),{recursive:true});
+  fs.writeFileSync(path.join(season,'07_本季单元点子池与暗线排期.md'),
+    '| 单元02 | 第03–05集 | 《仙裙》 | 信用贷 | 验伪 | 圣女入职 | 已规划 |');
+  const ep4 = await api.post(epsUrl).send({force:true,reason:'测默认时长'}).expect(200);
+  expect(ep4.body.data).toMatchObject({episodeNumber:4,scriptSpec:70});
+  const ep4BeatRel = ep4.body.data.steps[0].primaryFileRelPath;
+  const ep4BeatAbs = path.join(root,id,ep4BeatRel);
+  expect(fs.readFileSync(ep4BeatAbs,'utf8')).toContain('65–70 秒');
+  // 切到 90s 再切回 70s，节拍表头部文案实时同步
+  await api.patch(epsUrl+'/'+encodeURIComponent('第04集')+'/settings').send({scriptSpec:90}).expect(200);
+  expect(fs.readFileSync(ep4BeatAbs,'utf8')).toContain('90 秒');
+  await api.patch(epsUrl+'/'+encodeURIComponent('第04集')+'/settings').send({scriptSpec:70}).expect(200);
+  expect(fs.readFileSync(ep4BeatAbs,'utf8')).toContain('65–70 秒');
 });

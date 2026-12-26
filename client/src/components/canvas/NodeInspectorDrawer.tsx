@@ -844,7 +844,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               })}
             </div>
             <p className="text-xs leading-relaxed text-zinc-400">
-              AI 将自动读取剧集大纲与状态账本，自主决定本集叙事结构与节拍分布。
+              规则默认：第 1–3 集 90s，第 4 集起默认 65–70s；切换时长会自动同步节拍表规格。
             </p>
           </div>
 

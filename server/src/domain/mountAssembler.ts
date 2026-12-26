@@ -5,7 +5,7 @@ import { validateScript } from '../validators/scriptValidator.js';
 
 export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKind='general'):MountPlan {
   const {stageCode,title,role,requiresIsolatedSession,mountTemplates} = PIPELINE_STAGES[step-1];
-  const {spec,rhythmMode} = episodeScriptConfig(ep.state);
+  const {spec,rhythmMode} = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
   const templates = taskKind==='image_gen' ? [
     {pathTemplate:'AGENTS.md',label:'项目归档铁律',readOnly:true},
     {pathTemplate:ep.files[3].relPath,label:'本集分镜表',readOnly:true},

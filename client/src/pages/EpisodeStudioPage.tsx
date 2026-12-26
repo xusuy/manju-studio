@@ -1338,6 +1338,10 @@ export const EpisodeStudioPage: React.FC = () => {
         const updated = await api.updateEpisodeSettings(projectId, seasonId, episodeId, patch);
         if (key !== routeKeyRef.current) return false;
         setEpisode(updated);
+        if (patch.scriptSpec !== undefined) {
+          const beatPath = updated.steps[0]?.primaryFileRelPath;
+          if (beatPath) void loadFileIntoBuffer(beatPath, true);
+        }
         void refreshReports(updated);
         return true;
       } catch (err) {
@@ -1352,7 +1356,7 @@ export const EpisodeStudioPage: React.FC = () => {
         if (key === routeKeyRef.current) setSettingsSaving(false);
       }
     },
-    [projectId, seasonId, episodeId, pushToast, refreshReports]
+    [projectId, seasonId, episodeId, pushToast, refreshReports, loadFileIntoBuffer]
   );
 
   // Navigation & Episode creation

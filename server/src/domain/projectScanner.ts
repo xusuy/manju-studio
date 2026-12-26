@@ -238,7 +238,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
       const episodeKey = 'S'+pad(seasonNumber)+'E'+pad(episodeNumber);
       const episodeDir = seasonDir+'/分集产出/'+episodeId;
       const state = states[episodeKey] ?? {};
-      const {spec:scriptSpec,rhythmMode} = episodeScriptConfig(state);
+      const {spec:scriptSpec,rhythmMode} = episodeScriptConfig(state, episodeNumber);
       const files = PIPELINE_STAGES.map(s=>readFile(root,expand(s.outputTemplate!,{episodeDir,seasonDir})));
       const videoClips = videos(projectId,episodeDir+'/视频底片');
       clips.push(...videoClips);

@@ -141,7 +141,7 @@ export class Runner {
     const projectAbs = ep.root.replace(/\\/g, '/');
     const absPath = (rel:string) => path.join(ep.root,rel).replace(/\\/g, '/');
     const files = plan.files.map(file=>`${file.relPath}（绝对路径：${absPath(file.relPath)}）${file.readOnly?'（只读）':''}`);
-    const {spec,rhythmMode} = episodeScriptConfig(ep.state);
+    const {spec,rhythmMode} = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
     const step2FormatNote = step === 2 && !image ? (
       rhythmMode === 'four_beat'
         ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
