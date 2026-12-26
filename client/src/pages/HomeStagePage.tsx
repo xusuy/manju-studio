@@ -348,7 +348,7 @@ export const HomeStagePage: React.FC = () => {
             欢迎来到漫剧片场
           </h1>
           <p className="mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
-            当前工作区还没有挂载漫剧项目。创建首个项目后即可体验 6 步渐进式剧本、分镜、质检、视频与后期流水线。
+            当前工作区还没有挂载漫剧项目。创建首个项目后即可体验 5 步渐进式节拍、剧本质检、分镜、视频与后期流水线。
           </p>
           <button
             type="button"
@@ -610,7 +610,7 @@ export const HomeStagePage: React.FC = () => {
                   分集生产胶片轨
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  点击任意剧集直达 6 步渐进式制作工作台
+                  点击任意剧集直达 5 步渐进式制作工作台
                 </p>
               </div>
               <span className="font-mono text-xs tabular-nums text-zinc-400">
@@ -652,17 +652,37 @@ export const HomeStagePage: React.FC = () => {
                       {ep.title || ep.episodeKey}
                     </div>
                     <div className="mt-4 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5" title="6 步流水线状态">
-                        {ep.stepStatuses.map((st, idx) => {
-                          const meta = getStepStatusMeta(st);
-                          return (
-                            <span
-                              key={idx}
-                              title={`Step ${idx + 1}: ${meta.label}`}
-                              className={cn('h-2 w-2 rounded-full', meta.dotClass)}
-                            />
-                          );
-                        })}
+                      <div className="flex items-center gap-1.5" title="5 步流水线状态">
+                        {(() => {
+                          const s = ep.stepStatuses;
+                          const stage2 =
+                            s[1] === 'completed' && s[2] === 'completed'
+                              ? 'completed'
+                              : s[2] === 'blocked_circuit'
+                              ? 'blocked_circuit'
+                              : s[1] === 'in_progress' || s[2] === 'in_progress'
+                              ? 'in_progress'
+                              : s[1] === 'locked' && s[2] === 'locked'
+                              ? 'locked'
+                              : 'ready';
+                          const stageDots = [
+                            { label: '01 节拍策划', status: s[0] ?? 'locked' },
+                            { label: '02 剧本×质检', status: stage2 },
+                            { label: '03 分镜拆解', status: s[3] ?? 'locked' },
+                            { label: '04 视频出片', status: s[4] ?? 'locked' },
+                            { label: '05 后期与账本', status: s[5] ?? 'locked' },
+                          ] as const;
+                          return stageDots.map((stage, idx) => {
+                            const meta = getStepStatusMeta(stage.status);
+                            return (
+                              <span
+                                key={idx}
+                                title={`${stage.label}：${meta.label}`}
+                                className={cn('h-2 w-2 rounded-full', meta.dotClass)}
+                              />
+                            );
+                          });
+                        })()}
                       </div>
                       <span className="font-mono text-xs tabular-nums text-zinc-300">
                         {ep.completedSteps}/{ep.totalSteps}

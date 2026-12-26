@@ -1529,28 +1529,50 @@ export const SeriesHomePage: React.FC = () => {
                       </div>
 
                       <div className="mt-6">
-                        <div className="grid grid-cols-7 gap-1.5">
-                          {ep.stepStatuses.map((st, idx) => {
-                            const meta = getStepStatusMeta(st);
-                            const barClass =
-                              st === 'completed'
-                                ? 'bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.55)]'
-                                : st === 'waiting_gate' || st === 'ready'
-                                ? 'bg-[#E2B354] shadow-[0_0_8px_rgba(226,179,84,0.55)]'
-                                : st === 'in_progress'
-                                ? 'bg-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.6)]'
-                                : st === 'blocked_circuit'
-                                ? 'bg-[#EF4444]'
-                                : 'bg-white/[0.14]';
-                            return (
-                              <span
-                                key={idx}
-                                title={`第 ${idx + 1} 步：${meta.label}`}
-                                className={cn('h-1.5 rounded-full transition-colors', barClass)}
-                              />
-                            );
-                          })}
-                        </div>
+                        {(() => {
+                          const s = ep.stepStatuses;
+                          const stage2 =
+                            s[1] === 'completed' && s[2] === 'completed'
+                              ? 'completed'
+                              : s[2] === 'blocked_circuit'
+                              ? 'blocked_circuit'
+                              : s[1] === 'in_progress' || s[2] === 'in_progress'
+                              ? 'in_progress'
+                              : s[1] === 'locked' && s[2] === 'locked'
+                              ? 'locked'
+                              : 'ready';
+                          const stageBars = [
+                            { label: '01 节拍策划', status: s[0] ?? 'locked' },
+                            { label: '02 剧本×质检', status: stage2 },
+                            { label: '03 分镜拆解', status: s[3] ?? 'locked' },
+                            { label: '04 视频出片', status: s[4] ?? 'locked' },
+                            { label: '05 后期与账本', status: s[5] ?? 'locked' },
+                          ] as const;
+                          return (
+                            <div className="grid grid-cols-5 gap-1.5">
+                              {stageBars.map((stage, idx) => {
+                                const meta = getStepStatusMeta(stage.status);
+                                const barClass =
+                                  stage.status === 'completed'
+                                    ? 'bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.55)]'
+                                    : stage.status === 'waiting_gate' || stage.status === 'ready'
+                                    ? 'bg-[#E2B354] shadow-[0_0_8px_rgba(226,179,84,0.55)]'
+                                    : stage.status === 'in_progress'
+                                    ? 'bg-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.6)]'
+                                    : stage.status === 'blocked_circuit'
+                                    ? 'bg-[#EF4444]'
+                                    : 'bg-white/[0.14]';
+                                return (
+                                  <span
+                                    key={idx}
+                                    title={`${stage.label}：${meta.label}`}
+                                    className={cn('h-1.5 rounded-full transition-colors', barClass)}
+                                  />
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                         <div className="mt-3 flex items-center justify-between font-mono text-xs tabular-nums text-zinc-300">
                           <span className="inline-flex items-center gap-1.5">
                             {ep.hasVideoClip ? (

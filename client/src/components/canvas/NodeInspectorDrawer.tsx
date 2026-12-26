@@ -3138,7 +3138,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       </div>
 
                       <p className="text-xs leading-relaxed text-zinc-400">
-                        AI 将自动更新实时账本、单元排期表与进度日志，并在校验 JSON 合法后自动标记本集完结（6/6），无需再次手工确认。
+                        AI 将自动更新实时账本、单元排期表与进度日志，并在校验 JSON 合法后自动标记本集完结（5/5），无需再次手工确认。
                       </p>
 
                       {(() => {

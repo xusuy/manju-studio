@@ -666,7 +666,7 @@ it('图库优先本季和共享场景，再用正面定妆图补足四张，排�
     .toEqual(['本季.JPG','共享.webp','02正面.png','03正面.jpeg']);
 });
 
-it('总步数按 6 步核心生产流程统计，Step 6 AI 回写有效账本后自动确认完成',async()=>{
+it('总步数按 5 步核心生产流程统计（剧本与质检合并），Step 6 AI 回写有效账本后自动确认完成',async()=>{
   const id = '自动账本';
   await api.post('/api/projects').send({...project,name:id}).expect(200);
   const projectUrl = '/api/projects/'+encodeURIComponent(id);
@@ -683,7 +683,7 @@ it('总步数按 6 步核心生产流程统计，Step 6 AI 回写有效账本后
     '### 任务 01｜对应镜号：[镜01]\n自定义时长 10 秒 分辨率 720P 音轨 开启\n- @图片1：场景01_测试.png\n'+
     '```text\n【概要】\n测试\n【参考素材绑定】\n@图片1\n【整体设定】\n3D国漫CG，非真人摄影，非2D，保留环境声。\n【分镜设计】\n甲说出：「核实身份，按规清算。」\n```');
   const beforeProj = (await api.get(projectUrl).expect(200)).body.data;
-  expect(beforeProj.seasons[0].episodes[0]).toMatchObject({totalSteps:6,completedSteps:5});
+  expect(beforeProj.seasons[0].episodes[0]).toMatchObject({totalSteps:5,completedSteps:4});
   const adapter = await import('../src/agents/cliAdapter.js');
   const node = {id:'ledger-node',name:'账本测试节点',runnerType:'node',role:'primary',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
   fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([node]));
@@ -700,7 +700,7 @@ it('总步数按 6 步核心生产流程统计，Step 6 AI 回写有效账本后
   const streamRes = await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200);
   expect(events(streamRes.text).find(e=>e.type==='done')?.data.status).toBe('completed');
   const afterProj = (await api.get(projectUrl).expect(200)).body.data;
-  expect(afterProj.seasons[0].episodes[0]).toMatchObject({totalSteps:6,completedSteps:6});
+  expect(afterProj.seasons[0].episodes[0]).toMatchObject({totalSteps:5,completedSteps:5});
   const afterEp = (await api.get(epUrl).expect(200)).body.data;
   expect(afterEp.steps[5].status).toBe('completed');
   expect(afterEp.canCreateNextEpisode).toBe(true);
