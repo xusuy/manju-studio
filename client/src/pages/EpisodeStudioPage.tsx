@@ -1011,17 +1011,37 @@ export const EpisodeStudioPage: React.FC = () => {
               return;
             }
 
-            if (finishedStep === 3 && sameRouteChain) {
-              setScriptQaChain(null);
-              void api
-                .getEpisode(projectId, seasonId, episodeId)
-                .then((latestEp) => {
+            if (finishedStep === 3 && finishedKind === 'general') {
+              if (sameRouteChain) setScriptQaChain(null);
+              void (async () => {
+                try {
+                  const latestEp = await api.getEpisode(projectId, seasonId, episodeId);
                   const s3 = latestEp.steps.find((s) => s.step === 3);
+                  const s6 = latestEp.steps.find((s) => s.step === 6);
                   if (s3?.validationStatus === 'pass') {
+                    if (
+                      initialRun.mode === 'cli' &&
+                      s6 &&
+                      s6.status !== 'completed' &&
+                      s6.status !== 'locked'
+                    ) {
+                      pushToast({
+                        tone: 'success',
+                        title: '独立质检 PASS，正在后台自动回写定稿账本',
+                        description: '回写完成即解锁下一集；您可同步开始「03 · 分镜拆解」，互不阻塞。',
+                      });
+                      await startAiRunRef.current?.({
+                        step: 6,
+                        taskKind: 'general',
+                        dryRun: false,
+                        keepChain: true,
+                      });
+                      return;
+                    }
                     pushToast({
                       tone: 'success',
                       title: '剧本生成并独立质检 PASS',
-                      description: '已自动解锁「03 · 分镜拆解」，可直接推进下一步。',
+                      description: '已自动解锁「03 · 分镜拆解」与定稿账本回写。',
                     });
                   } else if (s3?.validationStatus === 'fail') {
                     pushToast({
@@ -1036,14 +1056,14 @@ export const EpisodeStudioPage: React.FC = () => {
                       description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
                     });
                   }
-                })
-                .catch(() => {
+                } catch {
                   pushToast({
                     tone: 'success',
                     title: 'AI 生成完成',
                     description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
                   });
-                });
+                }
+              })();
               return;
             }
 

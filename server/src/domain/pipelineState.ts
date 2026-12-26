@@ -55,9 +55,12 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
   for (const stage of PIPELINE_STAGES) {
     const {step,stageCode,title,shortTitle,role} = stage;
     const file = files[step-1];
+    const prevDone = step === 6
+      ? (steps[2]?.status === 'completed' || steps[4]?.status === 'completed')
+      : (!steps.length || steps.at(-1)?.status === 'completed');
     const item:StepSummary = {step,stageCode,title,shortTitle,role,primaryFileRelPath:file.relPath,fileExists:file.exists,
       validationStatus:'none',gateStatus:'not_applicable',assetReadiness:'not_applicable',badges:[],
-      status:steps.length && steps.at(-1)?.status !== 'completed' ? 'locked' : 'ready'};
+      status:prevDone ? 'ready' : 'locked'};
     if (step === 1 || step === 6 || step === 7) {
       const approved = step === 1 ? state.step1Approved && file.exists : step === 6 ? state.step6Committed : state.step7Archived;
       const legacy = step === 1 ? state.step1Approved === undefined && file.exists && files[1].exists
@@ -90,7 +93,7 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
       item.gateStatus = 'circuit_blocked';
     }
     if (activeStep === step) item.status = 'in_progress';
-    if (item.status === 'locked') item.unlockReason = '请先完成上一步';
+    if (item.status === 'locked') item.unlockReason = step === 6 ? '请先完成剧本与独立质检（PASS）' : '请先完成上一步';
     const baseline = state.baselines?.[step] ?? {};
     // 第 6 步的账本全剧共享，只有本集已回写时才算本集产物。
     const hasOutput = file.exists && (step !== 6 || item.status === 'completed');

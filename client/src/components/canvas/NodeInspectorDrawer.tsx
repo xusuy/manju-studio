@@ -2493,7 +2493,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       const ledgerRunningTop =
         liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general') ||
         (aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit');
-      const nonVideoBusyTop = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+      const ledgerBlockedByBusy = liveRuns.some(
+        (r) =>
+          r.run.taskKind === 'post_edit' ||
+          (r.run.taskKind === 'general' && (r.run.step <= 3 || r.run.step === 6))
+      );
 
       return (
         <div className="space-y-4">
@@ -2522,14 +2526,14 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   <Archive className="h-4 w-4 shrink-0 text-[#e2b354]" />
                   <span>本集定稿账本待回写</span>
                 </div>
-                <span className="font-mono text-xs text-[#e2b354]/90">4/5 → 5/5</span>
+                <span className="font-mono text-xs text-[#e2b354]/90">解锁下一集</span>
               </div>
               <p className="text-xs leading-relaxed text-zinc-300">
-                AI 自动同步实时账本、单元排期与进度表并直接完结，不阻塞 04B 视频生成，完成后自动解锁下一集。
+                剧本过检即可提前回写三文件账本并解锁下一集，不阻塞分镜、提示词与 04B 视频生成。
               </p>
               <button
                 type="button"
-                disabled={ledgerRunningTop || nonVideoBusyTop}
+                disabled={ledgerRunningTop || ledgerBlockedByBusy}
                 onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2.5 text-xs font-semibold text-[#090a0d] shadow-[0_8px_22px_-8px_rgba(226,179,84,0.75)] transition hover:brightness-110 disabled:opacity-50"
               >
@@ -3139,7 +3143,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 {step6Locked ? (
                   <div className="space-y-2.5">
                     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
-                      请先完成前面步骤（节拍 → 剧本与独立质检 → 分镜 → 视频提示词编译），即可解锁三文件账本回写与归档。
+                      请先完成「02 · 剧本 × 独立质检（PASS）」，即可提前解锁定稿账本回写与下一集创建（无需等待生视频）。
                     </div>
                     <button
                       type="button"
@@ -3185,11 +3189,15 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                         const ledgerRunning =
                           liveRuns.some((r) => r.run.step === 6 && r.run.taskKind === 'general') ||
                           (aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit');
-                        const nonVideoBusy = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+                        const ledgerBlocked = liveRuns.some(
+                          (r) =>
+                            r.run.taskKind === 'post_edit' ||
+                            (r.run.taskKind === 'general' && (r.run.step <= 3 || r.run.step === 6))
+                        );
                         return (
                           <button
                             type="button"
-                            disabled={ledgerRunning || nonVideoBusy}
+                            disabled={ledgerRunning || ledgerBlocked}
                             onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
                             className={cn(
                               'flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-semibold transition disabled:opacity-50',

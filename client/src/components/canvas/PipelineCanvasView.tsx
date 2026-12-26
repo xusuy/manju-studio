@@ -1100,6 +1100,35 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                   <Layers className="h-3.5 w-3.5" />
                   打开剧本×质检双栏精编
                 </button>
+
+                {qaVerdict === 'pass' && step6 && step6.status !== 'completed' && step6.status !== 'locked' && onStartLedgerSync && (() => {
+                  const ledgerRunning = liveRuns.some(
+                    (r) => r.run.step === 6 && r.run.taskKind === 'general'
+                  );
+                  const ledgerBlocked = liveRuns.some(
+                    (r) =>
+                      r.run.taskKind === 'post_edit' ||
+                      (r.run.taskKind === 'general' && (r.run.step <= 3 || r.run.step === 6))
+                  );
+                  return (
+                    <button
+                      type="button"
+                      disabled={ledgerRunning || ledgerBlocked}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStartLedgerSync();
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#e2b354] py-2 text-xs font-semibold text-[#090a0d] shadow-[0_6px_18px_-6px_rgba(226,179,84,0.6)] transition hover:brightness-110 disabled:opacity-50"
+                    >
+                      {ledgerRunning ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      {ledgerRunning ? 'AI 正在后台回写账本…' : '提前回写账本 · 解锁下一集'}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1728,11 +1757,15 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                         const ledgerRunning = liveRuns.some(
                           (r) => r.run.step === 6 && r.run.taskKind === 'general'
                         );
-                        const nonVideoBusy = liveRuns.some((r) => r.run.taskKind !== 'video_gen');
+                        const ledgerBlocked = liveRuns.some(
+                          (r) =>
+                            r.run.taskKind === 'post_edit' ||
+                            (r.run.taskKind === 'general' && (r.run.step <= 3 || r.run.step === 6))
+                        );
                         return (
                           <button
                             type="button"
-                            disabled={ledgerRunning || nonVideoBusy}
+                            disabled={ledgerRunning || ledgerBlocked}
                             onClick={(e) => {
                               e.stopPropagation();
                               onStartLedgerSync();

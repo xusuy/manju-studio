@@ -92,13 +92,19 @@ export class Runner {
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
     const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
+    const isParallelWithLedger = (r: { taskKind: AgentTaskKind; step: number }) =>
+      r.taskKind === 'video_gen' || r.taskKind === 'image_gen' || ((r.taskKind === 'general') && (r.step === 4 || r.step === 5));
+    const currentAllowsParallelLedger = video || taskKind === 'image_gen' || (taskKind === 'general' && (step === 4 || step === 5));
     if (video) {
       if (epActive.some(r=>r.taskKind!=='video_gen' && !(r.taskKind==='general' && r.step===6)))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集主流程任务运行中，请等待完成后再生成视频');
       if (epActive.filter(r=>r.taskKind==='video_gen').length >= 5)
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','当前已有 5 个视频任务并行生成中，请等待任一完成后再提交');
     } else if (ledgerSync) {
-      if (epActive.some(r=>r.taskKind!=='video_gen'))
+      if (epActive.some(r=>!isParallelWithLedger(r)))
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
+    } else if (currentAllowsParallelLedger) {
+      if (epActive.some(r=>!(r.taskKind==='general' && r.step===6)))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
     } else if (epActive.length) {
       throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');

@@ -705,3 +705,25 @@ it('总步数按 5 步核心生产流程统计（剧本与质检合并），Step
   expect(afterEp.steps[5].status).toBe('completed');
   expect(afterEp.canCreateNextEpisode).toBe(true);
 });
+
+it('剧本独立质检 PASS 后即提前解锁定稿账本回写并可解锁下一集，无需等待分镜、提示词或视频',async()=>{
+  const id = '提前回写';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const epUrl = episode.replace(base,projectUrl);
+  const epDir = path.join(root,id,dir);
+  fs.writeFileSync(path.join(epDir,'第01集_节拍表.md'),'# 第01集节拍');
+  await api.post(epUrl+'/gates/approve-beat').send({approved:true}).expect(200);
+  fs.writeFileSync(path.join(epDir,'第01集_剧本.md'),'## 二、正文\n### 【第1拍】00:00—01:30\n**甲**（说）：“核实身份，按规清算。”');
+  await api.patch(epUrl+'/settings').send({rhythmMode:'continuity'}).expect(200);
+  // 质检未通过前 Step 6 仍锁定
+  expect((await api.get(epUrl).expect(200)).body.data.steps[5].status).toBe('locked');
+  // 独立质检 PASS 后，无分镜/无提示词/无视频即可直接解锁 Step 6
+  fs.writeFileSync(path.join(epDir,'第01集_质检报告.md'),'- **审核结论**：PASS');
+  const unlocked = (await api.get(epUrl).expect(200)).body.data;
+  expect(unlocked.steps[3].status).toBe('ready');
+  expect(unlocked.steps[5].status).toBe('waiting_gate');
+  await api.post(epUrl+'/gates/mark-step').send({step:6,completed:true}).expect(200);
+  const nextEp = await api.post(episodes.replace(base,projectUrl)).send({}).expect(200);
+  expect(nextEp.body.data.episodeNumber).toBe(2);
+});
