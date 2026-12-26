@@ -2264,7 +2264,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               />
               {/* Clickable shot duration segment bar (seeks videoRef) */}
               {assignedShots.length > 0 && (() => {
-                const segs: Array<{ sn: string; shortNo: string; startSec: number; endSec: number; dur: number }> = [];
+                const segs: Array<{ sn: string; startSec: number; endSec: number; dur: number }> = [];
                 let acc = 0;
                 for (const sn of assignedShots) {
                   const matched = shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(sn));
@@ -2274,25 +2274,23 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   const endSec = Math.round(acc * 10) / 10;
                   segs.push({
                     sn,
-                    shortNo: sn.replace(/^镜/, ''),
                     startSec,
                     endSec,
                     dur: Math.round(dur * 10) / 10,
                   });
                 }
-                const total = acc || 1;
                 const fmtSec = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
                 const barPalette = [
-                  'border-sky-400/45 bg-sky-500/25 text-sky-100 hover:bg-sky-500/35',
-                  'border-[#e2b354]/45 bg-[#e2b354]/25 text-[#fff2cc] hover:bg-[#e2b354]/35',
-                  'border-emerald-400/45 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35',
-                  'border-violet-400/45 bg-violet-500/25 text-violet-100 hover:bg-violet-500/35',
+                  'border-sky-400/45 bg-sky-500/20 text-sky-100 hover:bg-sky-500/35',
+                  'border-[#e2b354]/45 bg-[#e2b354]/20 text-[#fff2cc] hover:bg-[#e2b354]/35',
+                  'border-emerald-400/45 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/35',
+                  'border-violet-400/45 bg-violet-500/20 text-violet-100 hover:bg-violet-500/35',
                 ];
                 return (
                   <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-zinc-300">
-                        来源分镜（点色块跳播）
+                        来源分镜（点击色块跳播）
                       </span>
                       <button
                         type="button"
@@ -2304,45 +2302,26 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex h-6 w-full gap-1">
-                      {segs.map((seg, idx) => {
-                        const ratio = seg.dur / total;
-                        return (
-                          <button
-                            key={seg.sn}
-                            type="button"
-                            title={`点击播放跳转到 ${seg.sn}（${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)}s，共 ${fmtSec(seg.dur)}s）`}
-                            onClick={() => {
-                              if (videoRef.current) {
-                                videoRef.current.currentTime = seg.startSec;
-                                void videoRef.current.play().catch(() => {});
-                              }
-                            }}
-                            className={cn(
-                              'flex h-full min-w-0 items-center justify-center overflow-hidden rounded-md border px-1 text-xs font-medium transition',
-                              barPalette[idx % barPalette.length]
-                            )}
-                            style={{ width: `${ratio * 100}%` }}
-                          >
-                            <span className="truncate">
-                              {ratio >= 0.12 ? seg.sn : seg.shortNo}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {segs.map((seg) => (
+                    <div className="flex w-full gap-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
+                      {segs.map((seg, idx) => (
                         <button
                           key={seg.sn}
                           type="button"
-                          title={`查看 ${seg.sn} 分镜详情（时长 ${fmtSec(seg.dur)}s）`}
-                          onClick={() => onSelectNode(shotNodeId(seg.sn))}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-1.5 text-xs transition hover:border-sky-400/45 hover:bg-sky-500/10"
+                          title={`点击跳播至 ${seg.sn}（${fmtSec(seg.startSec)}-${fmtSec(seg.endSec)}s，共 ${fmtSec(seg.dur)}s）`}
+                          onClick={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = seg.startSec;
+                              void videoRef.current.play().catch(() => {});
+                            }
+                          }}
+                          className={cn(
+                            'flex min-w-[60px] flex-col items-center justify-center rounded-lg border px-1.5 py-1.5 leading-tight transition',
+                            barPalette[idx % barPalette.length]
+                          )}
+                          style={{ flexGrow: seg.dur, flexBasis: 0 }}
                         >
-                          <span className="font-medium text-sky-200">{seg.sn}</span>
-                          <span className="font-mono tabular-nums text-zinc-400">
+                          <span className="text-xs font-semibold">{seg.sn}</span>
+                          <span className="mt-0.5 font-mono text-xs tabular-nums opacity-80">
                             {fmtSec(seg.startSec)}-{fmtSec(seg.endSec)}s
                           </span>
                         </button>
