@@ -302,6 +302,7 @@ export interface VideoPickupItem {
   pickupId: string;
   taskNo: string;
   shotNo?: string;
+  shotNos?: string[];
   startSec: number;
   endSec: number;
   durationSec: number;

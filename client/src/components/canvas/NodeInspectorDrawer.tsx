@@ -170,6 +170,7 @@ interface NodeInspectorDrawerProps {
     parentDurationSec: number;
     shotRanges: Array<{ shotNo: string; startSec: number; endSec: number; durationSec: number }>;
     initialShotNo?: string;
+    initialShotNos?: string[];
     initialStartSec?: number;
     initialEndSec?: number;
     existingPickup?: VideoPickupItem | null;
@@ -2405,37 +2406,73 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                           })}
                         </div>
 
-                        {!isVoiceSeed && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenPickupModal({
-                                taskNo: selectedVideoTask.taskNo,
-                                parentVideoUrl: selectedVideoTask.videoUrl!,
-                                parentDurationSec: parentDur,
-                                shotRanges: shotRangeOptions,
-                                initialShotNo: focusedSeg?.sn,
-                                initialStartSec: focusedSeg?.startSec,
-                                initialEndSec: focusedSeg?.endSec,
-                                existingPickup: null,
-                              })
-                            }
-                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-teal-400/40 bg-teal-500/12 px-3 py-2 text-xs font-medium text-teal-200 transition hover:border-teal-300/65 hover:bg-teal-500/20"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Scissors className="h-3.5 w-3.5 text-teal-300" />
-                              <span>
-                                局部补镜
-                                {focusedSeg
-                                  ? ` · 仅重拍 ${focusedSeg.sn}（${fmtSec(focusedSeg.startSec)}-${fmtSec(focusedSeg.endSec)}s）`
-                                  : '（只重拍问题区间）'}
-                              </span>
-                            </span>
-                            <span className="shrink-0 font-mono text-xs text-teal-300/90">
-                              直挂剪映 01B
-                            </span>
-                          </button>
-                        )}
+                        {!isVoiceSeed && (() => {
+                          const focusedIdx = focusedSeg
+                            ? segs.findIndex((s) => s.sn === focusedSeg.sn)
+                            : -1;
+                          const nextSeg =
+                            focusedIdx >= 0 && focusedIdx + 1 < segs.length
+                              ? segs[focusedIdx + 1]
+                              : null;
+                          return (
+                            <div className="flex flex-col gap-1.5 sm:flex-row">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenPickupModal({
+                                    taskNo: selectedVideoTask.taskNo,
+                                    parentVideoUrl: selectedVideoTask.videoUrl!,
+                                    parentDurationSec: parentDur,
+                                    shotRanges: shotRangeOptions,
+                                    initialShotNo: focusedSeg?.sn,
+                                    initialShotNos: focusedSeg ? [focusedSeg.sn] : undefined,
+                                    initialStartSec: focusedSeg?.startSec,
+                                    initialEndSec: focusedSeg?.endSec,
+                                    existingPickup: null,
+                                  })
+                                }
+                                className="flex flex-1 items-center justify-between gap-2 rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-2 text-xs font-medium text-teal-200 transition hover:border-teal-300/65 hover:bg-teal-500/25"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Scissors className="h-3.5 w-3.5 shrink-0 text-teal-300" />
+                                  <span>
+                                    补拍
+                                    {focusedSeg
+                                      ? ` ${focusedSeg.sn}（${fmtSec(focusedSeg.startSec)}-${fmtSec(focusedSeg.endSec)}s）`
+                                      : '问题区间'}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 font-mono text-xs text-teal-300/90">
+                                  单镜
+                                </span>
+                              </button>
+
+                              {focusedSeg && nextSeg && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenPickupModal({
+                                      taskNo: selectedVideoTask.taskNo,
+                                      parentVideoUrl: selectedVideoTask.videoUrl!,
+                                      parentDurationSec: parentDur,
+                                      shotRanges: shotRangeOptions,
+                                      initialShotNos: [focusedSeg.sn, nextSeg.sn],
+                                      initialStartSec: focusedSeg.startSec,
+                                      initialEndSec: nextSeg.endSec,
+                                      existingPickup: null,
+                                    })
+                                  }
+                                  className="flex items-center justify-center gap-1 rounded-lg border border-[#e2b354]/45 bg-[#e2b354]/15 px-3 py-2 text-xs font-medium text-[#f6dfa2] transition hover:border-[#e2b354]/70 hover:bg-[#e2b354]/25"
+                                  title={`连续补拍 ${focusedSeg.sn} + ${nextSeg.sn}（${fmtSec(focusedSeg.startSec)}-${fmtSec(nextSeg.endSec)}s），进入弹窗后还可继续连选更多镜`}
+                                >
+                                  <span>
+                                    连拍 {focusedSeg.sn}+{nextSeg.sn}（{fmtSec(focusedSeg.startSec)}-{fmtSec(nextSeg.endSec)}s）
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 

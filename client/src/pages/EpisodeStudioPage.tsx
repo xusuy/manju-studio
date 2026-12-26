@@ -124,6 +124,7 @@ export const EpisodeStudioPage: React.FC = () => {
     parentDurationSec: number;
     shotRanges: PickupShotRangeOption[];
     initialShotNo?: string;
+    initialShotNos?: string[];
     initialStartSec?: number;
     initialEndSec?: number;
     existingPickup?: VideoPickupItem | null;
@@ -2111,6 +2112,7 @@ export const EpisodeStudioPage: React.FC = () => {
         parentDurationSec={pickupModal.parentDurationSec}
         shotRanges={pickupModal.shotRanges}
         initialShotNo={pickupModal.initialShotNo}
+        initialShotNos={pickupModal.initialShotNos}
         initialStartSec={pickupModal.initialStartSec}
         initialEndSec={pickupModal.initialEndSec}
         existingPickup={pickupModal.existingPickup}

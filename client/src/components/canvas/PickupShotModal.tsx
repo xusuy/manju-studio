@@ -37,6 +37,7 @@ export interface PickupShotModalProps {
   parentDurationSec: number;
   shotRanges: PickupShotRangeOption[];
   initialShotNo?: string;
+  initialShotNos?: string[];
   initialStartSec?: number;
   initialEndSec?: number;
   existingPickup?: VideoPickupItem | null;
@@ -64,6 +65,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
   parentDurationSec,
   shotRanges,
   initialShotNo,
+  initialShotNos,
   initialStartSec,
   initialEndSec,
   existingPickup,
@@ -75,15 +77,31 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
 
   const defaultRange = useMemo(() => {
     if (existingPickup) {
+      const shots =
+        existingPickup.shotNos && existingPickup.shotNos.length > 0
+          ? existingPickup.shotNos
+          : existingPickup.shotNo
+          ? existingPickup.shotNo.split('+').map((s) => s.trim()).filter(Boolean)
+          : [];
       return {
-        shotNo: existingPickup.shotNo,
+        shotNos: shots,
         startSec: existingPickup.startSec,
         endSec: existingPickup.endSec,
       };
     }
+    if (initialShotNos && initialShotNos.length > 0) {
+      const matched = shotRanges.filter((s) => initialShotNos.includes(s.shotNo));
+      if (matched.length > 0) {
+        return {
+          shotNos: matched.map((m) => m.shotNo),
+          startSec: initialStartSec ?? matched[0].startSec,
+          endSec: initialEndSec ?? matched[matched.length - 1].endSec,
+        };
+      }
+    }
     if (initialStartSec !== undefined && initialEndSec !== undefined && initialEndSec > initialStartSec) {
       return {
-        shotNo: initialShotNo,
+        shotNos: initialShotNo ? [initialShotNo] : [],
         startSec: initialStartSec,
         endSec: initialEndSec,
       };
@@ -93,25 +111,26 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       : shotRanges[0];
     if (matched) {
       return {
-        shotNo: matched.shotNo,
+        shotNos: [matched.shotNo],
         startSec: matched.startSec,
         endSec: matched.endSec,
       };
     }
     return {
-      shotNo: undefined,
+      shotNos: [] as string[],
       startSec: 0,
       endSec: Math.min(parentDurationSec || 5, 4),
     };
-  }, [existingPickup, initialShotNo, initialStartSec, initialEndSec, shotRanges, parentDurationSec]);
+  }, [existingPickup, initialShotNo, initialShotNos, initialStartSec, initialEndSec, shotRanges, parentDurationSec]);
 
   const [pickup, setPickup] = useState<VideoPickupItem | null>(existingPickup ?? null);
-  const [shotNo, setShotNo] = useState<string | undefined>(defaultRange.shotNo);
+  const [selectedShots, setSelectedShots] = useState<string[]>(defaultRange.shotNos);
   const [startSec, setStartSec] = useState<number>(defaultRange.startSec);
   const [endSec, setEndSec] = useState<number>(defaultRange.endSec);
   const [durationSec, setDurationSec] = useState<number>(
-    existingPickup?.durationSec ?? Math.max(2, Math.min(15, Math.ceil(defaultRange.endSec - defaultRange.startSec)))
+    existingPickup?.durationSec ?? Math.max(2, Math.min(30, Math.ceil(defaultRange.endSec - defaultRange.startSec)))
   );
+  const shotNoLabel = selectedShots.length > 0 ? selectedShots.join('+') : undefined;
   const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>(
     existingPickup?.resolution ?? '720p'
   );
@@ -134,12 +153,12 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setPickup(existingPickup ?? null);
-    setShotNo(defaultRange.shotNo);
+    setSelectedShots(defaultRange.shotNos);
     setStartSec(defaultRange.startSec);
     setEndSec(defaultRange.endSec);
     setDurationSec(
       existingPickup?.durationSec ??
-        Math.max(2, Math.min(15, Math.ceil(defaultRange.endSec - defaultRange.startSec)))
+        Math.max(2, Math.min(30, Math.ceil(defaultRange.endSec - defaultRange.startSec)))
     );
     setResolution(existingPickup?.resolution ?? '720p');
     setInstruction(existingPickup?.instruction ?? '');
@@ -254,19 +273,64 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     const cur = Math.round((videoRef.current?.currentTime ?? endSec) * 10) / 10;
     const nextOut = Math.max(startSec + 0.4, Math.min(maxSec, cur));
     setEndSec(nextOut);
-    setDurationSec(Math.max(2, Math.min(15, Math.ceil(nextOut - startSec))));
+    setDurationSec(Math.max(2, Math.min(30, Math.ceil(nextOut - startSec))));
   };
 
-  const handleSelectShot = (opt: PickupShotRangeOption) => {
-    setShotNo(opt.shotNo);
-    setStartSec(opt.startSec);
-    setEndSec(opt.endSec);
-    setDurationSec(Math.max(2, Math.min(15, Math.ceil(opt.endSec - opt.startSec))));
+  const applyShotIndices = (indices: number[]) => {
+    if (indices.length === 0) return;
+    const sorted = [...new Set(indices)].sort((a, b) => a - b);
+    const first = shotRanges[sorted[0]];
+    const last = shotRanges[sorted[sorted.length - 1]];
+    if (!first || !last) return;
+    setSelectedShots(sorted.map((i) => shotRanges[i].shotNo));
+    setStartSec(first.startSec);
+    setEndSec(last.endSec);
+    setDurationSec(Math.max(2, Math.min(30, Math.ceil(last.endSec - first.startSec))));
     if (videoRef.current) {
-      videoRef.current.currentTime = opt.startSec;
+      videoRef.current.currentTime = first.startSec;
       void videoRef.current.play().catch(() => {});
     }
   };
+
+  const handleToggleShot = (opt: PickupShotRangeOption) => {
+    const clickedIdx = shotRanges.findIndex((s) => s.shotNo === opt.shotNo);
+    if (clickedIdx < 0) return;
+    const curIndices = selectedShots
+      .map((sn) => shotRanges.findIndex((s) => s.shotNo === sn))
+      .filter((i) => i >= 0)
+      .sort((a, b) => a - b);
+
+    if (curIndices.length === 0) {
+      applyShotIndices([clickedIdx]);
+      return;
+    }
+    if (curIndices.includes(clickedIdx)) {
+      if (curIndices.length === 1) {
+        applyShotIndices([clickedIdx]);
+      } else if (clickedIdx === curIndices[0]) {
+        applyShotIndices(curIndices.slice(1));
+      } else if (clickedIdx === curIndices[curIndices.length - 1]) {
+        applyShotIndices(curIndices.slice(0, -1));
+      } else {
+        applyShotIndices([clickedIdx]);
+      }
+      return;
+    }
+    const minI = Math.min(curIndices[0], clickedIdx);
+    const maxI = Math.max(curIndices[curIndices.length - 1], clickedIdx);
+    const contiguous: number[] = [];
+    for (let i = minI; i <= maxI; i++) contiguous.push(i);
+    applyShotIndices(contiguous);
+  };
+
+  const selectedIndices = selectedShots
+    .map((sn) => shotRanges.findIndex((s) => s.shotNo === sn))
+    .filter((i) => i >= 0)
+    .sort((a, b) => a - b);
+  const nextAdjacentIdx =
+    selectedIndices.length > 0 && selectedIndices[selectedIndices.length - 1] + 1 < shotRanges.length
+      ? selectedIndices[selectedIndices.length - 1] + 1
+      : -1;
 
   const ensureDraft = async (rebuildPrompt: boolean): Promise<VideoPickupItem | null> => {
     setBuildingDraft(true);
@@ -275,7 +339,8 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       if (!pickup) {
         item = await api.createPickupDraft(projectId, seasonId, episodeId, {
           taskNo,
-          shotNo,
+          shotNo: shotNoLabel,
+          shotNos: selectedShots.length > 0 ? selectedShots : undefined,
           startSec,
           endSec,
           durationSec,
@@ -285,6 +350,8 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         });
       } else {
         item = await api.updatePickup(projectId, seasonId, episodeId, pickup.pickupId, {
+          shotNo: shotNoLabel,
+          shotNos: selectedShots.length > 0 ? selectedShots : undefined,
           startSec,
           endSec,
           durationSec,
@@ -378,19 +445,27 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         target = await ensureDraft(false);
       } else if (
         promptDirty ||
+        target.shotNo !== shotNoLabel ||
         target.startSec !== startSec ||
         target.endSec !== endSec ||
         target.durationSec !== durationSec ||
         target.resolution !== resolution ||
         target.usePrevFrame !== usePrevFrame
       ) {
+        const rangeChanged =
+          target.shotNo !== shotNoLabel ||
+          target.startSec !== startSec ||
+          target.endSec !== endSec;
         target = await api.updatePickup(projectId, seasonId, episodeId, target.pickupId, {
+          shotNo: shotNoLabel,
+          shotNos: selectedShots.length > 0 ? selectedShots : undefined,
           startSec,
           endSec,
           durationSec,
           resolution,
           instruction: instruction.trim(),
           usePrevFrame,
+          rebuildPrompt: rangeChanged && !promptDirty,
           ...(promptDirty ? { promptMarkdown: promptDraft } : {}),
         });
       }
@@ -487,9 +562,10 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
               <span className="text-sm font-semibold text-white">
                 局部补镜 · 任务 {taskNo}
               </span>
-              {shotNo && (
+              {shotNoLabel && (
                 <span className="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-mono text-xs font-medium text-sky-200">
-                  {shotNo}
+                  {shotNoLabel}
+                  {selectedShots.length > 1 ? `（连续 ${selectedShots.length} 镜）` : ''}
                 </span>
               )}
               <span className="rounded border border-teal-500/35 bg-teal-500/15 px-2 py-0.5 text-xs font-medium text-teal-200">
@@ -529,18 +605,31 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                 className="aspect-[16/9] w-full rounded-lg border border-white/[0.1] bg-black"
               />
 
-              {/* Quick Shot Selection */}
+              {/* Quick Contiguous Multi-Shot Selection */}
               {shotRanges.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-xs text-zinc-400">快速按镜号锁定区间：</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-zinc-400">
+                      按镜号锁定区间（点相邻镜可连续多选，再点首尾可取消）：
+                    </span>
+                    {nextAdjacentIdx >= 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleShot(shotRanges[nextAdjacentIdx])}
+                        className="rounded-md border border-teal-400/45 bg-teal-500/15 px-2 py-0.5 font-mono text-xs font-medium text-teal-200 transition hover:bg-teal-500/25"
+                      >
+                        + 连选下一镜 {shotRanges[nextAdjacentIdx].shotNo}
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     {shotRanges.map((opt) => {
-                      const active = shotNo === opt.shotNo;
+                      const active = selectedShots.includes(opt.shotNo);
                       return (
                         <button
                           key={opt.shotNo}
                           type="button"
-                          onClick={() => handleSelectShot(opt)}
+                          onClick={() => handleToggleShot(opt)}
                           className={cn(
                             'rounded-lg border px-2 py-1 font-mono text-xs transition',
                             active
@@ -553,6 +642,20 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                       );
                     })}
                   </div>
+                  {selectedShots.length > 1 && (
+                    <div className="flex items-center justify-between rounded-lg border border-[#e2b354]/30 bg-[#e2b354]/10 px-2.5 py-1.5 text-xs text-[#f6dfa2]">
+                      <span>
+                        已连选 {selectedShots.length} 镜：{selectedShots.join(' + ')}（{startSec.toFixed(1)}s–{endSec.toFixed(1)}s）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => applyShotIndices([selectedIndices[0]])}
+                        className="shrink-0 underline hover:text-white"
+                      >
+                        仅留首镜
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -695,11 +798,13 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                     onChange={(e) => setDurationSec(Number(e.target.value))}
                     className="rounded-lg border border-white/[0.12] bg-[#11131a] px-2 py-1 font-mono text-xs text-zinc-100"
                   >
-                    {[2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15].map((s) => (
-                      <option key={s} value={s}>
-                        {s} 秒
-                      </option>
-                    ))}
+                    {[...new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 18, 20, 25, 30, durationSec])]
+                      .sort((a, b) => a - b)
+                      .map((s) => (
+                        <option key={s} value={s}>
+                          {s} 秒
+                        </option>
+                      ))}
                   </select>
 
                   <span className="text-xs text-zinc-400">分辨率</span>

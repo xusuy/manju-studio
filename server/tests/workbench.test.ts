@@ -730,15 +730,26 @@ it('局部补镜支持创建瘦身草案、更新/切换剪映 01B 挂载、随�
       expect.arrayContaining([expect.objectContaining({pickupId:draft.pickupId, taskNo:'03'})])
     );
 
-    // Update instruction & toggle adopted
+    // Update instruction & toggle adopted, including multi-shot contiguous pickup (镜01+镜02)
     const updated = (await api.patch(episode+'/pickups/'+draft.pickupId).send({
+      shotNos:['镜01','镜02'],
+      startSec:0,
+      endSec:8,
       adopted:true,
-      durationSec:5,
-      instruction:'改用 5 秒精修',
+      durationSec:8,
+      instruction:'连续两镜改用 8 秒精修',
       rebuildPrompt:true,
     }).expect(200)).body.data;
-    expect(updated).toMatchObject({adopted:true, durationSec:5, instruction:'改用 5 秒精修'});
-    expect(updated.promptMarkdown).toContain('自定义时长 `5` 秒');
+    expect(updated).toMatchObject({
+      shotNo:'镜01+镜02',
+      shotNos:['镜01','镜02'],
+      adopted:true,
+      durationSec:8,
+      instruction:'连续两镜改用 8 秒精修',
+    });
+    expect(updated.promptMarkdown).toContain('自定义时长 `8` 秒');
+    expect(updated.promptMarkdown).toContain('连续 2 镜局部补拍');
+    expect(updated.promptMarkdown).toContain('镜01+镜02');
 
     // Delete removes index & directory
     await api.delete(episode+'/pickups/'+draft.pickupId).expect(200);

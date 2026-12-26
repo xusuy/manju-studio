@@ -465,6 +465,7 @@ export const api = {
     body: {
       taskNo: string;
       shotNo?: string;
+      shotNos?: string[];
       startSec: number;
       endSec: number;
       durationSec?: number;
@@ -487,6 +488,8 @@ export const api = {
     episodeId: string,
     pickupId: string,
     body: {
+      shotNo?: string;
+      shotNos?: string[];
       startSec?: number;
       endSec?: number;
       durationSec?: number;

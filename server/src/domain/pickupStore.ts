@@ -131,11 +131,37 @@ function parseAssetsFromPrompt(promptMarkdown: string): PickupAssetBinding[] {
   return list;
 }
 
+function normalizeShotList(shotNo?: string, shotNos?: string[]): string[] {
+  const raw = Array.isArray(shotNos) && shotNos.length > 0
+    ? shotNos
+    : shotNo
+    ? shotNo.split(/[+、,，\s]+/)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const s of raw) {
+    const trimmed = String(s || '').trim();
+    if (!trimmed) continue;
+    const norm = normalizeShot(trimmed);
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function fmtCompactSec(v: number): string {
+  const rounded = Math.round(v * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 function buildSlimPromptMarkdown(params: {
   ep: Episode;
   pickupId: string;
   taskNo: string;
   shotNo?: string;
+  shotNos?: string[];
   startSec: number;
   endSec: number;
   durationSec: number;
@@ -144,7 +170,7 @@ function buildSlimPromptMarkdown(params: {
   usePrevFrame: boolean;
   prevFrameFileName?: string;
 }): { promptMarkdown: string; assets: PickupAssetBinding[]; parentAssetCount: { images: number; audios: number } } {
-  const { ep, taskNo, shotNo, startSec, endSec, durationSec, resolution, instruction, usePrevFrame, prevFrameFileName } = params;
+  const { ep, taskNo, shotNo, shotNos, startSec, endSec, durationSec, resolution, instruction, usePrevFrame, prevFrameFileName } = params;
   const wan = validateEpisode(ep, 'happywan') as HappyWanValidationReport;
   const board = validateEpisode(ep, 'storyboard') as StoryboardValidationReport;
   const parentTask = found(wan.tasks.find((t) => !t.isSkip && t.taskNo === taskNo), `未找到任务 ${taskNo}`);
@@ -152,26 +178,31 @@ function buildSlimPromptMarkdown(params: {
   const parentAudios = parentTask.assets.filter((a) => a.kind === 'audio');
   const parentAssetCount = { images: parentImages.length, audios: parentAudios.length };
 
-  const normShot = shotNo ? normalizeShot(shotNo) : undefined;
-  const shotObj = normShot ? board.shots.find((s) => normalizeShot(s.shotNo) === normShot) : undefined;
+  const normShots = normalizeShotList(shotNo, shotNos);
+  const shotObjs = normShots
+    .map((sn) => board.shots.find((s) => normalizeShot(s.shotNo) === sn))
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
+  const shotRangeLabel = normShots.length > 0 ? normShots.join('+') : undefined;
+  const isMultiShot = normShots.length > 1 || shotObjs.length > 1;
 
-  // Slim images: keep ONLY assets referenced by this shot (or fallback to parent task images if no shot match)
+  // Slim images & audios across ALL selected contiguous shots (union of assetRefs & dialogue speakers)
   let selectedImages = parentImages;
   let selectedAudios = parentAudios;
-  if (shotObj) {
-    const refCodes = shotObj.assetRefs.filter((r) => !r.startsWith('道具UI_'));
+  if (shotObjs.length > 0) {
+    const refCodes = new Set(
+      shotObjs.flatMap((s) => s.assetRefs.filter((r) => !r.startsWith('道具UI_')))
+    );
     const filteredImg = parentImages.filter((a) =>
-      refCodes.some((code) => a.fileName.startsWith(`${code}_`))
+      [...refCodes].some((code) => a.fileName.startsWith(`${code}_`))
     );
     if (filteredImg.length > 0) selectedImages = filteredImg;
 
-    const audioCue = `${shotObj.audioCue} ${shotObj.actionPrompt}`;
+    const combinedAudioCue = shotObjs.map((s) => `${s.audioCue} ${s.actionPrompt}`).join('\n');
     const filteredAud = parentAudios.filter((a) => {
       const charName = a.fileName.replace(/^音色_|\.\w+$/g, '');
-      return audioCue.includes(a.fileName) || (charName && audioCue.includes(charName));
+      return combinedAudioCue.includes(a.fileName) || (charName && combinedAudioCue.includes(charName));
     });
-    // If shot explicitly has dialogue quotes, keep matched audios (or if none matched, keep empty so silence/passerby works cleanly)
-    const hasDialogue = /[「“][^」”]+[」”]/.test(shotObj.audioCue);
+    const hasDialogue = shotObjs.some((s) => /[「“][^」”]+[」”]/.test(s.audioCue));
     selectedAudios = hasDialogue ? (filteredAud.length > 0 ? filteredAud : parentAudios) : [];
   }
 
@@ -201,10 +232,16 @@ function buildSlimPromptMarkdown(params: {
     });
   }
 
-  // Extract the matching sub-segment from parent task's 【分镜设计】 if available
+  const cleanRefs = (raw: string) =>
+    raw
+      .replace(/@(?:图片|音频)\d+\s*/g, '')
+      .replace(/[（(]\s*[、，,]*\s*[)）]/g, '')
+      .trim();
+
+  // Extract ALL overlapping sub-segments from parent task's 【分镜设计】
   const parentDesign = parentTask.promptText.split('【分镜设计】')[1]?.trim() ?? '';
   const designLines = parentDesign.split(/\r?\n/).filter((l) => l.trim());
-  let matchedLine = '';
+  const matchedEntries: Array<{ s: number; e: number; body: string }> = [];
   for (const line of designLines) {
     const m = line.match(/^([\d.]+)\s*[–—\-~～]\s*([\d.]+)\s*秒/);
     if (m) {
@@ -212,22 +249,14 @@ function buildSlimPromptMarkdown(params: {
       const e = Number(m[2]);
       const overlap = Math.min(endSec, e) - Math.max(startSec, s);
       if (overlap > 0.3) {
-        matchedLine = line.replace(/^[\d.]+\s*[–—\-~～]\s*[\d.]+\s*秒[，,、：:\s]*/, '');
-        break;
+        matchedEntries.push({
+          s,
+          e,
+          body: cleanRefs(line.replace(/^[\d.]+\s*[–—\-~～]\s*[\d.]+\s*秒[，,、：:\s]*/, '')),
+        });
       }
     }
   }
-  // Strip stale old @图片N/@音频N tokens from matchedLine so numbering never clashes with slimmed assets!
-  const cleanedSegment = (matchedLine || shotObj?.actionPrompt || '承接上一帧画面自然推进本镜核心动作与微表情。')
-    .replace(/@(?:图片|音频)\d+\s*/g, '')
-    .replace(/[（(]\s*[、，,]*\s*[)）]/g, '')
-    .trim();
-
-  // Extract dialogues from shotObj.audioCue if cleanedSegment doesn't already include them
-  const dialogueQuotes = shotObj
-    ? [...shotObj.audioCue.matchAll(/[「“]([^」”]+)[」”]/g)].map((m) => m[1])
-    : [];
-  const hasQuoteInBody = /[「“][^」”]+[」”]/.test(cleanedSegment);
 
   const uploadLines = assets.map((a) => {
     if (a.fileName === prevFrameFileName) {
@@ -260,23 +289,64 @@ function buildSlimPromptMarkdown(params: {
   const fixLine = instruction.trim()
     ? `【本次局部补镜重点修正】：${instruction.trim()}。`
     : '';
-  const dialogueSuffix =
-    !hasQuoteInBody && dialogueQuotes.length > 0
-      ? ` ${audioDirective ? audioDirective + '，' : ''}以零混响清晰干声说出：「${dialogueQuotes.join(' ')}」口型与新生成的对白精准同步。`
-      : '';
 
-  const shotLabel = normShot ? `补镜·任务${taskNo}·${normShot}` : `补镜·任务${taskNo}`;
+  // Build 【分镜设计】 body (re-based to 0..durationSec when spanning multiple shots!)
+  let storyboardDesignBlock: string;
+  if (matchedEntries.length >= 2) {
+    const rebased = matchedEntries.map((entry, idx) => {
+      const relS = Math.max(0, Math.round((entry.s - startSec) * 10) / 10);
+      const rawE = Math.round((entry.e - startSec) * 10) / 10;
+      const relE =
+        idx === matchedEntries.length - 1
+          ? Math.max(relS + 0.5, durationSec)
+          : Math.min(durationSec, Math.max(relS + 0.5, rawE));
+      return `${fmtCompactSec(relS)}–${fmtCompactSec(relE)}秒，${entry.body}`;
+    });
+    storyboardDesignBlock = [fixLine, ...rebased].filter(Boolean).join('\n');
+  } else if (isMultiShot && shotObjs.length >= 2) {
+    let acc = 0;
+    const synthLines = shotObjs.map((s, idx) => {
+      const segS = acc;
+      acc += s.durationSec || Math.max(2, Math.round(durationSec / shotObjs.length));
+      const segE = idx === shotObjs.length - 1 ? Math.max(segS + 0.5, durationSec) : Math.min(durationSec, acc);
+      const quotes = [...s.audioCue.matchAll(/[「“]([^」”]+)[」”]/g)].map((m) => m[1]);
+      const body = cleanRefs(s.actionPrompt || '承接上一镜自然推进动作与表情。');
+      const hasQ = /[「“][^」”]+[」”]/.test(body);
+      const qSuffix =
+        !hasQ && quotes.length > 0
+          ? ` ${audioDirective ? audioDirective + '，' : ''}清晰说出：「${quotes.join(' ')}」口型与新生成的对白精准同步。`
+          : '';
+      return `${fmtCompactSec(segS)}–${fmtCompactSec(segE)}秒，${s.framing ? `${s.framing}，` : ''}${body}${qSuffix}`;
+    });
+    storyboardDesignBlock = [fixLine, ...synthLines].filter(Boolean).join('\n');
+  } else {
+    const primaryShot = shotObjs[0];
+    const cleanedSegment =
+      matchedEntries[0]?.body ||
+      cleanRefs(primaryShot?.actionPrompt || '承接上一帧画面自然推进本镜核心动作与微表情。');
+    const dialogueQuotes = primaryShot
+      ? [...primaryShot.audioCue.matchAll(/[「“]([^」”]+)[」”]/g)].map((m) => m[1])
+      : [];
+    const hasQuoteInBody = /[「“][^」”]+[」”]/.test(cleanedSegment);
+    const dialogueSuffix =
+      !hasQuoteInBody && dialogueQuotes.length > 0
+        ? ` ${audioDirective ? audioDirective + '，' : ''}以零混响清晰干声说出：「${dialogueQuotes.join(' ')}」口型与新生成的对白精准同步。`
+        : '';
+    storyboardDesignBlock = `${primaryShot?.framing ? `${primaryShot.framing}：` : ''}${fixLine}${cleanedSegment}${dialogueSuffix}`;
+  }
+
+  const shotLabel = shotRangeLabel ? `补镜·任务${taskNo}·${shotRangeLabel}` : `补镜·任务${taskNo}`;
   const promptMarkdown = [
     `### 任务 01｜对应镜号：[${shotLabel}]（局部补镜 · 覆轨区间 ${startSec.toFixed(1)}s—${endSec.toFixed(1)}s）`,
     '',
     `- **生成设置**：画幅 \`16:9\` ｜ 自定义时长 \`${durationSec}\` 秒 ｜ 分辨率 \`${resolution.toUpperCase()}\` ｜ 音轨 \`开启\``,
     '- **上传清单（严格按序上传）**：',
     ...uploadLines,
-    `- **剪映后期联动备注**：局部补镜片段，自动挂载至剪映专业版「01B_补镜覆轨」${startSec.toFixed(1)}s—${endSec.toFixed(1)}s 处覆盖原片瑕疵，原主视频一刀不切。`,
+    `- **剪映后期联动备注**：${isMultiShot ? `连续 ${normShots.length} 镜局部补拍` : '局部补镜片段'}，自动挂载至剪映专业版「01B_补镜覆轨」${startSec.toFixed(1)}s—${endSec.toFixed(1)}s 处覆盖原片瑕疵，原主视频一刀不切。`,
     '',
     '```text',
     '【概要】',
-    `${normShot ? `${normShot} ` : ''}局部补拍修正镜头：${instruction.trim() || shotObj?.framing || '修正原片局部画面与动作瑕疵并保持前后衔接自然'}。`,
+    `${shotRangeLabel ? `${shotRangeLabel} ` : ''}${isMultiShot ? '连续多镜局部补拍修正' : '局部补拍修正镜头'}：${instruction.trim() || shotObjs[0]?.framing || '修正原片局部画面与动作瑕疵并保持前后衔接自然'}。`,
     '',
     '【参考素材绑定】',
     ...bindLines,
@@ -285,7 +355,7 @@ function buildSlimPromptMarkdown(params: {
     `3D国漫次世代CG风格，虚幻引擎5电影级布光与写实材质，严格保持与原片一致的光影色调与构图比例。人物服饰与随身饰物严格归属，严禁跨人串挂道具；表演精致克制、严禁夸张崩坏鬼脸，非真人摄影，非2D赛璐璐手绘。无对白字幕、界面文字与水印，无配乐，保留自然物理音效与零混响清晰人声。${fixLine}`,
     '',
     '【分镜设计】',
-    `${shotObj?.framing ? `${shotObj.framing}：` : ''}${fixLine}${cleanedSegment}${dialogueSuffix}`,
+    storyboardDesignBlock,
     '```',
     '',
   ].join('\n');
@@ -313,6 +383,7 @@ export async function createPickupDraft(
   input: {
     taskNo: string;
     shotNo?: string;
+    shotNos?: string[];
     startSec: number;
     endSec: number;
     durationSec?: number;
@@ -321,19 +392,20 @@ export async function createPickupDraft(
     usePrevFrame?: boolean;
   }
 ): Promise<VideoPickupItem> {
-  const { taskNo, shotNo } = input;
+  const { taskNo, shotNo, shotNos } = input;
   requireInput(typeof taskNo === 'string' && /^\d{2}$/.test(taskNo), '任务号格式须为两位数字');
   const startSec = Math.max(0, Math.round(Number(input.startSec) * 10) / 10);
   const endSec = Math.round(Number(input.endSec) * 10) / 10;
   requireInput(Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec + 0.3, '出点必须大于入点至少 0.3 秒');
   const spanSec = endSec - startSec;
   const durationSec = input.durationSec !== undefined
-    ? Math.max(2, Math.min(20, Math.round(Number(input.durationSec))))
-    : Math.max(2, Math.min(20, Math.ceil(spanSec)));
+    ? Math.max(2, Math.min(30, Math.round(Number(input.durationSec))))
+    : Math.max(2, Math.min(30, Math.ceil(spanSec)));
   const resolution = input.resolution ?? '720p';
   requireInput(['480p', '720p', '1080p'].includes(resolution), '分辨率仅支持 480p / 720p / 1080p');
   const instruction = String(input.instruction ?? '').trim();
   const usePrevFrame = input.usePrevFrame !== false;
+  const normShots = normalizeShotList(shotNo, shotNos);
 
   const parentClip = ep.detail.videoClips.find((c) => c.name.startsWith(`任务${taskNo}_`));
   requireInput(Boolean(parentClip), `任务 ${taskNo} 尚未生成主视频，无法局部补镜`);
@@ -357,6 +429,7 @@ export async function createPickupDraft(
     pickupId,
     taskNo,
     shotNo,
+    shotNos: normShots,
     startSec,
     endSec,
     durationSec,
@@ -373,7 +446,8 @@ export async function createPickupDraft(
   const item: VideoPickupItem = {
     pickupId,
     taskNo,
-    shotNo: shotNo ? normalizeShot(shotNo) : undefined,
+    shotNo: normShots.length > 0 ? normShots.join('+') : undefined,
+    shotNos: normShots.length > 0 ? normShots : undefined,
     startSec,
     endSec,
     durationSec,
@@ -404,6 +478,8 @@ export async function updatePickupItem(
   ep: Episode,
   pickupId: string,
   patch: {
+    shotNo?: string;
+    shotNos?: string[];
     startSec?: number;
     endSec?: number;
     durationSec?: number;
@@ -424,11 +500,16 @@ export async function updatePickupItem(
     const promptRel = `${pickupDirRel}/pickup_prompt.md`;
 
     const next: VideoPickupItem = { ...cur };
+    if (patch.shotNos !== undefined || patch.shotNo !== undefined) {
+      const normShots = normalizeShotList(patch.shotNo, patch.shotNos);
+      next.shotNos = normShots.length > 0 ? normShots : undefined;
+      next.shotNo = normShots.length > 0 ? normShots.join('+') : undefined;
+    }
     if (patch.startSec !== undefined) next.startSec = Math.max(0, Math.round(Number(patch.startSec) * 10) / 10);
     if (patch.endSec !== undefined) next.endSec = Math.round(Number(patch.endSec) * 10) / 10;
     requireInput(next.endSec > next.startSec + 0.3, '出点必须大于入点至少 0.3 秒');
     if (patch.durationSec !== undefined) {
-      next.durationSec = Math.max(2, Math.min(20, Math.round(Number(patch.durationSec))));
+      next.durationSec = Math.max(2, Math.min(30, Math.round(Number(patch.durationSec))));
     }
     if (patch.resolution !== undefined) {
       requireInput(['480p', '720p', '1080p'].includes(patch.resolution), '分辨率无效');
@@ -460,6 +541,7 @@ export async function updatePickupItem(
         pickupId,
         taskNo: next.taskNo,
         shotNo: next.shotNo,
+        shotNos: next.shotNos,
         startSec: next.startSec,
         endSec: next.endSec,
         durationSec: next.durationSec,
