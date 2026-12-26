@@ -92,8 +92,8 @@ export class Runner {
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
     const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
-    const isParallelWithLedger = (r: { taskKind: AgentTaskKind; step: number }) =>
-      r.taskKind === 'video_gen' || r.taskKind === 'image_gen' || ((r.taskKind === 'general') && (r.step === 4 || r.step === 5));
+    const isParallelWithLedger = (r: { taskKind?: AgentTaskKind; step: number }) =>
+      r.taskKind === 'video_gen' || r.taskKind === 'image_gen' || ((!r.taskKind || r.taskKind === 'general') && (r.step === 4 || r.step === 5));
     const currentAllowsParallelLedger = video || taskKind === 'image_gen' || (taskKind === 'general' && (step === 4 || step === 5));
     if (video) {
       if (epActive.some(r=>r.taskKind!=='video_gen' && !(r.taskKind==='general' && r.step===6)))

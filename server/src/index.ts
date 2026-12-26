@@ -6,17 +6,47 @@ import { STUDIO_VERSION } from '@manju/shared';
 import { SERVER_HOST, SERVER_PORT, STUDIO_ROOT, WORKSPACE_ROOT } from './config.js';
 import { ApiError } from './errors.js';
 import { localOriginGuard } from './security/localOriginGuard.js';
-import { discoverProjects } from './domain/projectScanner.js';
+import { discoverProjects, getEpisode } from './domain/projectScanner.js';
 import { Runner } from './agents/runner.js';
+import { recoverHappywanJob } from './agents/happywanRunner.js';
 import { versions } from './routes/versions.js';
 import { media } from './routes/media.js';
 import { projectRoutes } from './routes/projects.js';
 import { workflowRoutes } from './routes/workflow.js';
 import { agentRoutes } from './routes/agents.js';
 
-export function createApp() {
+function startHappywanAutoRecovery(runner:Runner) {
+  const MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  let round = 0;
+  const sweep = async () => {
+    const candidates = [...runner.records.values()].filter(r =>
+      r.taskKind === 'video_gen' && r.status === 'interrupted' && r.remoteTaskId &&
+      Date.now() - Date.parse(r.startedAt) < MAX_AGE_MS
+    );
+    if (!candidates.length) return;
+    let stillPending = false;
+    for (const rec of candidates) {
+      try {
+        const ep = getEpisode(rec.projectId, rec.seasonId, rec.episodeId);
+        const res = await recoverHappywanJob(ep, rec.runId, runner.records);
+        if (!res.recovered && (res.remoteStatus === 'running' || res.remoteStatus === 'queued')) {
+          stillPending = true;
+        }
+      } catch {
+        // ignore transient network error and retry on next round
+      }
+    }
+    if (stillPending && ++round < 40) {
+      setTimeout(() => void sweep(), 25000).unref();
+    }
+  };
+  setTimeout(() => void sweep(), 3000).unref();
+}
+
+export function createApp(options?:{autoRecoverHappywan?:boolean}) {
   discoverProjects();
   const runner = new Runner();
+  if (options?.autoRecoverHappywan) startHappywanAutoRecovery(runner);
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
@@ -44,4 +74,4 @@ export function createApp() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  createApp().listen(SERVER_PORT,SERVER_HOST);
+  createApp({autoRecoverHappywan:true}).listen(SERVER_PORT,SERVER_HOST);
