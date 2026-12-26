@@ -270,6 +270,10 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   // Step 05 Post-edit state (JianyingPro draft mode, checklist persistence, wrap-up collapse)
   const [postEditMode, setPostEditMode] = useState<'full' | 'rough_only'>('full');
   const [postEditInstruction, setPostEditInstruction] = useState('');
+  const [regenNotes, setRegenNotes] = useState<Record<string, string>>({});
+  const getRegenNote = (key: string) => regenNotes[key] ?? '';
+  const setRegenNote = (key: string, val: string) =>
+    setRegenNotes((prev) => ({ ...prev, [key]: val }));
   const [openingFolder, setOpeningFolder] = useState<'draft' | 'output' | null>(null);
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [nativeAuditOpen, setNativeAuditOpen] = useState(false);
@@ -929,25 +933,45 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 </button>
               )}
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  重新生成
-                </button>
-                <button
-                  type="button"
-                  disabled={beatSubmitting}
-                  onClick={() => void handleApproveBeat(false)}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
-                >
-                  <Undo2 className="h-3 w-3" />
-                  撤回拍板
-                </button>
+              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+                <div className="text-xs font-semibold text-zinc-200">AI 重新生成节拍</div>
+                <input
+                  type="text"
+                  value={getRegenNote('beat')}
+                  onChange={(e) => setRegenNote('beat', e.target.value)}
+                  placeholder="可选修改意见（如：加强开场钩子、把反转提前）"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-[#e2b354]/60"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() =>
+                      onStartAiRun({
+                        step: 1,
+                        dryRun: dryRunPreview,
+                        userInstruction: getRegenNote('beat').trim() || undefined,
+                      })
+                    }
+                    className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 1 ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {aiStreaming && aiActiveRun?.step === 1 ? '生成中…' : 'AI 重新生成'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={beatSubmitting}
+                    onClick={() => void handleApproveBeat(false)}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    撤回拍板
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -988,19 +1012,34 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => onStartAiRun({ step: 1, dryRun: dryRunPreview })}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-2 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
-                >
-                  {aiStreaming && aiActiveRun?.step === 1 ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  )}
-                  {aiStreaming && aiActiveRun?.step === 1 ? 'AI 正在生成节拍表…' : 'AI 重新生成节拍表'}
-                </button>
+                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+                  <input
+                    type="text"
+                    value={getRegenNote('beat')}
+                    onChange={(e) => setRegenNote('beat', e.target.value)}
+                    placeholder="可选修改意见（留空则按大纲直接重生成）"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-[#e2b354]/60"
+                  />
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() =>
+                      onStartAiRun({
+                        step: 1,
+                        dryRun: dryRunPreview,
+                        userInstruction: getRegenNote('beat').trim() || undefined,
+                      })
+                    }
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 1 ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {aiStreaming && aiActiveRun?.step === 1 ? 'AI 正在生成节拍表…' : 'AI 重新生成节拍表'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1166,25 +1205,49 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 查看剧本×质检双栏
               </button>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => onStartAiRun({ step: 2, dryRun: dryRunPreview })}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  重写并重检
-                </button>
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
-                >
-                  <ShieldCheck className="h-3 w-3" />
-                  仅重检
-                </button>
+              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
+                <div className="text-xs font-semibold text-zinc-200">AI 重写剧本 / 重跑质检</div>
+                <input
+                  type="text"
+                  value={getRegenNote('script')}
+                  onChange={(e) => setRegenNote('script', e.target.value)}
+                  placeholder="可选修改意见（如：加强拌嘴密度、收紧结尾钩子）"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-400/60"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() =>
+                      onStartAiRun({
+                        step: 2,
+                        dryRun: dryRunPreview,
+                        userInstruction: getRegenNote('script').trim() || undefined,
+                      })
+                    }
+                    className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 2 ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    {aiStreaming && aiActiveRun?.step === 2 ? '重写中…' : '重写并重检'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() => onStartAiRun({ step: 3, dryRun: dryRunPreview })}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-white/[0.1] bg-[#0b0c10] py-1.5 text-xs text-zinc-300 transition hover:border-white/[0.22] hover:text-white disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 3 ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3 w-3" />
+                    )}
+                    {aiStreaming && aiActiveRun?.step === 3 ? '质检中…' : '仅重检'}
+                  </button>
+                </div>
               </div>
             </div>
           ) : scriptFailed || qaLocked ? (
@@ -1544,6 +1607,71 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 })}
               </div>
             )}
+          </div>
+
+          {/* AI Regenerate Storyboard (Single Shot or Full Episode) */}
+          <div className="space-y-2 rounded-xl border border-sky-500/25 bg-[#11131a] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-sky-200">AI 重新生成分镜</span>
+              <span className="text-xs text-zinc-400">重拆后自动检测补图</span>
+            </div>
+            <input
+              type="text"
+              value={getRegenNote('storyboard')}
+              onChange={(e) => setRegenNote('storyboard', e.target.value)}
+              placeholder={`可选改镜说明（如：${norm} 换俯拍特写、加快动作衔接）`}
+              className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-sky-400/60"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => {
+                  const note = getRegenNote('storyboard').trim();
+                  onStartAiRun({
+                    step: 4,
+                    dryRun: dryRunPreview,
+                    userInstruction: `请重点重新设计与改写 ${norm} 的分镜（保持与前后镜动作、道具和人物位置连贯），其余分镜尽量保持稳定并输出完整更新后的分镜表。${
+                      note ? `额外要求：${note}` : ''
+                    }`,
+                  });
+                }}
+                className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                {aiStreaming && aiActiveRun?.step === 4 && aiActiveRun?.taskKind !== 'image_gen' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                重拆 {norm}
+              </button>
+              <button
+                type="button"
+                disabled={aiStreaming}
+                onClick={() => {
+                  const note = getRegenNote('storyboard').trim();
+                  onStartAiRun({
+                    step: 4,
+                    dryRun: dryRunPreview,
+                    userInstruction: note
+                      ? `请按最新定稿剧本重新拆解整集分镜表。额外要求：${note}`
+                      : '请按最新定稿剧本重新拆解整集分镜表，确保景别节奏、资产编号与前后动作连贯。',
+                  });
+                }}
+                className="flex items-center justify-center gap-1 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
+              >
+                {aiStreaming && aiActiveRun?.step === 4 ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                {aiStreaming && aiActiveRun?.step === 4
+                  ? storyboardChainStage === 'generating_images'
+                    ? '自动补图中…'
+                    : '重拆中…'
+                  : '重拆整集分镜'}
+              </button>
+            </div>
           </div>
 
           <div className="flex gap-2">
@@ -1942,24 +2070,91 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             </div>
           )}
 
-          <div className="space-y-2">
-            {!selectedPromptTask.isSkip && (
-              <button
-                type="button"
-                disabled={aiStreaming}
-                onClick={() =>
-                  onStartAiRun({
-                    step: 5,
-                    dryRun: dryRunPreview,
-                    userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。`,
-                  })
-                }
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                AI 重新编译并过 8 项门禁
-              </button>
-            )}
+          <div className="space-y-2.5">
+            <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#11131a] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-amber-200">AI 重新编译视频提示词</span>
+                <span className="text-xs text-zinc-400">自动过 8 项门禁</span>
+              </div>
+              <input
+                type="text"
+                value={getRegenNote('prompt')}
+                onChange={(e) => setRegenNote('prompt', e.target.value)}
+                placeholder="可选重编要求（如：强化动作衔接、调整镜头合并）"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-amber-400/60"
+              />
+              {!selectedPromptTask.isSkip ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() => {
+                      const note = getRegenNote('prompt').trim();
+                      onStartAiRun({
+                        step: 5,
+                        dryRun: dryRunPreview,
+                        userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。${
+                          note ? `额外要求：${note}` : ''
+                        }`,
+                      });
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 5 ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    重编任务 {selectedPromptTask.taskNo}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiStreaming}
+                    onClick={() => {
+                      const note = getRegenNote('prompt').trim();
+                      onStartAiRun({
+                        step: 5,
+                        dryRun: dryRunPreview,
+                        userInstruction: note
+                          ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
+                          : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词，默认按连续戏段合并为 10-30 秒任务并确保通过全部 8 项门禁。',
+                      });
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
+                  >
+                    {aiStreaming && aiActiveRun?.step === 5 ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    重编整集提示词
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => {
+                    const note = getRegenNote('prompt').trim();
+                    onStartAiRun({
+                      step: 5,
+                      dryRun: dryRunPreview,
+                      userInstruction: note
+                        ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
+                        : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词并确保通过全部 8 项门禁。',
+                    });
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
+                >
+                  {aiStreaming && aiActiveRun?.step === 5 ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  AI 重编整集视频提示词
+                </button>
+              )}
+            </div>
 
             {hwRelPath && (
               <button
@@ -2921,23 +3116,28 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                         )}
                       </div>
 
-                      {!step6Done && (
-                        <button
-                          type="button"
-                          disabled={aiStreaming}
-                          onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-50"
-                        >
-                          {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit' ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="h-3.5 w-3.5" />
-                          )}
-                          {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit'
-                            ? 'AI 正在回写三文件账本…'
-                            : 'AI 自动回写三文件账本'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={aiStreaming}
+                        onClick={() => onStartAiRun({ step: 6, dryRun: dryRunPreview })}
+                        className={cn(
+                          'flex w-full items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-medium transition disabled:opacity-50',
+                          step6Done
+                            ? 'border-white/[0.12] bg-white/[0.04] text-zinc-200 hover:border-sky-500/40 hover:bg-sky-500/10 hover:text-sky-200'
+                            : 'border-sky-500/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/20'
+                        )}
+                      >
+                        {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        {aiStreaming && aiActiveRun?.step === 6 && aiActiveRun?.taskKind !== 'post_edit'
+                          ? 'AI 正在回写三文件账本…'
+                          : step6Done
+                          ? 'AI 重新同步三文件账本'
+                          : 'AI 自动回写三文件账本'}
+                      </button>
 
                       {triFiles.map((tf) => {
                         const buf = filesMap[tf.relPath];
