@@ -459,9 +459,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               当前仍缺 {missingAssetsSummary.length} 项分镜资产图
             </div>
             <p className="leading-relaxed text-amber-100/85">
-              {inPromptStep
-                ? '可先编译提示词预览文字，但进入 04B 生成视频前必须补齐缺失参考图。'
-                : '可先继续预览提示词，但 04B 生成视频前必须补齐以下缺失资产：'}
+              本集还缺少以下图片资产：
             </p>
             <div className="flex flex-wrap gap-1 pt-0.5">
               {missingAssetsSummary.map((item) => (
