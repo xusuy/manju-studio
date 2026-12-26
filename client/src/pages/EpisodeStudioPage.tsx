@@ -1055,6 +1055,34 @@ export const EpisodeStudioPage: React.FC = () => {
             delete next[runId];
             return next;
           });
+          setAiActiveRun((prev) =>
+            prev && prev.runId === runId && prev.status === 'running'
+              ? {
+                  ...prev,
+                  status: 'interrupted',
+                  errorMessage: '本地后端服务重启或连接断开，任务已中断（请核对后重新提交或续查）',
+                }
+              : prev
+          );
+          setAiProgress((prev) =>
+            prev && aiActiveRunRef.current?.runId === runId
+              ? {
+                  ...prev,
+                  phase: 'finalizing',
+                  headline: '任务已中断',
+                  detail: '本地后端服务重启或连接断开，请重新提交',
+                  ts: new Date().toISOString(),
+                }
+              : prev
+          );
+          pushToast({
+            tone: 'warn',
+            title:
+              initialRun.taskKind === 'video_gen' && initialRun.happywanTaskNo
+                ? `任务 ${initialRun.happywanTaskNo} 连接已中断`
+                : 'AI 任务连接已中断',
+            description: '本地后端曾发生重启导致进程终止，请确认后重新提交。',
+          });
           void loadRuns();
         },
       });
