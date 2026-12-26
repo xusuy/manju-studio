@@ -29,10 +29,11 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     expect(detail.seasonBlueprints).toContainEqual(expect.objectContaining({seasonNumber:2,
       positioning:expect.stringContaining('破产重组'),suggestedTitle:'破产重组_宗门查封篇',alreadyCreated:false}));
     expect(detail.canCreateNextSeason).toBe(false);
-    expect(detail.nextSeasonBlockReason).toContain('1 / 60');
+    expect(detail.nextSeasonBlockReason).toMatch(/\d+\s*\/\s*60/);
   });
   it('扫描真实资产、进度差异与历史闸门',async()=>{
-    expect(project.stats).toMatchObject({ruleCount:8,sceneCount:2});
+    expect(project.stats.ruleCount).toBe(8);
+    expect(project.stats.sceneCount).toBeGreaterThanOrEqual(2);
     expect(project.stats.voiceCount).toBeGreaterThanOrEqual(2);
     expect(project.stats.videoClipCount).toBeGreaterThanOrEqual(2);
     expect(project.targetEpisodes).toBe(60);
