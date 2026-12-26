@@ -68,7 +68,7 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     } else if (step === 2) {
       const structure = rhythmMode === 'ensemble' ? '2–3 自然幕连贯推演' :
         rhythmMode === 'continuity' ? '按事件节点无缝接戏' : '4 拍反转结构';
-      extraNotes.push(`按 ${specDesc}与${mode.label}（${structure}）编写完整对白、音效、花字与 3D 微表情动作剧本。`);
+      extraNotes.push(`按 ${specDesc}与${mode.label}（${structure}）编写完整对白、音效、花字与 3D 微表情动作剧本。硬要求：集末在最后一镜情绪/微表情高潮直接定格收尾，不需要安排纯黑屏镜；片头与画面中不加「本内容由AI辅助生成」水印标识。`);
     }
     const quota = spec === 90 && mode.enforceBeatLimitsOn90
       ? '四拍配额 '+SCRIPT_SPECS[90].beatLimits.join('/')+' 字' : '免单拍字数判错';
@@ -76,8 +76,11 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
       '，注意每 2–'+mode.maxConsecutiveDialogueWarn+' 句穿插 △ 3D 动作/微表情防站桩';
     extraNotes.push(`当前剧作规格：${specShort} · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
   }
+  if (step === 4) extraNotes.push(
+    '硬要求：集末不需要安排纯黑屏镜（最后一镜落在实拍动作/特写定格直接结束，不拆纯黑屏 SKIP 镜）；片头与剪辑画面一律不叠加「本内容由AI辅助生成」水印标识。'
+  );
   if (step === 5) extraNotes.push(
-    '音色与合并规则：全集正片分辨率一律 720P（不切 1080P）；默认将连续戏段合并为 10–30 秒多镜头连续任务（仅在大型场景/节拍转场或关音轨广告镜处切开，每集约 3–6 条，标题用 [镜XX+镜YY] 列明全部镜号，正文按时间段镜内切镜推进），杜绝 2–5 秒碎镜断层；跨任务须严格继承上一镜落幅姿态与武器指向，多人同框须写明身体与视线朝向；凡磁盘「共享资产库/04_角色音色母带/」尚无对应母带的新角色，单独列一条前置 5–8 秒 480P 无背景音纯干声定音任务（标题如 `### 任务 91｜对应镜号：[音色定音·角色名]`，仅传正面定妆图、不传 @音频、不计入正片时长），抽音归档为 `音色_角色名.wav` 后正片全部挂载 @音频N 锁定声线。',
+    '音色与合并规则：全集正片分辨率一律 720P（不切 1080P）；集末不需要纯黑屏镜（严禁新增集末纯黑屏 SKIP 任务），片头与剪辑画面一律不加「本内容由AI辅助生成」水印标识；默认将连续戏段合并为 10–30 秒多镜头连续任务（仅在大型场景/节拍转场或关音轨广告镜处切开，每集约 3–6 条，标题用 [镜XX+镜YY] 列明全部镜号，正文按时间段镜内切镜推进），杜绝 2–5 秒碎镜断层；跨任务须严格继承上一镜落幅姿态与武器指向，多人同框须写明身体与视线朝向；凡磁盘「共享资产库/04_角色音色母带/」尚无对应母带的新角色，单独列一条前置 5–8 秒 480P 无背景音纯干声定音任务（标题如 `### 任务 91｜对应镜号：[音色定音·角色名]`，仅传正面定妆图、不传 @音频、不计入正片时长），抽音归档为 `音色_角色名.wav` 后正片全部挂载 @音频N 锁定声线。',
     '磁盘资产与音色清单',
     ...ep.assets.map(a=>a.relPath)
   );
