@@ -54,7 +54,7 @@ export function buildAutoProfiles():AgentProfile[] {
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
       argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
     {id:'ai-codex-post-edit',name:'AI 后期剪辑',runnerType:'codex',role:'post_edit',modelLabel:'GPT-6.3 Astra',
-      autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
+      autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:1800,
       argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ];
 }

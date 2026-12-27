@@ -198,7 +198,7 @@ it('重新自动检测持久化 Neon High、本机 Codex 生图与 Codex 6.3 后
     {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
       promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
     {id:'ai-codex-post-edit',runnerType:'codex',role:'post_edit',name:'AI 后期剪辑',modelLabel:'GPT-6.3 Astra',
-      promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
+      promptMode:'stdin',autoConfigured:true,timeoutSec:1800,argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ]);
   expect(JSON.parse(fs.readFileSync(path.join(dataRoot,'agent-profiles.json'),'utf8'))).toEqual(data);
   expect((await api.put(profiles).send(data).expect(200)).body.data).toEqual(data);

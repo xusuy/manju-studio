@@ -61,6 +61,10 @@ export function getProfiles(): AgentProfile[] {
   if (hasAuto && !hasPostEdit) {
     const freshPostEdit = fresh.find(p => p.id === 'ai-codex-post-edit');
     if (freshPostEdit) result = [...result, freshPostEdit];
+  } else {
+    result = result.map(p => (p.id === 'ai-codex-post-edit' && p.autoConfigured && (p.timeoutSec ?? 0) < 1800)
+      ? { ...p, timeoutSec: 1800 }
+      : p);
   }
   return result;
 }
