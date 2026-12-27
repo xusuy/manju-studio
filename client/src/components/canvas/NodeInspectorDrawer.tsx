@@ -107,6 +107,53 @@ function phaseToTimelineIndex(phase: AgentProgressPhase | null, completed: boole
   }
 }
 
+function formatRunDisplayLabel(r: AgentRunRecord): string {
+  if (r.taskKind === 'video_gen') {
+    return r.happywanTaskNo ? `视频生成 · 任务 ${r.happywanTaskNo}` : 'AI 视频生成';
+  }
+  if (r.taskKind === 'post_edit') return '后期剪辑 · 剪映草稿';
+  if (r.taskKind === 'image_gen') return '视觉资产补图';
+  switch (r.step) {
+    case 1:
+      return '节拍策划';
+    case 2:
+      return '剧本创作';
+    case 3:
+      return '独立质检';
+    case 4:
+      return '分镜拆解';
+    case 5:
+      return r.happywanTaskNo ? `重编提示词 · 任务 ${r.happywanTaskNo}` : '编译视频提示词';
+    case 6:
+      return '定稿账本回写';
+    case 7:
+      return '归档确权';
+    default:
+      return 'AI 创作';
+  }
+}
+
+function stepLabelZh(step: StepNumber): string {
+  switch (step) {
+    case 1:
+      return '01 节拍策划';
+    case 2:
+      return '02 剧本创作';
+    case 3:
+      return '02 独立质检';
+    case 4:
+      return '03 分镜拆解';
+    case 5:
+      return '04A 视频提示词';
+    case 6:
+      return '05 账本回写';
+    case 7:
+      return '05 归档确权';
+    default:
+      return '当前阶段';
+  }
+}
+
 function statusDisplay(status: AgentRunStatus): { label: string; className: string } {
   switch (status) {
     case 'completed':
@@ -3791,13 +3838,12 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               const clock = Number.isNaN(started)
                 ? ''
                 : formatElapsedClock(Math.max(0, (clockTick || nowTs) - started));
-              const title =
-                r.taskKind === 'video_gen' && r.happywanTaskNo
-                  ? `视频 · 任务 ${r.happywanTaskNo}`
-                  : `Step ${r.step}`;
+              const title = formatRunDisplayLabel(r);
               const targetNodeId =
                 r.taskKind === 'video_gen' && r.happywanTaskNo
                   ? videoNodeId(r.happywanTaskNo)
+                  : r.step === 5 && r.happywanTaskNo
+                  ? promptNodeId(r.happywanTaskNo)
                   : resolveExecutingCanvasTarget(r, shots, tasks)?.primaryScrollNodeId ?? null;
               const isCurrent = Boolean(targetNodeId && selectedNodeId === targetNodeId);
               return (
@@ -4199,7 +4245,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#11131a] p-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-zinc-100">
-                  最小上下文挂载（Step {aiStep}）
+                  最小上下文挂载（{stepLabelZh(aiStep)}）
                 </span>
                 <button
                   type="button"
@@ -4268,11 +4314,11 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="truncate font-medium text-zinc-200">
-                            Step {r.step} · {r.taskKind === 'image_gen' ? 'AI 视觉生图' : r.taskKind === 'video_gen' ? 'AI 视频生成' : 'AI 创作'}
+                            {formatRunDisplayLabel(r)}
                           </div>
                           <div className="truncate font-mono text-xs text-zinc-400">
                             {formatTimeAgo(r.startedAt)}
-                            {r.remoteTaskId ? ` · task_id:${r.remoteTaskId}` : ''}
+                            {r.remoteTaskId ? ` · 云端任务:${r.remoteTaskId}` : ''}
                           </div>
                         </div>
                         <span
