@@ -85,6 +85,10 @@ export class Runner {
     const video = taskKind==='video_gen';
     const postEdit = taskKind==='post_edit';
     const ledgerSync = !video && !postEdit && taskKind==='general' && step===6;
+    const promptCompile = !video && !postEdit && taskKind==='general' && step===5;
+    const promptTargetTaskNo = promptCompile
+      ? (happywanTaskNo || userInstruction?.match(/任务\s*(\d{2})/)?.[1])
+      : undefined;
     requireInput(targetAssetRelPath===undefined || (taskKind==='image_gen' && typeof targetAssetRelPath==='string' && targetAssetRelPath));
     requireInput(taskKind==='general' || taskKind==='image_gen' || video || postEdit,'任务类型不合法');
     requireInput(postEditMode==='full' || postEditMode==='rough_only','后期剪辑模式不合法');
@@ -95,14 +99,30 @@ export class Runner {
     const isParallelWithLedger = (r: { taskKind?: AgentTaskKind; step: number }) =>
       r.taskKind === 'video_gen' || r.taskKind === 'image_gen' || ((!r.taskKind || r.taskKind === 'general') && (r.step === 4 || r.step === 5));
     const currentAllowsParallelLedger = video || taskKind === 'image_gen' || (taskKind === 'general' && (step === 4 || step === 5));
+    const activeVideoTasks = epActive.filter(r=>r.taskKind==='video_gen').map(r=>r.happywanTaskNo).filter((n): n is string => Boolean(n));
     if (video) {
-      if (epActive.some(r=>r.taskKind!=='video_gen' && !(r.taskKind==='general' && r.step===6)))
+      if (epActive.some(r=>{
+        if (r.taskKind==='video_gen') return false;
+        if (r.taskKind==='general' && r.step===6) return false;
+        if (r.taskKind==='general' && r.step===5 && r.happywanTaskNo && r.happywanTaskNo!==happywanTaskNo) return false;
+        return true;
+      }))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集主流程任务运行中，请等待完成后再生成视频');
       if (epActive.filter(r=>r.taskKind==='video_gen').length >= 5)
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','当前已有 5 个视频任务并行生成中，请等待任一完成后再提交');
     } else if (ledgerSync) {
       if (epActive.some(r=>!isParallelWithLedger(r)))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
+    } else if (promptCompile) {
+      const blocking = epActive.filter(r=>!(r.taskKind==='general' && r.step===6) && r.taskKind!=='video_gen');
+      if (blocking.length)
+        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
+      if (activeVideoTasks.length) {
+        if (!promptTargetTaskNo)
+          throw new ApiError(409,'RUN_ALREADY_ACTIVE',`任务 ${activeVideoTasks.join('、')} 正在生成视频，当前仅支持单任务重编其他未生片任务`);
+        if (activeVideoTasks.includes(promptTargetTaskNo))
+          throw new ApiError(409,'RUN_ALREADY_ACTIVE',`任务 ${promptTargetTaskNo} 正在生成视频，请等待出片后再重编该任务提示词`);
+      }
     } else if (currentAllowsParallelLedger) {
       if (epActive.some(r=>!(r.taskKind==='general' && r.step===6)))
         throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
@@ -175,6 +195,9 @@ export class Runner {
       return '本次检测到的缺失资产编号（仅需补绘以下缺失项，已存在的资产严禁重复生成或覆盖）：' +
         [...missingMap.entries()].map(([ref, sList]) => `${ref}（${sList.join('、')}）`).join('；');
     })() : undefined;
+    const parallelVideoGuardNote = promptCompile && promptTargetTaskNo && activeVideoTasks.length
+      ? `并行生片保护铁律：当前任务 ${activeVideoTasks.join('、')} 正在云端生成视频，本次只允许原地修订「任务 ${promptTargetTaskNo}」区块正文，严禁删改、合并或重排其他任何任务的编号与内容。`
+      : undefined;
     const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
     const postEditPlanRel = `${ep.episodeDir}/剪映成片/${episodeId}_剪映编排单.json`;
     const postEditCueRel = `${ep.episodeDir}/剪映成片/${episodeId}_导剪操作单.json`;
@@ -203,10 +226,10 @@ export class Runner {
       `工作目录：${projectAbs}`,
       '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
       '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
-      ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,outputNote,userInstruction]).filter(Boolean).join('\n');
+      ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,parallelVideoGuardNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
-    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : undefined,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
+    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : promptTargetTaskNo,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
     const stream = new EventStream();
     const abort = new AbortController();
     const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>

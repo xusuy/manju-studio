@@ -199,6 +199,7 @@ interface NodeInspectorDrawerProps {
     dryRun?: boolean;
     userInstruction?: string;
     targetAssetRelPath?: string;
+    happywanTaskNo?: string;
     postEditMode?: 'full' | 'rough_only';
   }) => void;
   onCancelAiRun: (runId?: string) => void;
@@ -2129,90 +2130,125 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
           )}
 
           <div className="space-y-2.5">
-            <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#11131a] p-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-amber-200">AI 重新编译视频提示词</span>
-                <span className="text-xs text-zinc-400">自动过 8 项门禁</span>
-              </div>
-              <input
-                type="text"
-                value={getRegenNote('prompt')}
-                onChange={(e) => setRegenNote('prompt', e.target.value)}
-                placeholder="可选重编要求（如：强化动作衔接、调整镜头合并）"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-amber-400/60"
-              />
-              {!selectedPromptTask.isSkip ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={aiStreaming}
-                    onClick={() => {
-                      const note = getRegenNote('prompt').trim();
-                      onStartAiRun({
-                        step: 5,
-                        dryRun: dryRunPreview,
-                        userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。${
-                          note ? `额外要求：${note}` : ''
-                        }`,
-                      });
-                    }}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
-                  >
-                    {aiStreaming && aiActiveRun?.step === 5 ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    重编任务 {selectedPromptTask.taskNo}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={aiStreaming}
-                    onClick={() => {
-                      const note = getRegenNote('prompt').trim();
-                      onStartAiRun({
-                        step: 5,
-                        dryRun: dryRunPreview,
-                        userInstruction: note
-                          ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
-                          : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词，默认按连续戏段合并为 10-30 秒任务并确保通过全部 8 项门禁。',
-                      });
-                    }}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
-                  >
-                    {aiStreaming && aiActiveRun?.step === 5 ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    )}
-                    重编整集提示词
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => {
-                    const note = getRegenNote('prompt').trim();
-                    onStartAiRun({
-                      step: 5,
-                      dryRun: dryRunPreview,
-                      userInstruction: note
-                        ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
-                        : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词并确保通过全部 8 项门禁。',
-                    });
-                  }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
-                >
-                  {aiStreaming && aiActiveRun?.step === 5 ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {(() => {
+              const runningVideoTaskNos = new Set(
+                liveRuns
+                  .filter((x) => x.run.taskKind === 'video_gen' && x.run.happywanTaskNo)
+                  .map((x) => x.run.happywanTaskNo!)
+              );
+              const isThisTaskVideoRunning = runningVideoTaskNos.has(selectedPromptTask.taskNo);
+              const isPromptCompiling = liveRuns.some(
+                (x) => x.run.taskKind === 'general' && x.run.step === 5
+              );
+              const isOtherNonVideoBusy = liveRuns.some(
+                (x) =>
+                  x.run.taskKind !== 'video_gen' &&
+                  !(x.run.taskKind === 'general' && x.run.step === 6)
+              );
+              const disableSingleTask = isOtherNonVideoBusy || isThisTaskVideoRunning;
+              const disableWholeEpisode = isOtherNonVideoBusy || runningVideoTaskNos.size > 0;
+              return (
+                <div className="space-y-2 rounded-xl border border-amber-500/25 bg-[#11131a] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-amber-200">AI 重新编译视频提示词</span>
+                    <span className="text-xs text-zinc-400">
+                      {runningVideoTaskNos.size > 0 ? '生片中可并行重编其他任务' : '自动过 8 项门禁'}
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={getRegenNote('prompt')}
+                    onChange={(e) => setRegenNote('prompt', e.target.value)}
+                    placeholder="可选重编要求（如：强化动作衔接、调整镜头合并）"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0b0c10] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-amber-400/60"
+                  />
+                  {!selectedPromptTask.isSkip ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={disableSingleTask}
+                        title={
+                          isThisTaskVideoRunning
+                            ? `任务 ${selectedPromptTask.taskNo} 正在生成视频，请等待出片后再重编`
+                            : undefined
+                        }
+                        onClick={() => {
+                          const note = getRegenNote('prompt').trim();
+                          onStartAiRun({
+                            step: 5,
+                            happywanTaskNo: selectedPromptTask.taskNo,
+                            dryRun: dryRunPreview,
+                            userInstruction: `请重新编译任务 ${selectedPromptTask.taskNo}（关联分镜：${boundShots.join('、')}）的视频提示词并确保通过全部 8 项校验门禁。${
+                              note ? `额外要求：${note}` : ''
+                            }`,
+                          });
+                        }}
+                        className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-50"
+                      >
+                        {isPromptCompiling ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        {isThisTaskVideoRunning
+                          ? `任务 ${selectedPromptTask.taskNo} 生片中`
+                          : `重编任务 ${selectedPromptTask.taskNo}`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={disableWholeEpisode}
+                        title={
+                          runningVideoTaskNos.size > 0
+                            ? '当前有视频生成中，请改用左侧按钮单任务重编其他未生片任务'
+                            : undefined
+                        }
+                        onClick={() => {
+                          const note = getRegenNote('prompt').trim();
+                          onStartAiRun({
+                            step: 5,
+                            dryRun: dryRunPreview,
+                            userInstruction: note
+                              ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
+                              : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词，默认按连续戏段合并为 10-30 秒任务并确保通过全部 8 项门禁。',
+                          });
+                        }}
+                        className="flex items-center justify-center gap-1 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
+                      >
+                        {isPromptCompiling ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        重编整集提示词
+                      </button>
+                    </div>
                   ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
+                    <button
+                      type="button"
+                      disabled={disableWholeEpisode}
+                      onClick={() => {
+                        const note = getRegenNote('prompt').trim();
+                        onStartAiRun({
+                          step: 5,
+                          dryRun: dryRunPreview,
+                          userInstruction: note
+                            ? `请按最新分镜表整集重新编译全部 HappyWan 视频提示词，并确保通过全部 8 项门禁。额外要求：${note}`
+                            : '请按最新分镜表整集重新编译全部 HappyWan 视频提示词并确保通过全部 8 项门禁。',
+                        });
+                      }}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/15 py-2 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-50"
+                    >
+                      {isPromptCompiling ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      AI 重编整集视频提示词
+                    </button>
                   )}
-                  AI 重编整集视频提示词
-                </button>
-              )}
-            </div>
+                </div>
+              );
+            })()}
 
             {hwRelPath && (
               <button

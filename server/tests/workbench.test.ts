@@ -576,8 +576,14 @@ it('允许同集多个不同视频任务并行生成，但阻止同任务重复�
 
     // 同一视频任务不可重复并行提交
     await run({happywanTaskNo:'03',happywanResolution:'720p',happywanSeed:33,confirmToken:est03Dup.confirmToken}).expect(409);
-    // 视频生成期间不可并行改写主流程
+    // 视频生成期间不可并行改写主流程或重编正在生片的同任务/整集提示词
     await run({step:1,taskKind:'general',mode:'dry-run',happywanTaskNo:undefined}).expect(409);
+    await run({step:5,taskKind:'general',mode:'dry-run',happywanTaskNo:'03',userInstruction:'请重新编译任务 03'}).expect(409);
+    await run({step:5,taskKind:'general',mode:'dry-run',happywanTaskNo:undefined,userInstruction:'请整集重新编译'}).expect(409);
+    // 但允许并行单任务重编其他未生片任务的视频提示词（如任务 04）
+    const recompileOther = (await run({step:5,taskKind:'general',mode:'dry-run',happywanTaskNo:'04',userInstruction:'请重新编译任务 04 的提示词'}).expect(200)).body.data;
+    expect(recompileOther.happywanTaskNo).toBe('04');
+    await stream(recompileOther.runId);
 
     await vi.waitFor(()=>expect(pending).toHaveLength(2));
     for (const p of pending) p.finish();
