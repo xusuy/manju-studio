@@ -135,7 +135,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     existingPickup?.resolution ?? '720p'
   );
   const [instruction, setInstruction] = useState<string>(existingPickup?.instruction ?? '');
-  const [usePrevFrame, setUsePrevFrame] = useState<boolean>(existingPickup?.usePrevFrame ?? true);
+  const [usePrevFrame, setUsePrevFrame] = useState<boolean>(existingPickup?.usePrevFrame ?? false);
   const [promptDraft, setPromptDraft] = useState<string>(existingPickup?.promptMarkdown ?? '');
   const [promptDirty, setPromptDirty] = useState(false);
 
@@ -162,7 +162,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     );
     setResolution(existingPickup?.resolution ?? '720p');
     setInstruction(existingPickup?.instruction ?? '');
-    setUsePrevFrame(existingPickup?.usePrevFrame ?? true);
+    setUsePrevFrame(existingPickup?.usePrevFrame ?? false);
     setPromptDraft(existingPickup?.promptMarkdown ?? '');
     setPromptDirty(false);
     setEstimate(null);
@@ -788,7 +788,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                     onChange={(e) => setUsePrevFrame(e.target.checked)}
                     className="h-3.5 w-3.5 rounded border-white/25 bg-[#11131a] accent-[#e2b354]"
                   />
-                  <span>挂载入点前接帧作光影/机位参考（推荐）</span>
+                  <span>挂载入点前接帧作光影参考（切镜处默认不勾，避免锁死旧构图）</span>
                 </label>
 
                 <div className="flex items-center gap-2">

@@ -404,7 +404,7 @@ export async function createPickupDraft(
   const resolution = input.resolution ?? '720p';
   requireInput(['480p', '720p', '1080p'].includes(resolution), '分辨率仅支持 480p / 720p / 1080p');
   const instruction = String(input.instruction ?? '').trim();
-  const usePrevFrame = input.usePrevFrame !== false;
+  const usePrevFrame = input.usePrevFrame === true;
   const normShots = normalizeShotList(shotNo, shotNos);
 
   const parentClip = ep.detail.videoClips.find((c) => c.name.startsWith(`任务${taskNo}_`));
