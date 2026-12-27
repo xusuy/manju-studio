@@ -30,7 +30,8 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   const assetReadiness: HappyWanValidationReport['assetReadiness'] = {status:'ready',missingImages:[],missingVoices:[]};
   const blocks = taskHeadings(content);
   const header = content.slice(0, blocks[0]?.index).replace(/[`*]/g,'');
-  const isPostBroadcast = (speaker:string) => /^(?:系统广播|广告语音|玉质\s*POS\s*机|POS\s*机|系统提示|电子广播|考勤机)$/i.test(speaker.trim());
+  const isPostBroadcast = (speaker:string) =>
+    /(?:系统广播|天道广播|全服广播|广场广播|广告语音|玉质\s*POS\s*机|POS\s*机|系统提示|电子广播|考勤机)/i.test(speaker.trim());
   const expected = lines.filter(l => !isPostBroadcast(l.speaker));
   const post = lines.filter(l => isPostBroadcast(l.speaker));
   if (post.length) gates[6].details.push('剪映后期通铺：' + post.map(l => l.speaker).join('、'));

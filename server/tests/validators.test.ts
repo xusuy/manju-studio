@@ -163,6 +163,23 @@ it('否定描述不追加纯黑屏不误判为黑屏镜，跨镜拆分画外音�
   expect(report.gates[6].status).toBe('pass');
 });
 
+it('天道系统广播/全服广播按后期通铺自动剔除，不导致后续人物台词错位',()=>{
+  const task = '### 任务 01｜对应镜号：[镜01]\n自定义时长 6 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png\n- @音频1：音色_陈长生.wav\n'+
+    '```text\n【概要】\n核验通过。\n【参考素材绑定】\n@图片1 场景\n@音频1 用于陈长生的音色参考，按分镜中的新台词生成对白。\n【整体设定】\n3D国漫CG风格，非真人摄影，非2D手绘，保留环境声。\n【分镜设计】\n陈长生沿用 @音频1 零混响说出：「核实身份。」\n```';
+  const lines = [
+    {lineNo:1,beat:1,speaker:'天道系统广播',text:'滴！验伪完毕。',chars:6},
+    {lineNo:2,beat:1,speaker:'陈长生',text:'核实身份。',chars:4},
+  ];
+  const assets = [
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'},
+    {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,mtime:'',ext:'.wav'},
+  ];
+  const report = validateHappywan(task, assets, lines, [], []);
+  expect(report.passed).toBe(true);
+  expect(report.gates[4].status).toBe('pass');
+  expect(report.gates[6].status).toBe('pass');
+});
+
 it('单集路人免母带直出与玉质POS机后期通铺广播均通过校验',()=>{
   const task = '### 任务 01｜对应镜号：[镜01+镜02]（连续戏段）\n自定义时长 10 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png\n'+
     '```text\n【概要】\n路人叫嚣后触发POS机后期警报。\n【参考素材绑定】\n@图片1 场景\n【整体设定】\n3D国漫CG风格，非真人摄影，非2D手绘，保留环境声。\n【分镜设计】\n0–5.0秒，小混混以粗犷市井男声零混响喊道：「保护费拿来！」\n5.0–10.0秒，硬切柜台反打。\n```';
