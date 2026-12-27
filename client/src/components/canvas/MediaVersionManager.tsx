@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Film,
   Loader2,
+  Lock,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -26,6 +27,7 @@ interface MediaVersionManagerProps {
   refreshKey?: number;
   isGenerating?: boolean;
   generationHeadline?: string;
+  generateDisabledReason?: string;
   onChanged?: (manifest: MediaVersionManifest) => void;
   onOpenLightbox?: (media: LightboxMedia) => void;
   onStartCodexRegen?: (promptNote: string) => void;
@@ -70,6 +72,7 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
   refreshKey = 0,
   isGenerating = false,
   generationHeadline,
+  generateDisabledReason,
   onChanged,
   onOpenLightbox,
   onStartCodexRegen,
@@ -286,21 +289,37 @@ export const MediaVersionManager: React.FC<MediaVersionManagerProps> = ({
         )}
 
         {mediaKind === 'video' && onOpenHappyWanModal && (
-          <button
-            type="button"
-            disabled={isGenerating}
-            onClick={onOpenHappyWanModal}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E2B354] px-3 py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {isGenerating
-              ? 'AI 视频生成中…'
-              : !initialized && loading
-              ? '正在读取版本…'
-              : versions.length > 0
-              ? 'AI 重新生成视频（HappyWan）'
-              : 'AI 生成视频（HappyWan）'}
-          </button>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={isGenerating || Boolean(generateDisabledReason)}
+              title={generateDisabledReason}
+              onClick={onOpenHappyWanModal}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#E2B354] px-3 py-2 text-xs font-semibold text-[#090a0d] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isGenerating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : generateDisabledReason ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {isGenerating
+                ? 'AI 视频生成中…'
+                : generateDisabledReason
+                ? '当前不可生成视频'
+                : !initialized && loading
+                ? '正在读取版本…'
+                : versions.length > 0
+                ? 'AI 重新生成视频（HappyWan）'
+                : 'AI 生成视频（HappyWan）'}
+            </button>
+            {!isGenerating && generateDisabledReason && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs leading-relaxed text-amber-200">
+                {generateDisabledReason}
+              </div>
+            )}
+          </div>
         )}
 
         <div className="flex items-center gap-2">

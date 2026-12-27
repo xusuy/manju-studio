@@ -1340,6 +1340,21 @@ export const EpisodeStudioPage: React.FC = () => {
   }, [pushToast]);
 
   const handleConfirmHappyWan = (payload: HappyWanConfirmPayload) => {
+    const active = Object.values(liveRunsMapRef.current).filter((x) => x.run.status === 'running');
+    const promptBlocked = active.some(
+      (x) =>
+        x.run.taskKind === 'general' &&
+        x.run.step === 5 &&
+        (!x.run.happywanTaskNo || x.run.happywanTaskNo === payload.taskNo)
+    );
+    if (promptBlocked) {
+      pushToast({
+        tone: 'warn',
+        title: `任务 ${payload.taskNo} 的提示词正在编译/重编中`,
+        description: '请等待提示词编译完成并落盘后再提交视频生成',
+      });
+      return;
+    }
     void handleStartAiRun({
       step: 5,
       taskKind: 'video_gen',

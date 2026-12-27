@@ -2349,12 +2349,53 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
       const runningVideoSet = new Set(
         runningVideos.map((x) => x.run.happywanTaskNo).filter(Boolean)
       );
+      const promptCompileRuns = liveRuns.filter(
+        (x) => x.run.taskKind === 'general' && x.run.step === 5
+      );
+      const isTaskPromptCompiling = (tNo: string) =>
+        promptCompileRuns.some((x) => !x.run.happywanTaskNo || x.run.happywanTaskNo === tNo);
+      const isThisTaskPromptCompiling = isTaskPromptCompiling(selectedVideoTask.taskNo);
+      const isUpstreamBlockingVideo = liveRuns.some((x) => {
+        if (x.run.taskKind === 'video_gen') return false;
+        if (x.run.taskKind === 'general' && x.run.step === 6) return false;
+        if (
+          x.run.taskKind === 'general' &&
+          x.run.step === 5 &&
+          x.run.happywanTaskNo &&
+          x.run.happywanTaskNo !== selectedVideoTask.taskNo
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const hasPromptBody =
+        Boolean(selectedVideoTask.promptText?.trim()) && !selectedVideoTask.isSkip;
+      const missingTaskAssets = selectedVideoTask.assets.filter((a) => !a.existsOnDisk);
+      const videoQuotaFull = !isGeneratingThis && runningVideos.length >= 5;
+      const videoGenerateDisabledReason = isGeneratingThis
+        ? undefined
+        : isThisTaskPromptCompiling
+        ? `任务 ${selectedVideoTask.taskNo} 的视频提示词正在重编中，请等待编译完成后再生成视频`
+        : !hasPromptBody
+        ? `任务 ${selectedVideoTask.taskNo} 的视频提示词尚未生成好，请先在 04A 完成编译`
+        : isUpstreamBlockingVideo
+        ? '本集上游流程任务运行中，请等待完成后再生成视频'
+        : missingTaskAssets.length > 0
+        ? `尚缺少 ${missingTaskAssets.length} 份参考素材（${missingTaskAssets[0].fileName}${
+            missingTaskAssets.length > 1 ? ' 等' : ''
+          }），请先补齐后再生成`
+        : videoQuotaFull
+        ? '当前已有 5 路视频并行生成中，请等待任一路完成后再提交'
+        : undefined;
       const nextParallelTask = tasks.find(
         (t) =>
           !t.isSkip &&
           t.taskNo !== selectedVideoTask.taskNo &&
           !t.videoUrl &&
-          !runningVideoSet.has(t.taskNo)
+          !runningVideoSet.has(t.taskNo) &&
+          !isTaskPromptCompiling(t.taskNo) &&
+          Boolean(t.promptText?.trim()) &&
+          t.assets.every((a) => a.existsOnDisk)
       );
 
       return (
@@ -2746,6 +2787,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
             refreshKey={mediaRefreshKey}
             isGenerating={isGeneratingThis}
             generationHeadline={thisVideoLive?.progress?.headline ?? aiProgress?.headline}
+            generateDisabledReason={videoGenerateDisabledReason}
             onChanged={() => {
               onBumpMediaRefresh();
               void onRefreshEpisode();
