@@ -604,18 +604,14 @@ export const SeriesHomePage: React.FC = () => {
   }, [project]);
 
   const heroSubtitleText = useMemo(() => {
-    if (isSelectedLedgerSeason && hookSentence) {
-      return hookSentence;
-    }
     if (selectedSeasonBlueprint) {
-      const parts = [
-        selectedSeasonBlueprint.positioning,
-        selectedSeasonBlueprint.coreConflict,
-      ].filter(Boolean);
-      if (parts.length > 0) return parts.join(' · ');
+      const conflict = selectedSeasonBlueprint.coreConflict?.trim();
+      const positioning = selectedSeasonBlueprint.positioning?.trim();
+      if (conflict) return conflict;
+      if (positioning) return positioning;
     }
-    return hookSentence;
-  }, [isSelectedLedgerSeason, hookSentence, selectedSeasonBlueprint]);
+    return '';
+  }, [selectedSeasonBlueprint]);
 
   const activeMonitorIdx = useMemo(() => {
     if (monitorClips.length === 0) return -1;
