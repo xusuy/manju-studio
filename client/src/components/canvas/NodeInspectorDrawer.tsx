@@ -18,6 +18,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Maximize2,
   Music,
   Play,
   RefreshCw,
@@ -327,6 +328,8 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [openGateId, setOpenGateId] = useState<number | null>(null);
   const [videoMetaOpen, setVideoMetaOpen] = useState(false);
+  const [fullPromptOpen, setFullPromptOpen] = useState(false);
+  const [fullPromptCopied, setFullPromptCopied] = useState(false);
   const [dismissedRunId, setDismissedRunId] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [focusedPickupShot, setFocusedPickupShot] = useState<string | null>(null);
@@ -2114,7 +2117,22 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
 
           {/* Prompt text preview */}
           <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#11131a] p-3">
-            <div className="text-xs font-semibold text-zinc-200">提示词正文预览</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-200">提示词正文预览</span>
+              {selectedPromptTask.promptText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFullPromptCopied(false);
+                    setFullPromptOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#e2b354]/40 bg-[#e2b354]/10 px-2 py-0.5 text-xs font-medium text-[#f6dfa2] transition hover:border-[#e2b354]/65 hover:bg-[#e2b354]/20"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>查看完整提示词</span>
+                </button>
+              )}
+            </div>
             <div className="max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-zinc-300 scrollbar-thin">
               {selectedPromptTask.promptText || '暂无提示词内容'}
             </div>
@@ -4357,6 +4375,99 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
         <div className="flex items-center gap-2 border-t border-[#EF4444]/35 bg-[#EF4444]/12 px-4 py-2 text-xs text-[#FCA5A5]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>检测到文件版本冲突，请在对应编辑器中刷新最新内容。</span>
+        </div>
+      )}
+
+      {/* Full Prompt Viewer Modal */}
+      {fullPromptOpen && selectedPromptTask && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setFullPromptOpen(false)}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#101219] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0b0d13] px-5 py-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-white">
+                  任务 {selectedPromptTask.taskNo} · 完整视频提示词
+                </span>
+                <span className="rounded border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-mono text-xs text-amber-200">
+                  {selectedPromptTask.resolution || '720P'} · {selectedPromptTask.durationSec}s
+                </span>
+                {selectedPromptTask.shots && (
+                  <span className="max-w-[260px] truncate rounded border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-xs text-zinc-300">
+                    {selectedPromptTask.shots}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(selectedPromptTask.promptText || '')
+                      .then(() => {
+                        setFullPromptCopied(true);
+                        pushToast({ tone: 'success', title: `已复制任务 ${selectedPromptTask.taskNo} 完整提示词` });
+                      });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e2b354]/45 bg-[#e2b354]/15 px-2.5 py-1 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25"
+                >
+                  {fullPromptCopied ? <Check className="h-3.5 w-3.5 text-[#6EE7B7]" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{fullPromptCopied ? '已复制' : '复制全文'}</span>
+                </button>
+                {hwRelPath && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFullPromptOpen(false);
+                      onOpenFileModal('HappyWan 提示词完整编辑', hwRelPath, 'source');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.14] bg-white/[0.05] px-2.5 py-1 text-xs text-zinc-200 transition hover:bg-white/[0.1]"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5" />
+                    <span>去编辑</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFullPromptOpen(false)}
+                  className="rounded-lg border border-white/[0.1] bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white"
+                  aria-label="关闭弹窗"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {selectedPromptTask.assets.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 border-b border-white/[0.06] bg-[#0c0e14] px-5 py-2.5">
+                {selectedPromptTask.assets.map((a) => (
+                  <span
+                    key={`${a.slot}-${a.fileName}`}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-xs',
+                      a.kind === 'audio'
+                        ? 'border-purple-500/35 bg-purple-500/15 text-purple-200'
+                        : 'border-white/[0.1] bg-white/[0.04] text-zinc-300'
+                    )}
+                    title={a.fileName}
+                  >
+                    <span className="font-semibold">{a.slot}</span>
+                    <span className="max-w-[200px] truncate opacity-85">{a.fileName}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 scrollbar-thin">
+              <pre className="whitespace-pre-wrap break-words font-sans text-[13px] leading-7 text-zinc-100 select-text">
+                {selectedPromptTask.promptText || '暂无提示词内容'}
+              </pre>
+            </div>
+          </div>
         </div>
       )}
     </aside>
