@@ -269,6 +269,7 @@ export interface PostEditCueSheet {
     subtitles: number;
     fxTexts: number;
     ttsClips: number;
+    broadcastTexts?: number;
     autoSfxFromLibrary: number;
     cueMarkers: number;
     pickupClips?: number;
