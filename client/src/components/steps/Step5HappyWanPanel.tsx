@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Coins,
   Film,
   MicOff,
   Play,
@@ -13,6 +14,11 @@ import {
 import type { HappyWanValidationReport } from '@manju/shared';
 import { api } from '../../api/client';
 import { cn, formatBytes } from '../../utils/format';
+import {
+  formatCredits,
+  getClipVideoCredits,
+  getTaskVideoCredits,
+} from '../../utils/credits';
 import { FileEditorHeader, MarkdownSourceEditor } from '../MarkdownEditor';
 import { MarkdownViewer } from '../MarkdownViewer';
 import { useToast } from '../Toast';
@@ -280,6 +286,16 @@ export const Step5HappyWanPanel: React.FC<StepPanelProps> = ({
                                 <Film className="h-3 w-3" /> 底片
                               </span>
                             )}
+                            {(() => {
+                              const credits = getTaskVideoCredits(task);
+                              if (credits === undefined) return null;
+                              return (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#E5A93C]/40 bg-[#E5A93C]/12 px-2 py-0.5 font-semibold tabular-nums text-[#F6DFA2]">
+                                  <Coins className="h-3 w-3 text-[#E5A93C]" />
+                                  {formatCredits(credits)} 积分
+                                </span>
+                              );
+                            })()}
                           </div>
                         </button>
 
@@ -360,12 +376,22 @@ export const Step5HappyWanPanel: React.FC<StepPanelProps> = ({
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                       <span className="truncate font-mono text-[13px] text-zinc-100">
                         {clip.name}
                       </span>
-                      <span className="ml-2 shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-                        {formatBytes(clip.size)}
+                      <span className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-zinc-400">
+                        {(() => {
+                          const clipCredits = getClipVideoCredits(clip);
+                          if (clipCredits === undefined) return null;
+                          return (
+                            <span className="inline-flex items-center gap-0.5 font-semibold text-[#F6DFA2]">
+                              <Coins className="h-3 w-3 text-[#E5A93C]" />
+                              {formatCredits(clipCredits)} 积分
+                            </span>
+                          );
+                        })()}
+                        <span>{formatBytes(clip.size)}</span>
                       </span>
                     </div>
                   </button>

@@ -19,6 +19,7 @@ import type { HappyWanEstimateResult, VideoPickupItem } from '@manju/shared';
 import { api } from '../../api/client';
 import { useToast } from '../Toast';
 import { cn, formatElapsedClock } from '../../utils/format';
+import { formatCredits, getPickupVideoCredits } from '../../utils/credits';
 
 export interface PickupShotRangeOption {
   shotNo: string;
@@ -994,14 +995,26 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
               {/* Ready Preview & Adopt Toggle */}
               {pickup?.status === 'ready' && pickup.videoUrl && (
                 <div className="space-y-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.08] p-3">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-[#6EE7B7]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       补镜成片已就绪（实测 {(pickup.actualDurationSec ?? pickup.durationSec).toFixed(1)}s）
                     </span>
-                    <span className="font-mono text-zinc-300">
-                      覆轨位置 {pickup.startSec.toFixed(1)}s 起
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {(() => {
+                        const pkCredits = getPickupVideoCredits(pickup);
+                        if (pkCredits === undefined) return null;
+                        return (
+                          <span className="inline-flex items-center gap-1 rounded border border-[#e2b354]/45 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#f6dfa2]">
+                            <Coins className="h-3 w-3 text-[#e2b354]" />
+                            消耗 {formatCredits(pkCredits)} 积分
+                          </span>
+                        );
+                      })()}
+                      <span className="font-mono text-zinc-300">
+                        覆轨位置 {pickup.startSec.toFixed(1)}s 起
+                      </span>
+                    </div>
                   </div>
                   <video
                     key={pickup.videoUrl}

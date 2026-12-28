@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clapperboard,
+  Coins,
   FileCheck2,
   Film,
   Layers,
@@ -33,6 +34,11 @@ import type {
   StoryboardValidationReport,
 } from '@manju/shared';
 import { cn, formatElapsedClock } from '../../utils/format';
+import {
+  formatCredits,
+  getPickupVideoCredits,
+  getTaskVideoCredits,
+} from '../../utils/credits';
 import {
   ARCHIVE_NODE_ID,
   BEAT_NODE_ID,
@@ -1461,6 +1467,37 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                 })()}
               </div>
 
+              {(() => {
+                const taskCreditsSum = videoTasks.reduce(
+                  (sum, t) => sum + (getTaskVideoCredits(t) ?? 0),
+                  0
+                );
+                const pickupCreditsSum = (episode.pickups ?? []).reduce(
+                  (sum, p) => sum + (getPickupVideoCredits(p) ?? 0),
+                  0
+                );
+                const totalEpCredits = Math.round((taskCreditsSum + pickupCreditsSum) * 100) / 100;
+                if (totalEpCredits <= 0) return null;
+                return (
+                  <div
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#e2b354]/25 bg-[#e2b354]/[0.07] px-3 py-1.5 text-xs"
+                    title={
+                      pickupCreditsSum > 0
+                        ? `当前生效视频 ${formatCredits(taskCreditsSum)} 积分 + 已出片补镜 ${formatCredits(pickupCreditsSum)} 积分`
+                        : '本集当前生效视频的 HappyWan 积分合计'
+                    }
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                      <Coins className="h-3.5 w-3.5 text-[#e2b354]" />
+                      本集视频积分
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[#f6dfa2]">
+                      {formatCredits(totalEpCredits)} 积分
+                    </span>
+                  </div>
+                );
+              })()}
+
               {videoTasks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-white/[0.12] bg-[#0d0e13]/60 p-5 text-center text-xs text-zinc-400">
                   等待提示词编译后生成视频任务节点
@@ -1556,6 +1593,20 @@ export const PipelineCanvasView: React.FC<PipelineCanvasViewProps> = ({
                           return (
                             <span className="absolute bottom-2 left-2 rounded border border-teal-400/50 bg-black/80 px-1.5 py-0.5 font-mono text-xs font-medium text-teal-200 backdrop-blur-md">
                               ✂ 补镜覆轨 ×{adoptedPickupCount}
+                            </span>
+                          );
+                        })()}
+
+                        {(() => {
+                          const credits = getTaskVideoCredits(task);
+                          if (!hasVideo || credits === undefined) return null;
+                          return (
+                            <span
+                              title="本条生效视频消耗的 HappyWan 积分"
+                              className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded border border-[#e2b354]/45 bg-black/80 px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#f6dfa2] backdrop-blur-md"
+                            >
+                              <Coins className="h-3 w-3 text-[#e2b354]" />
+                              {formatCredits(credits)} 积分
                             </span>
                           );
                         })()}

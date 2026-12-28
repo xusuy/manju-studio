@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Coins,
   Copy,
   Database,
   FileCode2,
@@ -56,10 +57,18 @@ import { api } from '../../api/client';
 import {
   cn,
   formatBytes,
+  formatClockTime,
   formatDurationMs,
   formatElapsedClock,
   formatTimeAgo,
 } from '../../utils/format';
+import {
+  estimateTaskVideoCredits,
+  formatCredits,
+  getClipVideoCredits,
+  getPickupVideoCredits,
+  getTaskVideoCredits,
+} from '../../utils/credits';
 import type { LightboxMedia } from '../MediaLightbox';
 import type { FileBufferState } from '../steps/types';
 import { useToast } from '../Toast';
@@ -2413,10 +2422,39 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 ? `音色定音 · 任务 ${selectedVideoTask.taskNo}（${voiceSeedChar}）`
                 : `AI 视频 · 任务 ${selectedVideoTask.taskNo}`}
             </span>
-            <span className="font-mono text-xs text-zinc-300">
-              {selectedVideoTask.resolution} ·{' '}
-              {(selectedVideoTask.videoDurationSec ?? selectedVideoTask.durationSec).toFixed(1)}s
-            </span>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {(() => {
+                const spent = getTaskVideoCredits(selectedVideoTask);
+                if (spent !== undefined) {
+                  return (
+                    <span
+                      title="当前生效视频的 HappyWan 积分消耗"
+                      className="inline-flex items-center gap-1 rounded border border-[#e2b354]/40 bg-[#e2b354]/15 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#f6dfa2]"
+                    >
+                      <Coins className="h-3 w-3 text-[#e2b354]" />
+                      消耗 {formatCredits(spent)} 积分
+                    </span>
+                  );
+                }
+                const est = estimateTaskVideoCredits(selectedVideoTask);
+                if (est !== undefined) {
+                  return (
+                    <span
+                      title="按当前分辨率与时长估算的 HappyWan 积分"
+                      className="inline-flex items-center gap-1 rounded border border-white/15 bg-white/[0.05] px-2 py-0.5 font-mono text-xs tabular-nums text-zinc-300"
+                    >
+                      <Coins className="h-3 w-3 text-zinc-400" />
+                      预估 {formatCredits(est)} 积分
+                    </span>
+                  );
+                }
+                return null;
+              })()}
+              <span className="font-mono text-xs text-zinc-300">
+                {selectedVideoTask.resolution} ·{' '}
+                {(selectedVideoTask.videoDurationSec ?? selectedVideoTask.durationSec).toFixed(1)}s
+              </span>
+            </div>
           </div>
 
           {isVoiceSeed && (
@@ -2652,6 +2690,29 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                     <span className="font-mono text-zinc-400">
                                       ({(pk.actualDurationSec ?? pk.durationSec).toFixed(1)}s)
                                     </span>
+                                    {(() => {
+                                      const pkSpent = getPickupVideoCredits(pk);
+                                      if (pkSpent !== undefined) {
+                                        return (
+                                          <span
+                                            title="本条补镜消耗的 HappyWan 积分"
+                                            className="inline-flex items-center gap-0.5 rounded border border-[#e2b354]/40 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#f6dfa2]"
+                                          >
+                                            <Coins className="h-3 w-3 text-[#e2b354]" />
+                                            {formatCredits(pkSpent)} 积分
+                                          </span>
+                                        );
+                                      }
+                                      const pkEst = getPickupVideoCredits(pk, { includeEstimate: true });
+                                      if (pkEst !== undefined) {
+                                        return (
+                                          <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs tabular-nums text-zinc-400">
+                                            预估 {formatCredits(pkEst)} 积分
+                                          </span>
+                                        );
+                                      }
+                                      return null;
+                                    })()}
                                   </div>
                                   <span
                                     className={cn(
@@ -2827,26 +2888,35 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 本集未关联任务的散落底片（{looseVideoClips.length}）
               </div>
               <div className="space-y-1.5">
-                {looseVideoClips.map((clip) => (
-                  <button
-                    key={clip.id}
-                    type="button"
-                    onClick={() =>
-                      onOpenLightbox({
-                        kind: 'video',
-                        url: clip.url,
-                        title: clip.name,
-                        relPath: clip.relPath,
-                      })
-                    }
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
-                  >
-                    <span className="truncate">{clip.name}</span>
-                    <span className="shrink-0 font-mono text-zinc-400">
-                      {formatBytes(clip.size)}
-                    </span>
-                  </button>
-                ))}
+                {looseVideoClips.map((clip) => {
+                  const clipCredits = getClipVideoCredits(clip);
+                  return (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenLightbox({
+                          kind: 'video',
+                          url: clip.url,
+                          title: clip.name,
+                          relPath: clip.relPath,
+                        })
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
+                    >
+                      <span className="truncate">{clip.name}</span>
+                      <span className="flex shrink-0 items-center gap-2 font-mono text-zinc-400">
+                        {clipCredits !== undefined && (
+                          <span className="inline-flex items-center gap-0.5 tabular-nums text-[#f6dfa2]">
+                            <Coins className="h-3 w-3 text-[#e2b354]" />
+                            {formatCredits(clipCredits)} 积分
+                          </span>
+                        )}
+                        <span>{formatBytes(clip.size)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -3790,26 +3860,35 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                 本集未关联任务的散落底片（{looseVideoClips.length}）
               </div>
               <div className="space-y-1.5">
-                {looseVideoClips.map((clip) => (
-                  <button
-                    key={clip.id}
-                    type="button"
-                    onClick={() =>
-                      onOpenLightbox({
-                        kind: 'video',
-                        url: clip.url,
-                        title: clip.name,
-                        relPath: clip.relPath,
-                      })
-                    }
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
-                  >
-                    <span className="truncate">{clip.name}</span>
-                    <span className="shrink-0 font-mono text-zinc-400">
-                      {formatBytes(clip.size)}
-                    </span>
-                  </button>
-                ))}
+                {looseVideoClips.map((clip) => {
+                  const clipCredits = getClipVideoCredits(clip);
+                  return (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenLightbox({
+                          kind: 'video',
+                          url: clip.url,
+                          title: clip.name,
+                          relPath: clip.relPath,
+                        })
+                      }
+                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0b0c10] px-2.5 py-2 text-left text-xs text-zinc-200 hover:border-[#e2b354]/45"
+                    >
+                      <span className="truncate">{clip.name}</span>
+                      <span className="flex shrink-0 items-center gap-2 font-mono text-zinc-400">
+                        {clipCredits !== undefined && (
+                          <span className="inline-flex items-center gap-0.5 tabular-nums text-[#f6dfa2]">
+                            <Coins className="h-3 w-3 text-[#e2b354]" />
+                            {formatCredits(clipCredits)} 积分
+                          </span>
+                        )}
+                        <span>{formatBytes(clip.size)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -4255,6 +4334,29 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     {statusDisplay(aiActiveRun.status).label}
                   </span>
                 </div>
+                {(() => {
+                  const activeDurMs =
+                    aiActiveRun.durationMs !== undefined
+                      ? aiActiveRun.durationMs
+                      : aiActiveRun.startedAt && aiActiveRun.endedAt
+                      ? Math.max(0, Date.parse(aiActiveRun.endedAt) - Date.parse(aiActiveRun.startedAt))
+                      : undefined;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-zinc-400">
+                      <span>
+                        开始 {formatClockTime(aiActiveRun.startedAt)}
+                        {aiActiveRun.endedAt
+                          ? ` · ${aiActiveRun.status === 'completed' ? '完成' : '结束'} ${formatClockTime(aiActiveRun.endedAt)}`
+                          : aiStreaming
+                          ? ' · 运行中…'
+                          : ''}
+                      </span>
+                      {activeDurMs !== undefined && (
+                        <span className="text-[#edd08a]">用时 {formatDurationMs(activeDurMs)}</span>
+                      )}
+                    </div>
+                  );
+                })()}
                 <div className="grid grid-cols-4 gap-1.5">
                   {TIMELINE_STEPS.map((st, idx) => {
                     const done = idx < timelineIdx || isCompleted;
@@ -4353,58 +4455,80 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               {aiRuns.length === 0 ? (
                 <div className="text-xs text-zinc-400">暂无运行记录。</div>
               ) : (
-                <div className="max-h-44 space-y-1.5 overflow-y-auto scrollbar-thin">
-                  {aiRuns.slice(0, 12).map((r) => (
-                    <div
-                      key={r.runId}
-                      className={cn(
-                        'rounded border px-2.5 py-1.5 text-xs transition',
-                        aiActiveRun?.runId === r.runId
-                          ? 'border-[#e2b354]/55 bg-[#e2b354]/10'
-                          : 'border-transparent bg-[#0b0c10] hover:border-white/[0.14]'
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRawLogsOpen(true);
-                          onSelectHistoryRun(r);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 text-left"
+                <div className="max-h-56 space-y-1.5 overflow-y-auto scrollbar-thin">
+                  {aiRuns.slice(0, 12).map((r) => {
+                    const durMs =
+                      r.durationMs !== undefined
+                        ? r.durationMs
+                        : r.startedAt && r.endedAt
+                        ? Math.max(0, Date.parse(r.endedAt) - Date.parse(r.startedAt))
+                        : undefined;
+                    return (
+                      <div
+                        key={r.runId}
+                        className={cn(
+                          'rounded border px-2.5 py-2 text-xs transition',
+                          aiActiveRun?.runId === r.runId
+                            ? 'border-[#e2b354]/55 bg-[#e2b354]/10'
+                            : 'border-transparent bg-[#0b0c10] hover:border-white/[0.14]'
+                        )}
                       >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-zinc-200">
-                            {formatRunDisplayLabel(r)}
-                          </div>
-                          <div className="truncate font-mono text-xs text-zinc-400">
-                            {formatTimeAgo(r.startedAt)}
-                            {r.remoteTaskId ? ` · 云端任务:${r.remoteTaskId}` : ''}
-                          </div>
-                        </div>
-                        <span
-                          className={cn(
-                            'shrink-0 rounded border px-1.5 py-0.5 text-xs',
-                            statusDisplay(r.status).className
-                          )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRawLogsOpen(true);
+                            onSelectHistoryRun(r);
+                          }}
+                          className="flex w-full flex-col gap-1 text-left"
                         >
-                          {statusDisplay(r.status).label}
-                        </span>
-                      </button>
-                      {r.remoteTaskId && r.status !== 'completed' && (
-                        <div className="mt-1.5 flex justify-end border-t border-white/[0.06] pt-1.5">
-                          <button
-                            type="button"
-                            disabled={recoveringRunId === r.runId}
-                            onClick={() => void handleRecoverRemote(r)}
-                            className="inline-flex items-center gap-1 rounded border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2 py-0.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-50"
-                          >
-                            <RefreshCw className={cn('h-3 w-3', recoveringRunId === r.runId && 'animate-spin')} />
-                            {recoveringRunId === r.runId ? '查询云端中…' : '查云端进度 / 拉取成片'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <div className="min-w-0 truncate font-medium text-zinc-200">
+                              {formatRunDisplayLabel(r)}
+                            </div>
+                            <span
+                              className={cn(
+                                'shrink-0 rounded border px-1.5 py-0.5 text-xs',
+                                statusDisplay(r.status).className
+                              )}
+                            >
+                              {statusDisplay(r.status).label}
+                            </span>
+                          </div>
+                          <div className="flex w-full items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-zinc-400">
+                            <span className="truncate">
+                              开始 {formatClockTime(r.startedAt)}
+                              {r.endedAt
+                                ? ` · ${r.status === 'completed' ? '完成' : '结束'} ${formatClockTime(r.endedAt)}`
+                                : r.status === 'running'
+                                ? ' · 运行中…'
+                                : ` · ${formatTimeAgo(r.startedAt)}`}
+                            </span>
+                            <span className="shrink-0 text-[#edd08a]">
+                              用时 {durMs !== undefined ? formatDurationMs(durMs) : '—'}
+                            </span>
+                          </div>
+                          {r.remoteTaskId && (
+                            <div className="truncate font-mono text-[11px] text-zinc-500">
+                              云端任务:{r.remoteTaskId}
+                            </div>
+                          )}
+                        </button>
+                        {r.remoteTaskId && r.status !== 'completed' && (
+                          <div className="mt-1.5 flex justify-end border-t border-white/[0.06] pt-1.5">
+                            <button
+                              type="button"
+                              disabled={recoveringRunId === r.runId}
+                              onClick={() => void handleRecoverRemote(r)}
+                              className="inline-flex items-center gap-1 rounded border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2 py-0.5 text-xs font-medium text-[#7DD3FC] transition hover:bg-[#38BDF8]/22 disabled:opacity-50"
+                            >
+                              <RefreshCw className={cn('h-3 w-3', recoveringRunId === r.runId && 'animate-spin')} />
+                              {recoveringRunId === r.runId ? '查询云端中…' : '查云端进度 / 拉取成片'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

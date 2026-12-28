@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Coins,
   Film,
   Image as ImageIcon,
   Layers,
@@ -43,6 +44,7 @@ import {
 } from '../components/SeasonScreeningDrawer';
 import { SeriesAtmosphereCanvas } from '../components/SeriesAtmosphereCanvas';
 import { TactileCard } from '../components/TactileCard';
+import { formatCredits } from '../utils/credits';
 import { useToast } from '../components/Toast';
 import { cn, formatBytes, getStepStatusMeta, pad2 } from '../utils/format';
 import { usePrefersReducedMotion } from '../utils/motion';
@@ -624,6 +626,7 @@ export const SeriesHomePage: React.FC = () => {
   const heroVideoUrl = activeMonitorItem?.clip.url ?? null;
   const heroVideoName = activeMonitorItem?.clip.name ?? '片场底片预览';
   const heroVideoResolution = activeMonitorItem?.resolution ?? null;
+  const heroVideoCredits = activeMonitorItem?.creditCost;
   const videoClipLabel = activeMonitorItem
     ? `第 ${pad2(activeMonitorItem.episodeNumber)} 集 · ${activeMonitorItem.shortLabel}`
     : '片场实拍预览';
@@ -1060,6 +1063,15 @@ export const SeriesHomePage: React.FC = () => {
                                   {heroVideoResolution && (
                                     <span className="rounded-full border border-[#E2B354]/45 bg-[#060608]/75 px-2 py-0.5 text-[#F6DFA2] backdrop-blur-md">
                                       {heroVideoResolution}
+                                    </span>
+                                  )}
+                                  {heroVideoCredits !== undefined && (
+                                    <span
+                                      title="该视频片段消耗的 HappyWan 积分"
+                                      className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#060608]/80 px-2 py-0.5 font-semibold tabular-nums text-[#F6DFA2] backdrop-blur-md"
+                                    >
+                                      <Coins className="h-3 w-3 text-[#E2B354]" />
+                                      {formatCredits(heroVideoCredits)} 积分
                                     </span>
                                   )}
                                   <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 tabular-nums backdrop-blur-md">

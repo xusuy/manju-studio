@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Coins,
   Film,
   Loader2,
   Maximize2,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { EpisodeBrief, EpisodeDetail, MediaAssetItem, SeasonSummary } from '@manju/shared';
 import { cn, formatBytes, pad2 } from '../utils/format';
+import { formatCredits, getClipVideoCredits } from '../utils/credits';
 
 export type ClipCategory = 'final' | 'main' | 'voice';
 type ClipFilter = 'all' | ClipCategory;
@@ -25,6 +27,7 @@ export interface ClassifiedClip {
   shortLabel: string;
   subLabel: string;
   resolution: string | null;
+  creditCost?: number;
   episodeId: string;
   episodeNumber: number;
   episodeKey: string;
@@ -92,6 +95,7 @@ export function classifyEpisodeClips(detail: EpisodeDetail): ClassifiedClip[] {
       shortLabel,
       subLabel,
       resolution,
+      creditCost: kind === 'final' ? undefined : getClipVideoCredits(clip),
       episodeId: detail.episodeId,
       episodeNumber: detail.episodeNumber,
       episodeKey: detail.episodeKey,
@@ -617,6 +621,12 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                               {activeClip.resolution}
                             </span>
                           )}
+                          {activeClip.creditCost !== undefined && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#E2B354]/15 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#F6DFA2]">
+                              <Coins className="h-3 w-3 text-[#E2B354]" />
+                              消耗 {formatCredits(activeClip.creditCost)} 积分
+                            </span>
+                          )}
                           {(activeClip.clip.versionCount ?? 0) > 1 && (
                             <span className="rounded-full border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 font-mono text-xs text-zinc-300">
                               共 {activeClip.clip.versionCount} 版
@@ -766,6 +776,12 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                                 {item.resolution && (
                                   <span className="font-mono text-xs text-zinc-400">
                                     {item.resolution}
+                                  </span>
+                                )}
+                                {item.creditCost !== undefined && (
+                                  <span className="inline-flex items-center gap-0.5 font-mono text-xs font-medium tabular-nums text-[#F6DFA2]">
+                                    <Coins className="h-3 w-3 text-[#E2B354]" />
+                                    {formatCredits(item.creditCost)} 积分
                                   </span>
                                 )}
                               </div>
