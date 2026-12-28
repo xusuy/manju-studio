@@ -3899,15 +3899,20 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
     return null;
   };
 
-  const drawerAccentHex = useMemo(() => {
-    if (selectedNodeId === BEAT_NODE_ID) return '#E2B354';
-    if (selectedNodeId === SCRIPT_QA_NODE_ID) return '#A855F7';
-    if (selectedNodeId?.startsWith('shot:')) return '#38BDF8';
-    if (selectedNodeId?.startsWith('prompt:')) return '#F59E0B';
-    if (selectedNodeId?.startsWith('video:')) return '#34D399';
-    if (selectedNodeId === ARCHIVE_NODE_ID) return '#2DD4BF';
-    return '#E2B354';
-  }, [selectedNodeId]);
+  const drawerAccentHex =
+    selectedNodeId === BEAT_NODE_ID
+      ? '#E2B354'
+      : selectedNodeId === SCRIPT_QA_NODE_ID
+      ? '#A855F7'
+      : selectedNodeId?.startsWith('shot:')
+      ? '#38BDF8'
+      : selectedNodeId?.startsWith('prompt:')
+      ? '#F59E0B'
+      : selectedNodeId?.startsWith('video:')
+      ? '#34D399'
+      : selectedNodeId === ARCHIVE_NODE_ID
+      ? '#2DD4BF'
+      : '#E2B354';
 
   return (
     <aside className="studio-drawer-shell absolute bottom-0 right-0 top-0 z-30 flex w-full shrink-0 flex-col border-l border-white/[0.09] sm:relative sm:w-[410px] xl:w-[432px]">
