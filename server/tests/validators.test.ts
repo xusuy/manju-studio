@@ -86,6 +86,20 @@ it('120 秒三模式均免单拍限制，并按各自硬上限判错',()=>{
   }
 });
 
+it('高频微表情复读、全息 UI 超 22 字及画面 AI 水印触发告警但不阻塞合规底线',()=>{
+  const body = [
+    '## 二、正文',
+    '00:00—01:08',
+    '△ 她冷眸一眯，随后再次冷眸一眯。',
+    '**【花字/全息投影】**：`这是一张超过二十二个汉字非常冗长且手机端根本看不完的全息账单说明卡片`',
+    '**【合规标识】**：`本内容由AI辅助生成`',
+    '**甲**（说）：“' + '字'.repeat(180) + '”',
+  ].join('\n');
+  const report = validateScript(body, 70, 'ensemble');
+  expect(report.passed).toBe(true);
+  expect(report.issues.map(i => i.rule)).toEqual(expect.arrayContaining(['MICRO_REPEAT', 'UI_OVERLOAD', 'AI_WATERMARK']));
+});
+
 it('审核结论不从正文推断，拒绝多条相互冲突的结论',()=>{
   expect(qaConclusion('文中有 PASS')).toBeUndefined();
   expect(qaConclusion('* **审核结论**: FAIL\n其余项目 PASS')).toBe('FAIL');
@@ -193,4 +207,29 @@ it('单集路人免母带直出与玉质POS机后期通铺广播均通过校验'
   expect(report.gates[4].status).toBe('pass');
   expect(report.gates[6].status).toBe('pass');
   expect(report.gates[6].details.join('')).toContain('玉质POS机');
+});
+
+it('主要角色仅有正面定妆图而缺少三视图时判为缺失资产，单集客串仅有正面定妆即放行',()=>{
+  const sb = '| 镜号 | 时间轴 | 时长 | 景别 | 资产 | 动作 | UI | 音效 | 档位 |\n' +
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n' +
+    '| 镜01 | 0-3s | 3s | 中景 | 角色04 + 客串02 | 同框对峙 | 无 | 环境声 | S |\n';
+  const assetsOnlyFront = [
+    {id:'1',name:'角色04_苏清影_初登场_正面定妆.png',relPath:'角色04_苏清影_初登场_正面定妆.png',category:'character_front' as const,url:'/1',size:1,ext:'.png'},
+    {id:'2',name:'S01_客串02_无尘佛子_正面定妆.png',relPath:'S01_客串02_无尘佛子_正面定妆.png',category:'guest' as const,url:'/2',size:1,ext:'.png'},
+  ];
+  const r1 = validateStoryboard(sb, assetsOnlyFront, {});
+  const c04Before = r1.shots[0].resolvedAssets.find(a=>a.ref==='角色04');
+  const g02Before = r1.shots[0].resolvedAssets.find(a=>a.ref==='客串02');
+  expect(c04Before?.existsOnDisk).toBe(false);
+  expect(g02Before?.existsOnDisk).toBe(true);
+  expect(r1.issues.some(i=>i.message.includes('角色04 缺少三视图与特写'))).toBe(true);
+
+  const assetsWithSheet = [
+    ...assetsOnlyFront,
+    {id:'3',name:'角色04_苏清影_初登场_三视图与特写.png',relPath:'角色04_苏清影_初登场_三视图与特写.png',category:'character_sheet' as const,url:'/3',size:1,ext:'.png'},
+  ];
+  const r2 = validateStoryboard(sb, assetsWithSheet, {});
+  const c04After = r2.shots[0].resolvedAssets.find(a=>a.ref==='角色04');
+  expect(c04After?.existsOnDisk).toBe(true);
+  expect(c04After?.name).toBe('角色04_苏清影_初登场_三视图与特写.png');
 });

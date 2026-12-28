@@ -192,10 +192,27 @@ export class Runner {
       }
       return missingMap;
     };
-    const buildMissingAssetNote = (missingMap: Map<string, string[]>) => {
-      if (!missingMap.size) return '当前分镜引用的资产均已存在于磁盘，请核对无需重复生成。';
-      return '本次检测到的缺失资产编号（仅需补绘以下缺失项，已存在的资产严禁重复生成或覆盖）：' +
-        [...missingMap.entries()].map(([ref, sList]) => `${ref}（${sList.join('、')}）`).join('；');
+    const buildMissingAssetNote = (
+      targetEp: ReturnType<typeof getEpisode>,
+      missingMap: Map<string, string[]>
+    ) => {
+      if (!missingMap.size) return '当前分镜引用的资产（含主要角色三视图与特写）均已存在于磁盘，请核对无需重复生成。';
+      const items = [...missingMap.entries()].map(([ref, sList]) => {
+        if (/^角色\d+[A-Z]?$/.test(ref)) {
+          const matches = targetEp.assets.filter(a => a.name.startsWith(ref + '_') || new RegExp(`^S\\d+_${ref}_`, 'i').test(a.name));
+          const hasFront = matches.some(a => a.category === 'character_front' || a.name.includes('正面定妆'));
+          const hasSheet = matches.some(a => a.category === 'character_sheet' || a.name.includes('三视图'));
+          if (hasFront && !hasSheet) {
+            const frontName = matches.find(a => a.category === 'character_front' || a.name.includes('正面定妆'))?.name ?? '';
+            return `${ref}（${sList.join('、')}）——已有正面定妆图「${frontName}」，缺少配套 16:9「三视图与特写.png」，请直接以该正面定妆图为垫图补齐三视图与特写`;
+          }
+          if (!hasFront && !hasSheet) {
+            return `${ref}（${sList.join('、')}）——主要角色缺全套，必须两步连出：① 先生成纯白底全身「正面定妆.png」，② 紧接着以刚生成的正面定妆图为垫图立刻生成 16:9「三视图与特写.png」`;
+          }
+        }
+        return `${ref}（${sList.join('、')}）`;
+      });
+      return '本次检测到的缺失资产编号（仅需补绘以下缺失项，已存在的资产严禁重复生成或覆盖）：' + items.join('；');
     };
     const buildImageGenPrompt = (
       targetEp: ReturnType<typeof getEpisode>,
@@ -208,10 +225,11 @@ export class Runner {
         imgPlan.role,
         `工作目录：${projectAbs}`,
         `${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、客串角色、道具和场景母图。`,
-        buildMissingAssetNote(missingMap),
+        buildMissingAssetNote(targetEp, missingMap),
+        '主要角色两步连出铁律：凡缺失项为主要/常驻角色（编号以「角色」开头，如 角色04、角色04B、角色05），生成纯白底全身「正面定妆.png」后必须紧接着以该正面定妆图为参考垫图，在同一轮内立刻生成配套 16:9 横版「三视图与特写.png」（纯白底、正面+侧面+背面等高全身空手站立+右侧头部特写），两张图缺一不可！单集客串（客串XX）仅需 1 张「正面定妆.png」（免三视图）。',
         '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',
         ...imgFiles,
-        '归档铁律：沿用分镜资产编号，文件名必须严格直接以「编号_中文名称_视图.png」开头（如 客串02_无尘佛子_正面定妆.png、场景04_玄光禅宗大殿_全景.png），严禁在编号前加 S01_ 等季号前缀，分类归档，禁止覆盖已有素材。',
+        '归档铁律：沿用分镜资产编号，文件名必须严格直接以「编号_中文名称_视图.png」开头（如 角色04B_苏清影_财务常态_正面定妆.png、角色04B_苏清影_财务常态_三视图与特写.png、客串02_无尘佛子_正面定妆.png、场景04_玄光禅宗大殿_全景.png），严禁在编号前加 S01_ 等季号前缀，分类归档，禁止覆盖已有素材。',
         ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),
         ...seasonDirs.map(dir=>targetEp.seasonDir+'/本季专属资产/'+dir+'/'),
         extraInstruction,

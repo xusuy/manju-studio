@@ -3,6 +3,10 @@ import type { MediaAssetItem, StoryboardValidationReport, ValidationIssue } from
 const matchesAssetRef = (fileName: string, ref: string) =>
   fileName.startsWith(ref + '_') || new RegExp(`^S\\d+_${ref}_`, 'i').test(fileName);
 
+const isMajorCharacterRef = (ref: string) => /^角色\d+[A-Z]?$/.test(ref);
+const isTurnaroundSheet = (a: MediaAssetItem) =>
+  a.category === 'character_sheet' || a.name.includes('三视图');
+
 export function validateStoryboard(content: string, assets: MediaAssetItem[], ledger: Record<string, unknown>): StoryboardValidationReport {
   const shots: StoryboardValidationReport['shots'] = [];
   const issues: ValidationIssue[] = [];
@@ -20,11 +24,21 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
     const assetRefs = [...new Set(refs.match(assetCode))];
     const resolvedAssets = assetRefs.map(ref => {
       const matches = assets.filter(a => matchesAssetRef(a.name, ref));
-      const file = matches.find(a => a.category === 'character_front') ?? matches[0];
+      const sheet = matches.find(isTurnaroundSheet);
+      const front = matches.find(a => a.category === 'character_front' || a.name.includes('正面定妆'));
+      const file = front ?? sheet ?? matches[0];
+      const majorChar = isMajorCharacterRef(ref);
+      const missingSheet = majorChar && Boolean(file) && !sheet;
+      const existsOnDisk = majorChar ? Boolean(file && sheet) : Boolean(file);
       const registered = index.has(ref) || (ref.startsWith('客串') && !!file);
-      if (!file || !registered) issues.push({severity:'warn', rule:'ASSET',lineNo:i+1,
-        message:shotNo+' '+ref+(!file ? ' 缺少文件':' 未登记')});
-      return {ref, name:file?.name, url:file?.url, registered, existsOnDisk:!!file};
+      if (!file) {
+        issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 缺少文件'});
+      } else if (missingSheet) {
+        issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 缺少三视图与特写（主要角色必须成对建齐正面定妆+三视图）'});
+      } else if (!registered) {
+        issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 未登记'});
+      }
+      return {ref, name:sheet?.name ?? file?.name, url:file?.url, registered, existsOnDisk};
     });
     const level = tier[0];
     tierSummary[level === 'A' || level === 'B' || level === 'S' ? level : 'other']++;
