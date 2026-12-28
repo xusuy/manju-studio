@@ -1,5 +1,8 @@
 import type { MediaAssetItem, StoryboardValidationReport, ValidationIssue } from '@manju/shared';
 
+const matchesAssetRef = (fileName: string, ref: string) =>
+  fileName.startsWith(ref + '_') || new RegExp(`^S\\d+_${ref}_`, 'i').test(fileName);
+
 export function validateStoryboard(content: string, assets: MediaAssetItem[], ledger: Record<string, unknown>): StoryboardValidationReport {
   const shots: StoryboardValidationReport['shots'] = [];
   const issues: ValidationIssue[] = [];
@@ -16,7 +19,7 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
       issues.push({rule:'FIELDS', severity:'error',lineNo:i+1,message:shotNo+' 九列字段或动作提示不完整'});
     const assetRefs = [...new Set(refs.match(assetCode))];
     const resolvedAssets = assetRefs.map(ref => {
-      const matches = assets.filter(a => a.name.startsWith(ref+'_'));
+      const matches = assets.filter(a => matchesAssetRef(a.name, ref));
       const file = matches.find(a => a.category === 'character_front') ?? matches[0];
       const registered = index.has(ref) || (ref.startsWith('客串') && !!file);
       if (!file || !registered) issues.push({severity:'warn', rule:'ASSET',lineNo:i+1,

@@ -164,8 +164,8 @@ export class Runner {
     const {spec,rhythmMode} = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
     const step2FormatNote = step === 2 && !image ? (
       rhythmMode === 'four_beat'
-        ? '剧本格式要求：正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:15`、`0:15-0:35`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
-        : '剧本格式要求：正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:20`、`0:20-0:45`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
+        ? '剧本格式要求：头部显式声明「本集主喜剧引擎（引擎 A–E）」，正文放在 `## 二、` 之后，按 `### 【第1拍 · …】` 至 `### 【第4拍 · …】` 组织，段落以连续时间轴（如 `0:00-0:09`、`0:09-0:33`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
+        : '剧本格式要求：头部显式声明「本集主喜剧引擎（引擎 A–E）」，正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:17`、`0:17-0:44`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
     const step6LedgerNote = ledgerSync
       ? `定稿账本自动回写要求（当前完成集：${seasonId} ${episodeId}，第 ${ep.detail.episodeNumber} 集）：请阅读本集定稿剧本，直接用 write_file 原地更新以下三份文件，并在完成后立即结束：① 状态库/06_实时状态账本.json（必须为合法 UTF-8 JSON，保留原有完整结构与「角色状态账本」数组，同步本集角色欠款、身份/岗位、衣着与道具变更、更新「下集开场无缝衔接」「当前单元进度」「最近更新日期」，并将「已完成集数」更新为至少 ${ep.detail.episodeNumber}）；② ${ep.seasonDir}/07_本季单元点子池与暗线排期.md（更新本集所属弧线与单元状态）；③ PROGRESS.md（更新第 ${ep.detail.episodeNumber} 集进度行与最近更新时间）。严禁修改 规则库/ 与 AGENTS.md。`
@@ -180,8 +180,7 @@ export class Runner {
       }
       return snap;
     };
-    const missingAssetNote = image && !asset ? (() => {
-      const board = validateEpisode(ep, 'storyboard') as StoryboardValidationReport;
+    const collectMissingStoryboardAssets = (board: StoryboardValidationReport) => {
       const missingMap = new Map<string, string[]>();
       for (const s of board.shots) {
         for (const a of s.resolvedAssets) {
@@ -191,10 +190,77 @@ export class Runner {
           missingMap.set(a.ref, list);
         }
       }
+      return missingMap;
+    };
+    const buildMissingAssetNote = (missingMap: Map<string, string[]>) => {
       if (!missingMap.size) return '当前分镜引用的资产均已存在于磁盘，请核对无需重复生成。';
       return '本次检测到的缺失资产编号（仅需补绘以下缺失项，已存在的资产严禁重复生成或覆盖）：' +
         [...missingMap.entries()].map(([ref, sList]) => `${ref}（${sList.join('、')}）`).join('；');
-    })() : undefined;
+    };
+    const buildImageGenPrompt = (
+      targetEp: ReturnType<typeof getEpisode>,
+      imgPlan: ReturnType<typeof assembleMount>,
+      missingMap: Map<string, string[]>,
+      extraInstruction?: string
+    ) => {
+      const imgFiles = imgPlan.files.map(file=>`${file.relPath}（绝对路径：${absPath(file.relPath)}）${file.readOnly?'（只读）':''}`);
+      return [
+        imgPlan.role,
+        `工作目录：${projectAbs}`,
+        `${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、客串角色、道具和场景母图。`,
+        buildMissingAssetNote(missingMap),
+        '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',
+        ...imgFiles,
+        '归档铁律：沿用分镜资产编号，文件名必须严格直接以「编号_中文名称_视图.png」开头（如 客串02_无尘佛子_正面定妆.png、场景04_玄光禅宗大殿_全景.png），严禁在编号前加 S01_ 等季号前缀，分类归档，禁止覆盖已有素材。',
+        ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),
+        ...seasonDirs.map(dir=>targetEp.seasonDir+'/本季专属资产/'+dir+'/'),
+        extraInstruction,
+      ].filter(Boolean).join('\n');
+    };
+    const collectDiffGeneratedAssets = (
+      afterEp: ReturnType<typeof getEpisode>,
+      beforeSnap: Map<string, { size: number; mtimeMs: number }>,
+      singleTargetRel?: string
+    ) => {
+      const afterBoard = afterEp.files[3].exists
+        ? (validateEpisode(afterEp,'storyboard') as StoryboardValidationReport)
+        : null;
+      const generated: GeneratedAssetItem[] = [];
+      for (const item of afterEp.assets) {
+        if (!imageExts.has(item.ext.toLowerCase())) continue;
+        const st = fs.statSync(resolveSafeProjectPath(afterEp.root, item.relPath), { throwIfNoEntry: false });
+        if (!st?.isFile()) continue;
+        const prev = beforeSnap.get(item.relPath);
+        const isSingleTarget = Boolean(singleTargetRel && item.relPath === singleTargetRel);
+        if (!prev || prev.size !== st.size || prev.mtimeMs !== st.mtimeMs || isSingleTarget) {
+          const referencedShots = afterBoard
+            ? afterBoard.shots
+                .filter((s) =>
+                  s.resolvedAssets.some(
+                    (ra) =>
+                      ra.name === item.name ||
+                      (ra.url && ra.url.split('?')[0] === item.url.split('?')[0])
+                  )
+                )
+                .map((s) => s.shotNo)
+            : [];
+          generated.push({
+            relPath: item.relPath,
+            name: item.name,
+            url: item.url,
+            category: item.category,
+            size: item.size,
+            ext: item.ext,
+            created: !prev,
+            referencedShots,
+          });
+        }
+      }
+      return { generated, afterBoard };
+    };
+    const missingMapInitial = image && !asset
+      ? collectMissingStoryboardAssets(validateEpisode(ep, 'storyboard') as StoryboardValidationReport)
+      : new Map<string, string[]>();
     const parallelVideoGuardNote = promptCompile && promptTargetTaskNo && activeVideoTasks.length
       ? `并行生片保护铁律：当前任务 ${activeVideoTasks.join('、')} 正在云端生成视频，本次只允许原地修订「任务 ${promptTargetTaskNo}」区块正文，严禁删改、合并或重排其他任何任务的编号与内容。`
       : undefined;
@@ -211,18 +277,13 @@ export class Runner {
         '请按以下 3 步顺序执行：',
         `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}" --skip-asr，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条当前生效主视频底片的实测时长、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
         '2) 声画核对（极速零卡死方案，严禁阻塞与大包）：**本机网络对 OpenAI 云端文件上传（oaiusercontent.com）会触发 300 秒死等超时，因此禁止调用 video_understanding，也禁止在工具输出里一次性塞入 input_audio 音频二进制或超过 4 张大图（单轮图片总 base64 超过 500KB 会卡死 WebSocket 连接）**。请直接用 1 次本机 Python + FFmpeg 脚本同时完成两件事：① 为每条当前生效主视频生成轻量化 1fps 关键帧缩略拼图（单张 JPEG 严格压缩至 ≤ 80KB，例如单帧宽 240px、4 列、quality=75，逐张或每 2 张分批调用 view_image 亲眼核对动作落点、构图与避脸空域）；② 对每条主视频提取每 0.5 秒的音频响度（RMS dB、峰值 dB、静音区间与高频瞬态冲击点），结合已挂载的定稿剧本/分镜表/提示词，精确判定每句台词真实起止秒数、原片已自带哪些环境/动作音效、以及哪些关键卡点缺失必须人工补音。整个声画核对须在 60 秒内完成，随后立即进入第 3 步写盘。',
-        `3) 结合亲耳听音看画的结果、已挂载定稿剧本/分镜表/提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（写完即可结束，片场宿主机后端会自动执行 剪映草稿构建工具.py build 将草稿注册到剪映专业版草稿箱，无需在沙箱内跨盘写入剪映目录）。硬规范：① mainClips 只列当前生效实拍主视频，一刀不切、严禁挂载 .versions 备选轨、严禁在集末追加 SKIP 纯黑屏镜（若本集已有已采纳的局部补镜，宿主机脚本会自动铺设「01B_补镜覆轨」并在对应区间静音主轨，无需改动 mainClips）；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 只放剧情需要的全息 UI 与花字卡片（统一走「天道征信终端 · 新中式玄玉全息玻璃风」预设：scroll_debt 玉金契约/估价、warning_modal 朱砂限高/定损、pink_bill 绯霞玫金曝光账单、ad_popup 暖金普法插播、hologram_notice 通用公告并可指定 accent: gold|crimson|rose|amber），全剧风格严格统一、严禁混用花哨割裂画风，由工具向量合成透明 RGBA 卡并避开画面实测人脸空域、配剪映进出场动画，严禁生成「本内容由AI辅助生成」水印标识；④ nativeAudioAudit 逐任务记录你亲耳听出的原片自带音效与台词区间，标明哪些原声保留不动；⑤ bgmArcs 按真实完整起止时长（startSec→endSec）输出全集配乐情绪段落（mode:"music" 含 mood/title/entryExit/volumeHint/assetStem/jianyingKeyword/dialogueDuckRanges；喜剧冷场或真空死寂段显式用 mode:"silence" 标明禁铺BGM）；⑥ cueMarkers 严控数量，只放亲耳听完确认缺失或偏弱的 🔴 必补招牌音效/UI音/混响切断/死寂切点（标明 priority:"must"|"optional" 与 volumeHint），严禁把原片已自带的风雷/环境/普通动作声塞进轨道！`,
+        `3) 结合亲耳听音看画的结果、已挂载定稿剧本/分镜表/提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（写完即可结束，片场宿主机后端会自动执行 剪映草稿构建工具.py build 将草稿注册到剪映专业版草稿箱，无需在沙箱内跨盘写入剪映目录）。硬规范：① mainClips 只列当前生效实拍主视频，一刀不切、严禁挂载 .versions 备选轨、严禁在集末追加 SKIP 纯黑屏镜（若本集已有已采纳的局部补镜，宿主机脚本会自动铺设「01B_补镜覆轨」并在对应区间静音主轨，无需改动 mainClips）；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 只放剧情需要的全息 UI 与花字卡片（统一走「天道征信终端 · 新中式玄玉全息玻璃风」预设：scroll_debt 玉金契约/估价、warning_modal 朱砂限高/定损、pink_bill 绯霞玫金曝光账单、ad_popup 暖金普法插播、hologram_notice 通用公告并可指定 accent: gold|crimson|rose|amber），每张 UI 文案必须遵守「大字报 3 锚点、正文核心汉字 ≤ 22 字」瘦身铁律，且同一时间画面最多只允许出现 1 张简洁 UI（严禁左右并排或同时叠放多张 UI 卡，如需合并信息请浓缩为单卡），全剧风格严格统一、严禁混用花哨割裂画风，由工具向量合成透明 RGBA 卡并避开画面实测人脸空域、配剪映进出场动画，严禁生成「本内容由AI辅助生成」水印标识；④ nativeAudioAudit 逐任务记录你亲耳听出的原片自带音效与台词区间，标明哪些原声保留不动；⑤ bgmArcs 按真实完整起止时长（startSec→endSec）输出全集配乐情绪段落（mode:"music" 含 mood/title/entryExit/volumeHint/assetStem/jianyingKeyword/dialogueDuckRanges；喜剧冷场或真空死寂段显式用 mode:"silence" 标明禁铺BGM）；⑥ cueMarkers 严控数量，只放亲耳听完确认缺失或偏弱的 🔴 必补招牌音效/UI音/混响切断/死寂切点（标明 priority:"must"|"optional" 与 volumeHint），严禁把原片已自带的风雷/环境/普通动作声塞进轨道！`,
         '硬铁律：严禁修改 规则库/ 与 AGENTS.md；剪映草稿由宿主机脚本按单一同名最新版直接覆盖并清理历史 _vN 副本；禁止修改剧本/分镜/提示词文档。',
         ...files,
         ...plan.extraNotes,
         userInstruction
       ] :
-      image ? [plan.role,`工作目录：${projectAbs}`,`${seasonId} ${episodeId}：调用本机 Codex 生图，依据分镜逐项核对已有图片，只生成缺失的角色定妆、三视图、道具和场景母图。`,
-      missingAssetNote,
-      '仅使用以下挂载文件，严禁修改规则库/ 与 AGENTS.md，不改写分镜、人设或提示词库。',...files,
-      '归档铁律：沿用分镜资产编号，按“编号_中文名称_视图.png”命名，分类归档，禁止覆盖已有素材。',
-      ...sharedDirs.slice(0,3).map(dir=>'共享资产库/'+dir+'/'),...seasonDirs.map(dir=>ep.seasonDir+'/本季专属资产/'+dir+'/'),
-      userInstruction] : [stage.role,...(step <= 2 ? [] : [stage.description]),
+      image ? [buildImageGenPrompt(ep, plan, missingMapInitial, userInstruction)] : [stage.role,...(step <= 2 ? [] : [stage.description]),
       `工作目录：${projectAbs}`,
       '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
       '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
@@ -321,40 +382,7 @@ export class Runner {
       }
       if (image && beforeImages && !abort.signal.aborted && !result.error && result.exitCode===0) {
         const afterEp = getEpisode(projectId,seasonId,episodeId);
-        const afterBoard = afterEp.files[3].exists
-          ? (validateEpisode(afterEp,'storyboard') as StoryboardValidationReport)
-          : null;
-        const generated: GeneratedAssetItem[] = [];
-        for (const item of afterEp.assets) {
-          if (!imageExts.has(item.ext.toLowerCase())) continue;
-          const st = fs.statSync(resolveSafeProjectPath(afterEp.root, item.relPath), { throwIfNoEntry: false });
-          if (!st?.isFile()) continue;
-          const prev = beforeImages.get(item.relPath);
-          const isSingleTarget = Boolean(asset && item.relPath === asset.rel);
-          if (!prev || prev.size !== st.size || prev.mtimeMs !== st.mtimeMs || isSingleTarget) {
-            const referencedShots = afterBoard
-              ? afterBoard.shots
-                  .filter((s) =>
-                    s.resolvedAssets.some(
-                      (ra) =>
-                        ra.name === item.name ||
-                        (ra.url && ra.url.split('?')[0] === item.url.split('?')[0])
-                    )
-                  )
-                  .map((s) => s.shotNo)
-              : [];
-            generated.push({
-              relPath: item.relPath,
-              name: item.name,
-              url: item.url,
-              category: item.category,
-              size: item.size,
-              ext: item.ext,
-              created: !prev,
-              referencedShots,
-            });
-          }
-        }
+        const { generated, afterBoard } = collectDiffGeneratedAssets(afterEp, beforeImages, asset?.rel);
         record.generatedAssets = generated;
         if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
       }
@@ -429,7 +457,83 @@ export class Runner {
             });
           }
           const kind = step===4 ? 'storyboard' : step===5 ? 'happywan' : step===2 || step===3 ? 'script' : undefined;
-          if (kind) stream.emit({type:'validation',data:{kind,report:validateEpisode(current,kind)}});
+          const report = kind ? validateEpisode(current,kind) : undefined;
+          if (kind && report) stream.emit({type:'validation',data:{kind,report}});
+
+          // Step 4 自动闭环：分镜拆解完成后，后端直接检测缺失资产图并自动调用视觉生图引擎补齐（无需人工点击、不受刷新切页影响）
+          if (step === 4 && mode === 'cli' && report && !abort.signal.aborted) {
+            const sbReport = report as StoryboardValidationReport;
+            const missingMap = collectMissingStoryboardAssets(sbReport);
+            if (missingMap.size > 0) {
+              let imageProfile: ReturnType<typeof selectProfile> | undefined;
+              try {
+                imageProfile = selectProfile('image_gen');
+              } catch {
+                output('stderr', `检测到 ${missingMap.size} 项缺失资产图，但未检测到已启用的视觉生图引擎，已跳过自动补图。\n`);
+              }
+              if (imageProfile && !abort.signal.aborted) {
+                const missingKeys = [...missingMap.keys()];
+                const previewRefs = missingKeys.slice(0, 4).join('、') + (missingKeys.length > 4 ? '…' : '');
+                const imgEngineLabel = (imageProfile.modelLabel || imageProfile.name) + '（自动补齐视觉资产）';
+                const imgHeadline = `分镜已完成，正在自动补齐 ${missingKeys.length} 项缺失资产图…`;
+                const imgBeforeSnap = snapshotImageAssets(current);
+                const imgPlan = assembleMount(current, 4, 'image_gen');
+                const imgPrompt = buildImageGenPrompt(current, imgPlan, missingMap);
+                let imgPercent = 64;
+                const imgProgress = (phase: AgentProgressPhase, pct: number, hl: string, dt: string) =>
+                  stream.emit({type:'progress',data:{phase,percent:pct,headline:hl,detail:dt,engineLabel:imgEngineLabel,ts:new Date().toISOString()}});
+
+                output('stdout', `\n[自动补图] 检测到 ${missingKeys.length} 项缺失资产（${previewRefs}），后端自动调用 ${imgEngineLabel} 补齐…\n`);
+                imgProgress('generating', imgPercent, imgHeadline, `缺失资产：${previewRefs}`);
+
+                let imgPending = '';
+                let imgLatest = '';
+                let imgStderrTail = '';
+                const imgOutput = (type:'stdout'|'stderr', chunk:string) => {
+                  stream.emit({type,data:{chunk,ts:new Date().toISOString()}});
+                  if (type==='stderr') imgStderrTail = (imgStderrTail+stripVTControlCharacters(chunk)).slice(-1500);
+                  if (type!=='stdout' || abort.signal.aborted) return;
+                  const lines = (imgPending+stripVTControlCharacters(chunk)).split(/[\r\n]/);
+                  imgPending = lines.pop()!.slice(0,160);
+                  const summary = lines.reverse().find(line=>line.trim());
+                  if (summary) {
+                    imgLatest = summary.trim().slice(0,160);
+                    imgProgress('generating', imgPercent, imgHeadline, imgLatest);
+                  }
+                };
+                const imgValidating = () => {
+                  if (imgPending.trim() && !abort.signal.aborted) imgProgress('generating', imgPercent, imgHeadline, imgPending.trim());
+                  imgProgress('validating', 94, '正在核验自动补齐的资产图', '校验归档路径、分镜引用与只读文件完整性');
+                };
+
+                const imgCli = runCli(current, 4, `${runId}_img`, imageProfile, imgPrompt, imgOutput, imgValidating);
+                const imgDetails = ['正在核对缺失资产编号与美术锚点…','正在调用视觉引擎绘制缺失资产图…','正在按规范命名归档至资产库…'];
+                let imgTick = 0;
+                const imgTimer = setInterval(() => {
+                  imgPercent += Math.ceil((90 - imgPercent) / 8);
+                  imgProgress('generating', imgPercent, imgHeadline, imgLatest || imgDetails[imgTick++ % imgDetails.length]);
+                  imgLatest = '';
+                }, 4000);
+                stopChild = () => { clearInterval(imgTimer); imgCli.stop(); };
+
+                const imgRes = await imgCli.done.finally(() => clearInterval(imgTimer));
+                if (imgRes.readonlyAuditViolation.length) {
+                  record.readonlyAuditViolation = [...new Set([...(record.readonlyAuditViolation ?? []), ...imgRes.readonlyAuditViolation])];
+                  output('stderr', '自动补图触发只读文件变更：' + imgRes.readonlyAuditViolation.join('、') + '\n');
+                }
+                const afterImgEp = getEpisode(projectId, seasonId, episodeId);
+                const { generated, afterBoard } = collectDiffGeneratedAssets(afterImgEp, imgBeforeSnap);
+                if (generated.length > 0) record.generatedAssets = generated;
+                if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
+
+                const imgErrTail = imgStderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0,220);
+                if (!abort.signal.aborted && (imgRes.error || imgRes.exitCode !== 0 || imgRes.readonlyAuditViolation.length)) {
+                  const reason = imgRes.error || imgErrTail || `退出码 ${imgRes.exitCode}`;
+                  result.error = `分镜表已生成并保存，但自动补齐缺失资产图失败：${reason}`;
+                }
+              }
+            }
+          }
         }
       }
       return result;

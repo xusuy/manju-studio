@@ -6,6 +6,11 @@ import { validateScript } from '../validators/scriptValidator.js';
 export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKind='general'):MountPlan {
   const {stageCode,title,role,requiresIsolatedSession,mountTemplates} = PIPELINE_STAGES[step-1];
   const {spec,rhythmMode} = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
+  const prevEpNum = ep.detail.episodeNumber - 1;
+  const prevEpId = `第${String(prevEpNum).padStart(2, '0')}集`;
+  const prevScriptTemplate = prevEpNum >= 1
+    ? [{pathTemplate:`{{seasonDir}}/分集产出/${prevEpId}/${prevEpId}_剧本.md`,label:`上一集定稿剧本（${prevEpId} · 防疲劳对照）`,readOnly:true,optional:true}]
+    : [];
   const templates = taskKind==='image_gen' ? [
     {pathTemplate:'AGENTS.md',label:'项目归档铁律',readOnly:true},
     {pathTemplate:ep.files[3].relPath,label:'本集分镜表',readOnly:true},
@@ -22,10 +27,15 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     {pathTemplate:'状态库/05_主角团人设与视觉锚点.md',label:'主角团人设与视觉锚点',readOnly:true,optional:true}
   ] : step === 1 && ep.detail.episodeNumber > 1 ? [
     ...mountTemplates,
-    {pathTemplate:'{{seasonDir}}/分集产出/第01集/第01集_节拍表.md',label:'第01集开篇总蓝图',readOnly:true,optional:true}
+    {pathTemplate:'{{seasonDir}}/分集产出/第01集/第01集_节拍表.md',label:'第01集开篇总蓝图',readOnly:true,optional:true},
+    ...prevScriptTemplate
   ] : step === 2 ? [
     ...mountTemplates,
-    {pathTemplate:'{{episodeDir}}/{{episodeId}}_质检报告.md',label:'上轮独立质检报告',readOnly:true,optional:true}
+    {pathTemplate:'{{episodeDir}}/{{episodeId}}_质检报告.md',label:'上轮独立质检报告',readOnly:true,optional:true},
+    ...prevScriptTemplate
+  ] : step === 3 ? [
+    ...mountTemplates,
+    ...prevScriptTemplate
   ] : mountTemplates;
   const files = templates.flatMap(m => {
     const file = readFile(ep.root,expand(m.pathTemplate,ep));
@@ -64,11 +74,13 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     const specDesc = spec === 70 ? '65–70 秒紧凑集' : spec === 120 ? '120±3 秒加长集' : '90±3 秒标准集';
     const specShort = spec === 70 ? '65-70s' : `${spec}s`;
     if (step === 1) {
-      extraNotes.push(`请读取已挂载的世界观蓝图、本季单元点子池、实时状态账本与开篇总蓝图，按 ${specDesc} 规格自主决定本集最合适的叙事结构与节拍分布（无需人工指定固定节奏模板），规划本集核心笑点、冲突推进与断集钩子，经主创人工拍板后解锁剧本创作。`);
+      extraNotes.push(`请读取已挂载的世界观蓝图、喜剧语感与热梗路由、本季单元点子池、实时状态账本、开篇总蓝图与上一集定稿剧本（如有），按 ${specDesc} 规格自主决定本集最合适的叙事结构与节拍分布（无需人工指定固定节奏模板），并在头部显式声明本集主喜剧引擎（引擎 A–E，严禁与上一集主引擎及收尾音效连撞；系统广播/按章制裁笑点 ≤50%；严守黄金前 8 秒留存、0–3 秒直入冲突或冲突中段切入、具象化暗线物证与 3D 肢体反差笑点）；若本集属于多集单元（如 3 集单元），须严格按本集在该单元中的位置拆分剧情（开篇/中段/收口），严禁把整单元终局高潮一口气塞进单集，经主创人工拍板后解锁剧本创作。`);
     } else if (step === 2) {
       const structure = rhythmMode === 'ensemble' ? '2–3 自然幕连贯推演' :
         rhythmMode === 'continuity' ? '按事件节点无缝接戏' : '4 拍反转结构';
-      extraNotes.push(`按 ${specDesc}与${mode.label}（${structure}）编写完整对白、音效、花字与 3D 微表情动作剧本。硬要求：集末在最后一镜情绪/微表情高潮直接定格收尾，不需要安排纯黑屏镜；片头与画面中不加「本内容由AI辅助生成」水印标识。`);
+      extraNotes.push(`按 ${specDesc}与${mode.label}（${structure}）编写完整对白、音效、花字与 3D 肢体微表情剧本。新规硬要求：① 头部声明本集主喜剧引擎（对照已挂载上一集剧本不连撞引擎与收尾音效）；② 首集 9 秒内破功 / 连载集 0–3 秒直入冲突，任意 8 秒内重大物理变化 ≤3 个，核心核弹包袱预留 ≥5 秒发酵气口；③ 单张全息 UI 严格瘦身为 ≤3 个视觉锚点且正文汉字 ≤22 字；④ 四大高频微表情（冷眸一眯/眼角轻抽/眼神瞬间失焦/一寸寸缓转头）每集各最多出现 1 次，优先写 3D 肢体喜剧与活人吐槽役；⑤ 集末在最后一镜情绪/微表情高潮直接定格收尾，不安排纯黑屏镜与片尾完结大字卡，画面不叠加「本内容由AI辅助生成」水印。`);
+    } else if (step === 3) {
+      extraNotes.push('请严格按《08_独立终审质检规范.md》执行完整 7 维审计，特别核查维度 6（黄金前 8 秒留存、本集主喜剧引擎声明、系统制裁占比 ≤50%）与维度 7（对照已挂载的上一集定稿剧本核验主引擎/收尾音效未连撞、旧梗超 2 次是否变异、四大高频微表情是否复读、单张全息 UI 是否 ≤22 字及是否具备 ≥2 处新鲜 3D 肢体/博弈笑点）。');
     }
     const quota = spec === 90 && mode.enforceBeatLimitsOn90
       ? '四拍配额 '+SCRIPT_SPECS[90].beatLimits.join('/')+' 字' : '免单拍字数判错';
@@ -77,7 +89,7 @@ export function assembleMount(ep:Episode, step:StepNumber, taskKind:AgentTaskKin
     extraNotes.push(`当前剧作规格：${specShort} · ${mode.label}（快口硬上限 ${mode.specs[spec].hardMaxChars} 字，${quota}${action}）`);
   }
   if (step === 4) extraNotes.push(
-    '硬要求：集末不需要安排纯黑屏镜（最后一镜落在实拍动作/特写定格直接结束，不拆纯黑屏 SKIP 镜）；片头与剪辑画面一律不叠加「本内容由AI辅助生成」水印标识；跨任务一致性规则（形象与音色同源）：凡跨 ≥ 2 条视频任务（含同集跨任务或跨多集）出场的同一角色，单集客串须标为 `客串XX` 并在本季 `本季专属资产/客串角色/` 建 1 张纯白底单人定妆图（免三视图），跨 ≥ 2 条任务开口说话则配套在 04A 建 480P 定音母带；仅在 1 条视频任务内露面/开口的一次性路人龙套免建图、免定音，直接文字描述直出。'
+    '硬要求：集末不需要安排纯黑屏镜（最后一镜落在实拍动作/特写定格直接结束，不拆纯黑屏 SKIP 镜）；片头与剪辑画面一律不叠加「本内容由AI辅助生成」水印标识；跨任务一致性规则（形象与音色同源）：凡跨 ≥ 2 条视频任务（含同集跨任务或跨多集）出场的同一角色，单集客串须标为 `客串XX` 并在本季 `本季专属资产/客串角色/` 建 1 张纯白底单人定妆图（文件名直接以 `客串XX_角色名_正面定妆.png` 开头，严禁加 `S01_` 等季号前缀，免三视图），跨 ≥ 2 条任务开口说话则配套在 04A 建 480P 定音母带；仅在 1 条视频任务内露面/开口的一次性路人龙套免建图、免定音，直接文字描述直出。'
   );
   if (step === 5) extraNotes.push(
     '音色与合并规则：全集正片分辨率一律 720P（不切 1080P）；集末不需要纯黑屏镜（严禁新增集末纯黑屏 SKIP 任务），片头与剪辑画面一律不加「本内容由AI辅助生成」水印标识；默认将连续戏段合并为 10–30 秒多镜头连续任务（仅在大型场景/节拍转场或关音轨广告镜处切开，每集约 3–6 条，标题用 [镜XX+镜YY] 列明全部镜号，正文按时间段镜内切镜推进），杜绝 2–5 秒碎镜断层；跨任务须严格继承上一镜落幅姿态与武器指向，多人同框须写明身体与视线朝向；跨任务形象与音色统一铁律：凡跨 ≥ 2 条视频任务（无论同集跨任务还是跨多集）出场的同一人物，必须统一挂载其角色定妆图（常驻用 `角色XX`，单集客串用本季 `客串XX_角色名_正面定妆.png`）锁脸；凡跨 ≥ 2 条视频任务开口说话（无论同集跨任务还是跨多集）且磁盘「共享资产库/04_角色音色母带/」尚无对应母带的人物，必须单列前置 5–8 秒 480P 无背景音纯干声定音任务（标题如 `### 任务 91｜对应镜号：[音色定音·角色名]`，传该角色正面定妆图 `@图片1`、不传 @音频、不计入正片时长），抽音归档为 `音色_角色名.wav` 后在对应正片任务中挂载 @音频N 锁定声线；仅在单条视频任务内出现/开口的一次性路人龙套免建图、免建 480P 定音任务、不挂载 @音频，直接在正片【分镜设计】用文字描写直出。',

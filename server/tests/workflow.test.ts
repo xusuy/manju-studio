@@ -363,11 +363,20 @@ it('演练时拒绝同集重复启动，取消后可再次启动',async()=>{
 it('挂载仅包含冻结清单和对应实测摘要',async()=>{
   const qa = (await api.get(episode+'/steps/3/mount').expect(200)).body.data;
   expect(qa.requiresIsolatedSession).toBe(true);
-  expect(qa.files).toHaveLength(5);
+  expect(qa.files).toHaveLength(6);
+  expect(qa.files.map((f:{relPath:string})=>f.relPath)).toContain('规则库/04_喜剧语感与热梗路由.md');
   expect(qa.extraNotes[0]).toContain('剧本实测');
+  expect(qa.extraNotes.join('')).toContain('7 维审计');
   expect(qa.totalBytes).toBeGreaterThan(0);
   const media = (await api.get(episode+'/steps/5/mount').expect(200)).body.data;
   expect(media.extraNotes[0]).toContain('音色');
+  const ep2Url = episodes+'/'+encodeURIComponent('第02集');
+  for (const step of [1,2,3]) {
+    const m = (await api.get(ep2Url+'/steps/'+step+'/mount').expect(200)).body.data;
+    const rels = m.files.map((f:{relPath:string})=>f.relPath);
+    expect(rels).toContain('规则库/04_喜剧语感与热梗路由.md');
+    expect(rels).toContain(dir+'/第01集_剧本.md');
+  }
 });
 it('上一季的完成集数不解锁新季同集号',async()=>{
   const season = '第02季_新篇';
@@ -750,4 +759,56 @@ it('前三集默认 90 秒、第 4 集起默认 65–70 秒，切换目标时长
   expect(fs.readFileSync(ep4BeatAbs,'utf8')).toContain('90 秒');
   await api.patch(epsUrl+'/'+encodeURIComponent('第04集')+'/settings').send({scriptSpec:70}).expect(200);
   expect(fs.readFileSync(ep4BeatAbs,'utf8')).toContain('65–70 秒');
+});
+
+it('Step 4 分镜拆解检测到缺失资产图时，后端无需人工点击自动调度视觉生图引擎补齐',async()=>{
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const node = {runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:true};
+  const configs = [
+    {...node,id:'writer',name:'主创',role:'primary',modelLabel:'Gemini Neon (High)'},
+    {...node,id:'artist',name:'视觉生图',role:'image_gen',modelLabel:'本机 Codex'},
+  ];
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify(configs));
+
+  const id = '自动补图';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const projectUrl = '/api/projects/'+encodeURIComponent(id);
+  const epUrl = episode.replace(base,projectUrl);
+  const epDir = path.join(root,id,dir);
+  const guestDir = path.join(root,id,'分季生产',seasonId,'本季专属资产','客串角色');
+  fs.mkdirSync(guestDir,{recursive:true});
+  fs.writeFileSync(path.join(epDir,'第01集_节拍表.md'),'# 第01集节拍');
+  await api.post(epUrl+'/gates/approve-beat').send({approved:true}).expect(200);
+  fs.writeFileSync(path.join(epDir,'第01集_剧本.md'),'## 二、正文\n### 【第1拍】00:00—01:30\n**甲**（说）：“核实身份，按规清算。”');
+  fs.writeFileSync(path.join(epDir,'第01集_质检报告.md'),'- **审核结论**：PASS');
+
+  const launch = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_runId,profile,_prompt,output,validating)=>{
+    if (profile.role === 'primary') {
+      fs.writeFileSync(
+        path.join(epDir,'第01集_分镜表.md'),
+        '| 镜号 | 时间轴 | 时长 | 景别 | 资产 | 动作 | UI | 音效 | 档位 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 镜01 | 0-3s | 3s | 中景 | 客串09 | 佛子登台合十 | 无 | 禅钟 | S |\n'
+      );
+      output('stdout','分镜已落盘\n');
+    } else if (profile.role === 'image_gen') {
+      const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452','hex');
+      fs.writeFileSync(path.join(guestDir,'客串09_无尘佛子_正面定妆.png'),pngBytes);
+      output('stdout','已绘制缺失资产 客串09\n');
+    }
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{launch.mockRestore();});
+
+  const start = await api.post(runs).send({projectId:id,seasonId,episodeId,step:4,mode:'cli',taskKind:'general'}).expect(200);
+  const stream = events((await api.get(runs+'/'+start.body.data.runId+'/stream').expect(200)).text);
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(launch.mock.calls[0][3].role).toBe('primary');
+  expect(launch.mock.calls[1][3].role).toBe('image_gen');
+  expect(launch.mock.calls[1][4]).toContain('客串09');
+  const doneEv = stream.at(-1);
+  expect(doneEv?.data).toMatchObject({status:'completed'});
+  expect(doneEv?.data.generatedAssets).toHaveLength(1);
+  expect(doneEv?.data.generatedAssets[0].name).toBe('客串09_无尘佛子_正面定妆.png');
+  const validations = stream.filter(e=>e.type==='validation');
+  expect(validations.at(-1)?.data.report.shots[0].resolvedAssets[0].existsOnDisk).toBe(true);
 });

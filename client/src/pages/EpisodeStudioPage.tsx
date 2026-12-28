@@ -793,6 +793,21 @@ export const EpisodeStudioPage: React.FC = () => {
             if (isFocused) {
               setAiProgress(ev.data);
             }
+            if (
+              initialRun.step === 4 &&
+              (initialRun.taskKind ?? 'general') === 'general' &&
+              ev.data.headline?.includes('自动补齐')
+            ) {
+              setStoryboardChain((prev) =>
+                prev && prev.stage !== 'generating_images'
+                  ? { ...prev, stage: 'generating_images' }
+                  : prev ?? {
+                      routeKey: routeKeyRef.current,
+                      dryRun: false,
+                      stage: 'generating_images',
+                    }
+              );
+            }
           }
           if (ev.type === 'done') {
             liveUnsubsRef.current.delete(runId);
@@ -841,6 +856,7 @@ export const EpisodeStudioPage: React.FC = () => {
                 return {
                   ...base,
                   status: finalStatus,
+                  endedAt: base.endedAt || new Date().toISOString(),
                   durationMs: ev.data.durationMs,
                   exitCode: ev.data.exitCode,
                   errorMessage: lastErr || base.errorMessage,
@@ -884,55 +900,9 @@ export const EpisodeStudioPage: React.FC = () => {
               return;
             }
 
-            // Auto-chain: Step 4 (Storyboard Split) -> Check Missing Assets -> Auto Step 4 (Codex image_gen)
-            if (finishedStep === 4 && finishedKind === 'general' && sameRouteSbChain) {
-              void (async () => {
-                try {
-                  const sbReport = await api.validateStoryboard(projectId, seasonId, episodeId, {});
-                  if (routeKeyRef.current !== sameRouteSbChain.routeKey) return;
-                  const missingRefs = [
-                    ...new Set(
-                      sbReport.shots.flatMap((s) =>
-                        s.resolvedAssets.filter((a) => !a.existsOnDisk).map((a) => a.ref)
-                      )
-                    ),
-                  ];
-
-                  if (missingRefs.length === 0) {
-                    setStoryboardChain(null);
-                    if (sbReport.shots.length > 0) {
-                      setSelectedNodeId(shotNodeId(sbReport.shots[0].shotNo));
-                    }
-                    pushToast({
-                      tone: 'success',
-                      title: `分镜拆解完成（${sbReport.shotCount} 镜）`,
-                      description: '全部引用资产均已齐备，可直接进入 04A 编译视频提示词。',
-                    });
-                    return;
-                  }
-
-                  setStoryboardChain({ ...sameRouteSbChain, stage: 'generating_images' });
-                  const previewRefs = missingRefs.slice(0, 4).join('、') + (missingRefs.length > 4 ? '…' : '');
-                  pushToast({
-                    tone: 'info',
-                    title: `①/2 分镜已拆解，自动调用 AI 补齐 ${missingRefs.length} 项缺图`,
-                    description: `缺失资产：${previewRefs}`,
-                  });
-                  await startAiRunRef.current?.({
-                    step: 4,
-                    taskKind: 'image_gen',
-                    dryRun: sameRouteSbChain.dryRun,
-                    keepChain: true,
-                  });
-                } catch {
-                  setStoryboardChain(null);
-                }
-              })();
-              return;
-            }
-
-            // Step 4 Codex image_gen finished -> present newly generated assets directly for visual review!
-            if (finishedStep === 4 && finishedKind === 'image_gen') {
+            // Backend now auto-runs missing-asset image generation right inside Step 4 (no manual click / survives refresh).
+            // Keep Step 4 completion UX crisp for both standalone image_gen and unified storyboard+auto-image runs.
+            if (finishedStep === 4 && (finishedKind === 'general' || finishedKind === 'image_gen')) {
               if (sameRouteSbChain) setStoryboardChain(null);
               const genAssets = ev.data.generatedAssets ?? [];
               if (genAssets.length > 0) {
@@ -946,18 +916,60 @@ export const EpisodeStudioPage: React.FC = () => {
                 }
                 pushToast({
                   tone: 'success',
-                  title: `AI 已补齐 ${genAssets.length} 张资产图`,
+                  title:
+                    finishedKind === 'general'
+                      ? `分镜拆解完成，并已自动补齐 ${genAssets.length} 张缺失资产图`
+                      : `AI 已补齐 ${genAssets.length} 张资产图`,
                   description: '已在右侧面板直接展开目检验收画廊，无需去资产库翻找。',
                 });
-              } else {
-                pushToast({
-                  tone: 'info',
-                  title: 'AI 补图执行完成',
-                  description: sameRouteSbChain?.dryRun
-                    ? '当前为演练模式，未实际写入图片。'
-                    : '未检测到新增图片文件，请查看 AI 日志或剩余缺图提示。',
-                });
+                return;
               }
+
+              if (finishedKind === 'general') {
+                void (async () => {
+                  try {
+                    const sbReport = await api.validateStoryboard(projectId, seasonId, episodeId, {});
+                    const missingRefs = [
+                      ...new Set(
+                        sbReport.shots.flatMap((s) =>
+                          s.resolvedAssets.filter((a) => !a.existsOnDisk).map((a) => a.ref)
+                        )
+                      ),
+                    ];
+                    if (sbReport.shots.length > 0) {
+                      setSelectedNodeId(shotNodeId(sbReport.shots[0].shotNo));
+                    }
+                    if (missingRefs.length === 0) {
+                      pushToast({
+                        tone: 'success',
+                        title: `分镜拆解完成（${sbReport.shotCount} 镜）`,
+                        description: '全部引用资产均已齐备，可直接进入 04A 编译视频提示词。',
+                      });
+                    } else {
+                      pushToast({
+                        tone: 'warn',
+                        title: `分镜拆解完成，但仍有 ${missingRefs.length} 项缺图未补齐`,
+                        description: `缺失资产：${missingRefs.slice(0, 4).join('、')}（可在右侧面板核对日志或重新补绘）`,
+                      });
+                    }
+                  } catch {
+                    pushToast({
+                      tone: 'success',
+                      title: '分镜拆解完成',
+                      description: `耗时 ${formatDurationMs(ev.data.durationMs)}`,
+                    });
+                  }
+                })();
+                return;
+              }
+
+              pushToast({
+                tone: 'info',
+                title: 'AI 补图执行完成',
+                description: sameRouteSbChain?.dryRun
+                  ? '当前为演练模式，未实际写入图片。'
+                  : '未检测到新增图片文件，请查看 AI 日志或剩余缺图提示。',
+              });
               return;
             }
 
@@ -1413,12 +1425,35 @@ export const EpisodeStudioPage: React.FC = () => {
   const handleCreateNextEpisode = async (force?: boolean, reason?: string) => {
     if (!confirmLeaveIfDirty('开启下一集')) return;
     try {
-      const ep = await api.createNextEpisode(
-        projectId,
-        seasonId,
-        force ? { force: true, reason } : undefined
-      );
-      pushToast({ tone: 'success', title: `已开启第 ${pad2(ep.episodeNumber)} 集` });
+      const ep = await api.createNextEpisode(projectId, seasonId, {
+        ...(force ? { force: true, reason } : {}),
+        skipAutoBeat: true,
+      });
+      let aiStarted = false;
+      try {
+        await api.startAgentRun({
+          projectId,
+          seasonId: ep.seasonId,
+          episodeId: ep.episodeId,
+          step: 1,
+          mode: 'cli',
+          taskKind: 'general',
+        });
+        aiStarted = true;
+      } catch (startErr) {
+        pushToast({
+          tone: 'warn',
+          title: `已开启第 ${pad2(ep.episodeNumber)} 集（待手动启动 AI 节拍）`,
+          description:
+            startErr instanceof Error ? startErr.message : '请点击第 1 步「启动 AI 生成」',
+        });
+      }
+      if (aiStarted) {
+        pushToast({
+          tone: 'success',
+          title: `已开启第 ${pad2(ep.episodeNumber)} 集，AI 正按新规设计节拍…`,
+        });
+      }
       navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId));
     } catch (err) {
       if (err instanceof ApiError && err.code === 'STEP_GATE_BLOCKED') {
