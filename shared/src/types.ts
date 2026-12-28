@@ -125,6 +125,8 @@ export interface EpisodeBrief {
   currentStep: StepNumber;
   stepStatuses: StepStatus[];
   hasVideoClip: boolean;
+  totalCredits?: number;
+  totalDurationSec?: number;
   rhythmMode: RhythmMode;
 }
 

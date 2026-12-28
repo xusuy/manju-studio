@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Clock,
   Coins,
   Film,
   Loader2,
@@ -173,6 +174,13 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
   const episodes = season?.episodes ?? [];
   const filmedEpisodes = useMemo(
     () => episodes.filter((ep) => ep.hasVideoClip),
+    [episodes]
+  );
+  const seasonTotalCredits = useMemo(
+    () =>
+      Math.round(
+        episodes.reduce((sum, ep) => sum + (ep.totalCredits ?? 0), 0) * 100
+      ) / 100,
     [episodes]
   );
 
@@ -385,6 +393,15 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
               <span className="rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-0.5 font-mono text-xs tabular-nums text-zinc-300">
                 已开拍 {filmedEpisodes.length} / {episodes.length} 集
               </span>
+              {seasonTotalCredits > 0 && (
+                <span
+                  title="本季所有剧集（含历史版本与已出片补镜）的 HappyWan 总消耗积分"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/12 px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-[#F6DFA2]"
+                >
+                  <Coins className="h-3 w-3 text-[#E2B354]" />
+                  本季累计 {formatCredits(seasonTotalCredits)} 积分
+                </span>
+              )}
             </div>
           </div>
 
@@ -426,7 +443,7 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
         {/* Main Split Body */}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Left Rail: Episode Directory (handles 60+ episodes smoothly) */}
-          <aside className="flex shrink-0 flex-col border-b border-white/[0.08] bg-[#0B0C12]/70 md:w-64 md:border-b-0 md:border-r">
+          <aside className="flex shrink-0 flex-col border-b border-white/[0.08] bg-[#0B0C12]/70 md:w-72 md:border-b-0 md:border-r">
             <div className="flex items-center justify-between gap-1.5 border-b border-white/[0.07] px-3 py-2.5">
               <div className="inline-flex rounded-full border border-white/[0.1] bg-black/40 p-0.5 text-xs">
                 <button
@@ -503,7 +520,7 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                         <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-zinc-400">
                           <span
                             className={cn(
-                              'h-1.5 w-1.5 rounded-full',
+                              'h-1.5 w-1.5 shrink-0 rounded-full',
                               isDone
                                 ? 'bg-[#34D399]'
                                 : ep.hasVideoClip
@@ -511,14 +528,32 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                                 : 'bg-zinc-600'
                             )}
                           />
-                          <span>
+                          <span className="shrink-0">
                             {isDone
                               ? '已归档'
                               : ep.hasVideoClip
                               ? '可检视底片'
                               : `${ep.completedSteps}/${ep.totalSteps} 步`}
                           </span>
+                          {typeof ep.totalDurationSec === 'number' && ep.totalDurationSec > 0 && (
+                            <span
+                              title="本集视频总时长"
+                              className="ml-auto inline-flex shrink-0 items-center gap-0.5 tabular-nums text-zinc-300"
+                            >
+                              <Clock className="h-3 w-3 text-zinc-500" />
+                              {ep.totalDurationSec.toFixed(1)}s
+                            </span>
+                          )}
                         </div>
+                        {typeof ep.totalCredits === 'number' && ep.totalCredits > 0 && (
+                          <div
+                            title="本集总消耗积分（含所有视频版本与已出片补镜）"
+                            className="mt-1 inline-flex items-center gap-1 rounded border border-[#E2B354]/30 bg-[#E2B354]/[0.1] px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-[#F6DFA2]"
+                          >
+                            <Coins className="h-3 w-3 shrink-0 text-[#E2B354]" />
+                            <span>{formatCredits(ep.totalCredits)} 积分</span>
+                          </div>
+                        )}
                       </div>
                     </button>
                   );

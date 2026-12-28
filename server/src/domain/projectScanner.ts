@@ -162,6 +162,129 @@ function discrepancies(progress:string, number:number, clips:MediaAssetItem[]) {
   return [...missing];
 }
 
+const HAPPYWAN_CREDITS_PER_SEC: Record<'480p' | '720p' | '1080p', number> = {
+  '480p': 20.46,
+  '720p': 39.78,
+  '1080p': 79.56,
+};
+
+function positiveNum(v: unknown): number | undefined {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function calcHappyWanCredits(params: {
+  meta?: Record<string, unknown>;
+  resolution?: string;
+  durationSec?: number;
+  fileName?: string;
+  source?: string;
+}): { credits: number; durationSec: number } {
+  const { meta, resolution, durationSec, fileName, source } = params;
+  const usage = meta?.usage && typeof meta.usage === 'object' ? (meta.usage as Record<string, unknown>) : undefined;
+  const sec =
+    positiveNum(usage?.output_seconds) ??
+    positiveNum(usage?.total_seconds) ??
+    positiveNum(meta?.duration) ??
+    positiveNum(meta?.duration_sec) ??
+    positiveNum(meta?.durationSec) ??
+    positiveNum(durationSec) ??
+    0;
+  if (source === 'upload' || meta?.source === 'upload') return { credits: 0, durationSec: sec };
+  const direct =
+    positiveNum(meta?.credit_cost) ??
+    positiveNum(meta?.creditCost) ??
+    positiveNum(meta?.credits) ??
+    positiveNum(meta?.totalCreditCost);
+  if (direct !== undefined) return { credits: Math.round(direct * 100) / 100, durationSec: sec };
+  const resText =
+    (typeof meta?.resolution === 'string' ? meta.resolution : '') ||
+    resolution ||
+    fileName ||
+    '';
+  const m = resText.match(/(480|720|1080)p/i);
+  const res = m ? (`${m[1]}p` as keyof typeof HAPPYWAN_CREDITS_PER_SEC) : undefined;
+  if (!res || sec <= 0) return { credits: 0, durationSec: sec };
+  return { credits: Math.round(sec * HAPPYWAN_CREDITS_PER_SEC[res] * 100) / 100, durationSec: sec };
+}
+
+function summarizeEpisodeVideoMetrics(
+  root: string,
+  episodeDir: string,
+  videoClips: MediaAssetItem[],
+  pickups: ReturnType<typeof listPickups>,
+  postEdit: EpisodePostEditInfo
+): { totalCredits?: number; totalDurationSec?: number } {
+  let creditsSum = 0;
+  let mainDurSum = 0;
+
+  // 1. Scan .versions manifests so all generated historical versions are included in totalCredits
+  const versionsDirRel = `${episodeDir}/视频底片/.versions`;
+  const manifestKeys = new Set<string>();
+  for (const entry of list(root, versionsDirRel)) {
+    if (!entry.isDirectory()) continue;
+    const mf = readFile(root, `${versionsDirRel}/${entry.name}/manifest.json`);
+    if (!mf.exists || !mf.content.trim()) continue;
+    try {
+      const parsed = JSON.parse(mf.content.replace(/^\uFEFF/, '')) as {
+        targetKey?: string;
+        versions?: Array<{
+          source?: string;
+          resolution?: string;
+          durationSec?: number;
+          mainFileName?: string;
+          fileName?: string;
+          meta?: Record<string, unknown>;
+        }>;
+      };
+      manifestKeys.add(parsed.targetKey || entry.name);
+      if (Array.isArray(parsed.versions)) {
+        for (const v of parsed.versions) {
+          creditsSum += calcHappyWanCredits({
+            meta: v.meta,
+            resolution: v.resolution,
+            durationSec: v.durationSec,
+            fileName: v.mainFileName || v.fileName,
+            source: v.source,
+          }).credits;
+        }
+      }
+    } catch {
+      // ignore corrupted version manifest
+    }
+  }
+
+  // 2. Active video clips (credits for clips without manifests + fallback main-story duration)
+  for (const clip of videoClips) {
+    const taskMatch = /^任务(\d{2})_/.exec(clip.name);
+    const key = taskMatch ? `任务${taskMatch[1]}` : clip.name;
+    const info = calcHappyWanCredits({ meta: clip.meta, fileName: clip.name });
+    if (!manifestKeys.has(key)) {
+      creditsSum += info.credits;
+    }
+    const isVoiceSeed = /^任务9\d_/.test(clip.name) || /音色定音|首次开声定音/.test(clip.name);
+    if (!isVoiceSeed) {
+      mainDurSum += info.durationSec;
+    }
+  }
+
+  // 3. Ready pickup clips
+  for (const pk of pickups) {
+    if (pk.status !== 'ready') continue;
+    creditsSum += calcHappyWanCredits({
+      resolution: pk.resolution,
+      durationSec: pk.durationSec,
+      fileName: pk.videoRelPath,
+    }).credits;
+  }
+
+  const cueDur = positiveNum(postEdit.cueSheet?.totalDurationSec);
+  const resolvedDur = cueDur ?? (mainDurSum > 0 ? mainDurSum : undefined);
+  const totalCredits = creditsSum > 0 ? Math.round(creditsSum * 100) / 100 : undefined;
+  const totalDurationSec = resolvedDur !== undefined ? Math.round(resolvedDur * 10) / 10 : undefined;
+  return { totalCredits, totalDurationSec };
+}
+
 function scanPostEdit(projectId:string, root:string, episodeDir:string, episodeId:string, videoClips:MediaAssetItem[], promptContent:string):EpisodePostEditInfo {
   const outputDirRelPath = `${episodeDir}/剪映成片`;
   const finalFilmRelPath = `${outputDirRelPath}/${episodeId}_成片_1080p.mp4`;
@@ -264,9 +387,13 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
         detail.steps[4].status==='completed',
         detail.steps[5].status==='completed',
       ];
+      const videoMetrics = summarizeEpisodeVideoMetrics(root, episodeDir, videoClips, pickups, postEdit);
       season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,totalSteps:stageDone.length,
         completedSteps:stageDone.filter(Boolean).length,
-        currentStep:detail.steps.slice(0,6).find(s=>s.status!=='completed')?.step ?? 6,stepStatuses:detail.steps.map(s=>s.status),hasVideoClip:!!videoClips.length});
+        currentStep:detail.steps.slice(0,6).find(s=>s.status!=='completed')?.step ?? 6,stepStatuses:detail.steps.map(s=>s.status),
+        hasVideoClip:!!videoClips.length,
+        totalCredits:videoMetrics.totalCredits,
+        totalDurationSec:videoMetrics.totalDurationSec});
     }
   }
   seasons.sort((a,b)=>a.seasonNumber-b.seasonNumber);
