@@ -233,3 +233,29 @@ it('主要角色仅有正面定妆图而缺少三视图时判为缺失资产，�
   expect(c04After?.existsOnDisk).toBe(true);
   expect(c04After?.name).toBe('角色04_苏清影_初登场_三视图与特写.png');
 });
+
+it('正片任务直接挂载 音色_天道系统广播.wav 随画面直出系统播报时，门禁 5 与门禁 7 全部通过',()=>{
+  const task = '### 任务 01｜对应镜号：[镜01+镜02]（连续戏段）\n自定义时长 10 秒 分辨率 720P 音轨 开启\n' +
+    '- @图片1：场景01.png\n' +
+    '- @音频1：音色_陈长生.wav\n' +
+    '- @音频2：音色_天道系统广播.wav\n' +
+    '```text\n【概要】\n陈长生扫码触发天道系统电子女声播报。\n【参考素材绑定】\n@图片1 场景\n' +
+    '@音频1 用于陈长生的音色参考，按分镜中的新台词生成对白。\n' +
+    '@音频2 用于天道系统广播的音色参考，按分镜中的新台词生成对白。\n' +
+    '【整体设定】\n3D国漫CG风格，非真人摄影，非2D手绘，保留环境声。\n' +
+    '【分镜设计】\n0–4.0秒，陈长生沿用 @音频1 零混响说出：「核实身份。」\n' +
+    '4.0–9.0秒，画面中人物闭口沉默，玉质POS机传出 @音频2 冰冷电子女声零混响播报：「滴！验伪完毕。」\n```';
+  const lines = [
+    {lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4},
+    {lineNo:2,beat:1,speaker:'天道系统广播',text:'滴！验伪完毕。',chars:5},
+  ];
+  const assets = [
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,ext:'.png'},
+    {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,ext:'.wav'},
+    {id:'3',name:'音色_天道系统广播.wav',relPath:'音色_天道系统广播.wav',category:'voice' as const,url:'/3',size:1,ext:'.wav'},
+  ];
+  const report = validateHappywan(task, assets, lines, [], []);
+  expect(report.passed).toBe(true);
+  expect(report.gates[4].status).toBe('pass');
+  expect(report.gates[6].status).toBe('pass');
+});

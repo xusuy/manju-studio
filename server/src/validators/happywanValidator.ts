@@ -115,8 +115,11 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       /(?:开启|自带|保留|加入|启用|添加|带有).{0,8}混响/.test(part.replace(/(?:零|无|切断|关闭|禁用).{0,4}混响|(?:不|禁止|不得)(?:开启|加入|保留)混响/g,'')));
     if (positiveReverb || /播放原声/.test(prompt) || voices.some(a => {
       const speaker = a.fileName.replace(/^音色_|[.]\w+$/g,'');
-      return !audioOn || !prompt.replace(/\s/g,'').includes(a.slot+'用于'+speaker+'的音色参考，按分镜中的新台词生成对白') ||
-        !design.includes(a.slot);
+      const compact = prompt.replace(/\s/g,'');
+      const hasBind =
+        compact.includes(a.slot+'用于'+speaker+'的音色参考，按分镜中的新台词生成对白') ||
+        compact.includes(a.slot+'用于'+speaker+'的音色参考，按分镜中的新台词生成播报');
+      return !audioOn || !hasBind || !design.includes(a.slot);
     })) fail(5,prefix+'检查干声、音色绑定和沉默角色');
     const props = referenced.flatMap(s => s.assetRefs).filter(r => /^道具\d/.test(r) &&
       !assets.some(a => a.name.startsWith(r+'_') && a.name.includes('绿幕')));
@@ -126,10 +129,12 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
         (/账单|半屏/.test(prompt) && routeA && !/左[\s\S]*右[\s\S]*留白/.test(design)))
       fail(6,prefix+'核对延续道具、左右站位、沉默或留白');
     let chars = 0;
+    const isSystemBroadcastVoice = (fileName:string) => /天道系统广播|系统广播|玉质POS机|广播/.test(fileName);
     for (const quote of design.matchAll(/[：:]\s*[「“]([^」”]+)[」”]/g)) {
       const q = quote[1];
       chars += countChars(q);
-      let line = expected[dialogueIndex];
+      let line: ScriptExtractedLine | undefined = expected[dialogueIndex];
+      let matchedBroadcast: ScriptExtractedLine | undefined;
       if (line && line.text.startsWith(q, dialogueOffset)) {
         dialogueOffset += q.length;
         if (dialogueOffset >= line.text.length) {
@@ -137,24 +142,39 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
           dialogueOffset = 0;
         }
       } else {
-        if (dialogueOffset > 0) {
+        const nextLine = dialogueOffset > 0 ? expected[dialogueIndex + 1] : undefined;
+        if (nextLine && nextLine.text.startsWith(q, 0)) {
           dialogueIndex++;
-          dialogueOffset = 0;
-          line = expected[dialogueIndex];
-        }
-        if (line && line.text.startsWith(q, 0)) {
+          line = nextLine;
           dialogueOffset = q.length;
           if (dialogueOffset >= line.text.length) {
             dialogueIndex++;
             dialogueOffset = 0;
           }
         } else {
-          fail(7,prefix+'与定稿台词不一致：'+q);
-          dialogueIndex++;
-          dialogueOffset = 0;
+          matchedBroadcast = post.find(p => p.text.includes(q));
+          if (matchedBroadcast) {
+            line = undefined;
+          } else {
+            if (dialogueOffset > 0) {
+              dialogueIndex++;
+              dialogueOffset = 0;
+            }
+            fail(7,prefix+'与定稿台词不一致：'+q);
+            dialogueIndex++;
+            dialogueOffset = 0;
+          }
         }
       }
-      if (line && !voices.some(a => a.fileName.includes(line.speaker))) {
+      if (matchedBroadcast) {
+        const isAd = /广告/.test(matchedBroadcast.speaker);
+        const mountedBroadcastVoice = voices.some(a => isAd ? /广告/.test(a.fileName) : isSystemBroadcastVoice(a.fileName));
+        if (!mountedBroadcastVoice) {
+          const diskBroadcastVoice = assets.some(a => a.category === 'voice' && (isAd ? /广告/.test(a.name) : isSystemBroadcastVoice(a.name)));
+          if (diskBroadcastVoice) fail(5,prefix+'已有系统广播音色母带但未挂载：'+(isAd ? '音色_普法广告大叔.wav' : '音色_天道系统广播.wav'));
+          else if (!audioOn) fail(5,prefix+'直出系统播报时必须开启音轨：'+matchedBroadcast.speaker);
+        }
+      } else if (line && !voices.some(a => a.fileName.includes(line.speaker))) {
         const voiceOnDisk = assets.some(a => a.category === 'voice' && a.name.includes(line.speaker));
         if (voiceOnDisk) fail(5,prefix+'已有音色母带但缺少说话人音色绑定：'+line.speaker);
         else if (!audioOn) fail(5,prefix+'首次开声直出音色时必须开启音轨：'+line.speaker);
