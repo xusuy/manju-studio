@@ -17,6 +17,7 @@ import type {
   AutopilotMode,
   AutopilotResolutionPolicy,
   AutopilotState,
+  EpisodeBrief,
   ProjectDetail,
   SeasonSummary,
 } from '@manju/shared';
@@ -41,6 +42,17 @@ const DEFAULT_CONCURRENCY: AutopilotConcurrencyConfig = {
   ledger: 1,
 };
 
+const NEXT_EPISODE_VALUE = '__next__';
+
+function isEpisodeFullyDone(ep: EpisodeBrief): boolean {
+  const ledgerDone = ep.stepStatuses[5] === 'completed';
+  const videosReady =
+    ep.videoTotalCount === undefined ||
+    ep.videoTotalCount === 0 ||
+    (ep.videoReadyCount ?? 0) >= ep.videoTotalCount;
+  return ledgerDone && Boolean(ep.postEditReady) && videosReady;
+}
+
 export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
   open,
   project,
@@ -53,6 +65,14 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
 
   const episodes = useMemo(() => season?.episodes ?? [], [season]);
   const latestEpisode = episodes.length > 0 ? episodes[episodes.length - 1] : null;
+  const unfinishedEpisodes = useMemo(
+    () => episodes.filter((ep) => !isEpisodeFullyDone(ep)),
+    [episodes]
+  );
+  const completedEpisodes = useMemo(
+    () => episodes.filter((ep) => isEpisodeFullyDone(ep)),
+    [episodes]
+  );
 
   // Determine whether the current season has a known target episode count
   const knownSeasonTarget = useMemo(() => {
@@ -62,6 +82,16 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     }
     return null;
   }, [project, season]);
+
+  const canAutoCreateNext = useMemo(() => {
+    if (!latestEpisode) return false;
+    const latestLedgerDone = latestEpisode.stepStatuses[5] === 'completed';
+    if (!latestLedgerDone) return false;
+    if (knownSeasonTarget && latestEpisode.episodeNumber >= knownSeasonTarget) return false;
+    return true;
+  }, [latestEpisode, knownSeasonTarget]);
+
+  const nextEpisodeNumber = latestEpisode ? latestEpisode.episodeNumber + 1 : 1;
 
   const [mode, setMode] = useState<AutopilotMode>('single_episode');
   const [startEpisodeId, setStartEpisodeId] = useState<string>('');
@@ -81,9 +111,18 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
 
   useEffect(() => {
     if (!open || !season) return;
-    const defStart = latestEpisode?.episodeId ?? '';
-    setStartEpisodeId(defStart);
-    const startNum = latestEpisode?.episodeNumber ?? 1;
+    // 优先默认选中未完成的剧集；若已有集数全部完成且最新集账本已结，默认选中「自动新建下一集」
+    const defaultStartId =
+      unfinishedEpisodes.length > 0
+        ? unfinishedEpisodes[0].episodeId
+        : canAutoCreateNext
+        ? NEXT_EPISODE_VALUE
+        : latestEpisode?.episodeId ?? '';
+    setStartEpisodeId(defaultStartId);
+    const startNum =
+      defaultStartId === NEXT_EPISODE_VALUE
+        ? nextEpisodeNumber
+        : episodes.find((ep) => ep.episodeId === defaultStartId)?.episodeNumber ?? 1;
     if (knownSeasonTarget && knownSeasonTarget >= startNum) {
       setTargetEpisodeInput(String(Math.min(knownSeasonTarget, startNum + 2)));
     } else {
@@ -92,7 +131,16 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     setFormError(null);
     setSubmitting(false);
     setLatestCapabilities(null);
-  }, [open, season, latestEpisode, knownSeasonTarget]);
+  }, [
+    open,
+    season,
+    episodes,
+    unfinishedEpisodes,
+    canAutoCreateNext,
+    nextEpisodeNumber,
+    latestEpisode,
+    knownSeasonTarget,
+  ]);
 
   // Refresh latest environment capabilities whenever the modal opens
   useEffect(() => {
@@ -111,16 +159,22 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     };
   }, [open, project?.projectId]);
 
+  const isAutoNextSelected = startEpisodeId === NEXT_EPISODE_VALUE && canAutoCreateNext;
   const selectedStartEp = useMemo(
-    () => episodes.find((e) => e.episodeId === startEpisodeId) ?? latestEpisode,
-    [episodes, startEpisodeId, latestEpisode]
+    () =>
+      isAutoNextSelected
+        ? null
+        : episodes.find((e) => e.episodeId === startEpisodeId) ?? latestEpisode,
+    [isAutoNextSelected, episodes, startEpisodeId, latestEpisode]
   );
 
   if (!open || !project || !season) return null;
 
   const activeCapabilities = latestCapabilities ?? capabilities;
   const capsReady = activeCapabilities ? activeCapabilities.ready : true;
-  const startEpNum = selectedStartEp?.episodeNumber ?? 1;
+  const startEpNum = isAutoNextSelected
+    ? nextEpisodeNumber
+    : selectedStartEp?.episodeNumber ?? 1;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,7 +185,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
       return;
     }
 
-    if (!selectedStartEp) {
+    if (!isAutoNextSelected && !selectedStartEp) {
       setFormError('当前季暂无可用剧集，请先创建首集。');
       return;
     }
@@ -173,7 +227,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
       const state = await api.startAutopilot(project.projectId, {
         seasonId: season.seasonId,
         mode,
-        startEpisodeId: selectedStartEp.episodeId,
+        startEpisodeId: isAutoNextSelected ? NEXT_EPISODE_VALUE : selectedStartEp!.episodeId,
         targetEpisodeNumber: parsedTarget,
         videoResolutionPolicy: resolutionPolicy,
         maxEpisodeCredits: epLimit,
@@ -186,8 +240,8 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         title: '自动流水线已点火启动',
         description:
           mode === 'single_episode'
-            ? `正在自动推进第 ${pad2(startEpNum)} 集到底`
-            : `正在连续生产第 ${pad2(startEpNum)} 集至第 ${pad2(parsedTarget)} 集`,
+            ? `${isAutoNextSelected ? '已自动新建并' : '正在'}推进第 ${pad2(startEpNum)} 集到底`
+            : `${isAutoNextSelected ? '已自动新建第 ' + pad2(startEpNum) + ' 集，' : ''}正在连续生产第 ${pad2(startEpNum)} 集至第 ${pad2(parsedTarget)} 集`,
       });
       onStarted?.(state);
       onClose();
@@ -359,15 +413,62 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
               </label>
               <select
                 value={startEpisodeId}
-                onChange={(e) => setStartEpisodeId(e.target.value)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setStartEpisodeId(nextVal);
+                  const nextStartNum =
+                    nextVal === NEXT_EPISODE_VALUE
+                      ? nextEpisodeNumber
+                      : episodes.find((ep) => ep.episodeId === nextVal)?.episodeNumber ?? 1;
+                  if (mode === 'until_episode') {
+                    const curTarget = Number(targetEpisodeInput.trim());
+                    if (!Number.isInteger(curTarget) || curTarget < nextStartNum) {
+                      setTargetEpisodeInput(
+                        knownSeasonTarget
+                          ? String(Math.min(knownSeasonTarget, nextStartNum + 2))
+                          : String(nextStartNum + 2)
+                      );
+                    }
+                  }
+                }}
                 className="w-full rounded-xl border border-white/[0.12] bg-[#0E1017] px-3 py-2 text-sm text-zinc-100 outline-none transition focus:border-[#38BDF8]/70"
               >
-                {episodes.map((ep) => (
-                  <option key={ep.episodeId} value={ep.episodeId}>
-                    第 {pad2(ep.episodeNumber)} 集 · {ep.title}
-                  </option>
-                ))}
+                {canAutoCreateNext && (
+                  <optgroup label="开启新集（推荐）">
+                    <option value={NEXT_EPISODE_VALUE}>
+                      + 自动新建并启动 第 {pad2(nextEpisodeNumber)} 集（新集）
+                    </option>
+                  </optgroup>
+                )}
+                {unfinishedEpisodes.length > 0 && (
+                  <optgroup label="待完成剧集">
+                    {unfinishedEpisodes.map((ep) => (
+                      <option key={ep.episodeId} value={ep.episodeId}>
+                        第 {pad2(ep.episodeNumber)} 集 · {ep.title}（待继续）
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {completedEpisodes.length > 0 && (
+                  <optgroup label="已完成剧集（仅复跑/补剪用）">
+                    {completedEpisodes.map((ep) => (
+                      <option key={ep.episodeId} value={ep.episodeId}>
+                        第 {pad2(ep.episodeNumber)} 集 · {ep.title}（已完成）
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+              {isAutoNextSelected ? (
+                <p className="mt-1.5 text-[11px] text-[#7DD3FC]">
+                  启动后将自动继承第 {pad2(latestEpisode?.episodeNumber ?? 1)} 集定稿账本，新建第{' '}
+                  {pad2(nextEpisodeNumber)} 集并直接进入流水线生产。
+                </p>
+              ) : selectedStartEp && isEpisodeFullyDone(selectedStartEp) ? (
+                <p className="mt-1.5 text-[11px] text-amber-300/90">
+                  该集全流程已完成；若要生产新集，请选择上方「自动新建并启动 第 {pad2(nextEpisodeNumber)} 集」。
+                </p>
+              ) : null}
             </div>
 
             {mode === 'until_episode' && (

@@ -169,8 +169,11 @@ export class AutopilotManager {
     const {detail,episodes}=scanProject(id);
     const season=found(detail.seasons.find(v=>v.seasonId===req.seasonId));
     const list=episodes.filter(ep=>ep.detail.seasonId===season.seasonId);
-    const first=found(req.startEpisodeId===undefined ? list.at(-1) : list.find(ep=>ep.detail.episodeId===req.startEpisodeId));
-    const start=first.detail.episodeNumber;
+    const createNext=req.startEpisodeId==='__next__';
+    const baseEp=found(createNext || req.startEpisodeId===undefined
+      ? list.at(-1)
+      : list.find(ep=>ep.detail.episodeId===req.startEpisodeId));
+    const start=createNext ? baseEp.detail.episodeNumber+1 : baseEp.detail.episodeNumber;
     const target=req.mode==='single_episode' ? start : req.targetEpisodeNumber ??
       (season.seasonNumber===detail.currentSeason ? Number(detail.ledgerSummary?.目标集数) : NaN);
     requireInput(Number.isSafeInteger(target) && target>=start,'请指定本季明确的结束集号');
@@ -183,10 +186,13 @@ export class AutopilotManager {
       requireInput(Number.isInteger(concurrency[key]) && concurrency[key]>0 && concurrency[key]<=maxConcurrency[key],'并发数超出安全上限');
     const caps=this.checkCapabilities(id);
     requireInput(caps.ready,caps.warnings.join('，'));
+    const firstDetail=createNext
+      ? createEpisode(id,season.seasonId,false,undefined,true)
+      : baseEp.detail;
     const config:AutopilotBatchConfig={seasonId:season.seasonId,mode:req.mode,startEpisodeNumber:start,
       targetEpisodeNumber:target,maxBatchCredits,maxEpisodeCredits,videoResolutionPolicy,postEditMode,concurrency};
-    const firstWork=work(first.detail);
-    const prevPending=prior.episodes.find(e=>e.episodeKey===first.detail.episodeKey)?.pendingRetrySteps;
+    const firstWork=work(firstDetail);
+    const prevPending=prior.episodes.find(e=>e.episodeKey===firstDetail.episodeKey)?.pendingRetrySteps;
     if (prevPending?.length) firstWork.pendingRetrySteps=[...prevPending];
     const s:AutopilotState={projectId:id,batchId:randomUUID(),seasonId:season.seasonId,status:'running',
       startedAt:now(),updatedAt:now(),config,episodes:[firstWork],batchSpentCreditsCents:0,reservations:{}};

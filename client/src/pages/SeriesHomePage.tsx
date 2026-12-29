@@ -2061,6 +2061,12 @@ export const SeriesHomePage: React.FC = () => {
         onClose={() => setAutopilotConfigOpen(false)}
         onStarted={() => {
           void api
+            .getProject(projectId)
+            .then((detail) => setProject(detail))
+            .catch(() => {
+              // ignore transient refresh error
+            });
+          void api
             .getAutopilotSnapshot(projectId)
             .then((snap) => setMissionSnapshot(snap))
             .catch(() => {
