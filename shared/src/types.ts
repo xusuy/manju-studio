@@ -665,6 +665,8 @@ export interface AgentRunRecord {
   targetAssetRelPath?: string;
   happywanTaskNo?: string;
   remoteTaskId?: string;
+  remoteTerminalStatus?: 'failed' | 'cancelled';
+  remoteErrorCode?: string;
   generatedAssets?: GeneratedAssetItem[];
   runId: string;
   projectId: string;

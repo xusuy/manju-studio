@@ -80,7 +80,8 @@ export function taskAssets(ep:Episode,task:HappyWanTaskItem,index:Map<string,str
 
 export function voiceLabel(ep:Episode,taskNo:string) {
   const heading = taskHeadings(ep.files[4].content).find(m=>m[1]===taskNo)?.[2] ?? '';
-  return /音色定音|首次开声定音/.test(heading) ? heading.trim() : undefined;
+  if (!/音色定音|首次开声定音/.test(heading)) return undefined;
+  return heading.match(/\[(.*?)\]/)?.[1]?.trim() || heading.trim();
 }
 
 function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(0,2147483647)) {
@@ -156,19 +157,48 @@ async function preflight(ep:Episode,job:Prepared,signal?:AbortSignal) {
   return code;
 }
 
+let estimateChain: Promise<void> = Promise.resolve();
+function withEstimateThrottle<T>(fn: () => Promise<T>): Promise<T> {
+  const run = estimateChain.then(fn, fn);
+  estimateChain = run.then(
+    () => delay(200).catch(() => {}),
+    () => delay(200).catch(() => {})
+  );
+  return run;
+}
+
+function summarizeEstimateFailure(hints: string[]): string {
+  const joined = hints.join(' ');
+  if (/\b429\b|限流|too many|rate/i.test(joined)) return '无法取得预估积分（接口限流，请稍后重试）';
+  if (/\b50[0234]\b|bad gateway|service unavailable/i.test(joined)) return '无法取得预估积分（云端服务暂时繁忙）';
+  if (/timeout|timed out|超时|网络请求失败|URLError|ConnectionReset|EOF/i.test(joined)) return '无法取得预估积分（网络波动或请求超时）';
+  if (/\b401\b|\b403\b|unauthorized|invalid.*key/i.test(joined)) return '无法取得预估积分（API 密钥无效或无权限）';
+  return '无法取得预估积分（接口响应异常）';
+}
+
 export async function estimateHappywanTask(ep:Episode,taskNo:string,resolution?:Resolution,seed?:number,dryRunOnly=false) {
   const job = prepare(ep,taskNo,resolution,seed);
   const {result,binding} = job;
   if (!result.scriptExists) return result;
   await preflight(ep,job);
   if (dryRunOnly || !result.ready || !result.apiKeyConfigured) return result;
-  const code = await invoke(ep,job,'estimate',[],line=>{
-    const credits = line.match(/(?:积分|credits?)\D{0,16}(\d+(?:\.\d+)?)/i) ?? line.match(/(\d+(?:\.\d+)?)\s*(?:积分|credits?)/i);
-    if (credits) result.estimatedCredits=Number(credits[1]);
-  });
+  const maxAttempts = 3;
+  let code: number | null = null;
+  let hints: string[] = [];
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await delay(attempt * 1000);
+    hints = [];
+    result.estimatedCredits = undefined;
+    code = await withEstimateThrottle(() => invoke(ep,job,'estimate',[],line=>{
+      const credits = line.match(/(?:积分|credits?)\D{0,16}(\d+(?:\.\d+)?)/i) ?? line.match(/(\d+(?:\.\d+)?)\s*(?:积分|credits?)/i);
+      if (credits) result.estimatedCredits=Number(credits[1]);
+      else if (/HTTP\s*\d{3}|超时|网络请求失败|限流|error|fail|invalid/i.test(line)) hints.push(line.trim().slice(0,120));
+    }));
+    if (code===0 && result.estimatedCredits!==undefined) break;
+  }
   if (code!==0 || result.estimatedCredits===undefined) {
     result.ready=false;
-    result.summary='无法取得预估积分';
+    result.summary=summarizeEstimateFailure(hints);
     return result;
   }
   const now = Date.now(), expires = now+600000;
@@ -216,6 +246,18 @@ interface RemoteStatus {
   durationSec?: number;
   resolution?: string;
   usage?: Record<string,unknown>;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+function formatCloudTerminalError(status: 'failed' | 'cancelled', errorCode?: string, errorMessage?: string): string {
+  const detail = errorMessage?.trim();
+  if (detail) {
+    if (errorCode && /copyright/i.test(errorCode)) return `平台版权审核未通过：${detail}`;
+    if (errorCode && /safety|policy|content|moderat|sensitive|audit/i.test(errorCode)) return `平台内容审核未通过：${detail}`;
+    return `云端任务${status === 'cancelled' ? '已取消' : '失败'}：${detail}`;
+  }
+  return status === 'cancelled' ? '云端任务已取消' : '云端任务已终止（平台未返回具体原因）';
 }
 
 async function queryRemoteStatus(ep:Episode,remoteTaskId:string,signal?:AbortSignal):Promise<RemoteStatus> {
@@ -250,10 +292,18 @@ async function queryRemoteStatus(ep:Episode,remoteTaskId:string,signal?:AbortSig
   const content = (task.content && typeof task.content==='object' ? task.content : {}) as Record<string,unknown>;
   const downloadUrl = typeof content.url==='string' && /^https:\/\//i.test(content.url) ? content.url : undefined;
   const remaining = typeof task.estimated_remaining_seconds==='number' ? task.estimated_remaining_seconds : undefined;
+  const errObj = (task.error && typeof task.error==='object' ? task.error : {}) as Record<string,unknown>;
+  const errorCode = typeof errObj.code==='string' && errObj.code.trim() ? errObj.code.trim() : undefined;
+  const errorMessage = typeof errObj.message==='string' && errObj.message.trim()
+    ? errObj.message.trim()
+    : typeof task.error==='string' && task.error.trim()
+      ? task.error.trim()
+      : undefined;
   return {status,downloadUrl,estimatedRemainingSec:remaining,
     durationSec:typeof task.duration==='number' ? task.duration : undefined,
     resolution:typeof task.resolution==='string' ? task.resolution.toLowerCase() : undefined,
-    usage:task.usage && typeof task.usage==='object' ? task.usage as Record<string,unknown> : undefined};
+    usage:task.usage && typeof task.usage==='object' ? task.usage as Record<string,unknown> : undefined,
+    errorCode,errorMessage};
 }
 
 function archiveRemote(ep:Episode,name:string,bytes:Buffer,startedAt:string,meta:Record<string,unknown>,
@@ -328,8 +378,21 @@ export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<st
   const msg = remote.status==='running' || remote.status==='queued'
     ? `云端仍在渲染中${remote.estimatedRemainingSec ? `（预计还剩约 ${remote.estimatedRemainingSec} 秒）` : ''}，请稍后再点拉取`
     : remote.status==='failed' || remote.status==='cancelled'
-      ? `云端任务已终止（${remote.status}）`
+      ? formatCloudTerminalError(remote.status,remote.errorCode,remote.errorMessage)
       : '暂无法确认云端状态，请稍后重试';
+  if (remote.status==='failed' || remote.status==='cancelled') {
+    const updated:AgentRunRecord = {
+      ...job,
+      status:'failed',
+      remoteTerminalStatus:remote.status,
+      remoteErrorCode:remote.errorCode,
+      errorMessage:msg,
+      endedAt:job.endedAt ?? new Date().toISOString(),
+    };
+    saveHappywanJob(updated,{resolution:remote.resolution ?? job.resolution ?? '720p',seed:job.seed,shotLabel:job.shotLabel});
+    saveRun(updated);
+    records?.set(runId,updated);
+  }
   return {runId,remoteTaskId:job.remoteTaskId,taskNo:job.happywanTaskNo,remoteStatus:remote.status,
     estimatedRemainingSec:remote.estimatedRemainingSec,recovered:false,message:msg};
 }
@@ -410,7 +473,13 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
         return;
       }
       if (remote.status==='failed' || remote.status==='cancelled') {
-        throw new Error(`云端任务已终止（${remote.status}）`);
+        const reason = formatCloudTerminalError(remote.status,remote.errorCode,remote.errorMessage);
+        record.remoteTerminalStatus = remote.status;
+        record.remoteErrorCode = remote.errorCode;
+        record.errorMessage = reason;
+        saveHappywanJob(record,job.result);
+        saveRun(record);
+        throw new Error(reason);
       }
       progress(remote.estimatedRemainingSec
         ? `云端渲染中（预计还剩约 ${remote.estimatedRemainingSec} 秒）…`

@@ -33,6 +33,8 @@ const taskKey = (t:Task)=>t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.hap
   t.taskKind==='post_edit' ? 'postEdit' : 'step:'+t.step);
 const cents = (credits:number)=>Math.round(credits*100);
 const busy = (e:unknown)=>e instanceof ApiError && e.code==='RUN_ALREADY_ACTIVE';
+const errMsg = (e:unknown)=>(e instanceof Error ? e.message : String(e)).replace(/^Error:\s*/i,'').trim() || '未知错误';
+const isConfirmedCloudFailed = (r?:AgentRunRecord)=>Boolean(r && (r.remoteTerminalStatus==='failed' || r.remoteTerminalStatus==='cancelled'));
 
 function markPending(w:Work,step:number) {
   const pending=w.pendingRetrySteps ??= [];
@@ -251,6 +253,17 @@ export class AutopilotManager {
     const w:Work=found(s.episodes.find(e=>e.episodeKey===key));
     requireInput(w.status==='paused_error' || w.status==='paused_budget','该集没有待处理的异常');
     this.invalidate(s,w);
+    // 若先前被锁成 uncertain 的占款已由云端确认为终止失败（未出片、未计费），重试时自动释放占款
+    for (const res of Object.values(s.reservations)) {
+      if (res.episodeKey!==w.episodeKey || res.status!=='uncertain' || !res.runId) continue;
+      const rec=this.runner.records.get(res.runId);
+      if (isConfirmedCloudFailed(rec)) {
+        res.status='released';
+        res.updatedAt=now();
+        s.batchSpentCreditsCents=Math.max(0,s.batchSpentCreditsCents-res.creditsCents);
+        w.spentCreditsCents=Math.max(0,w.spentCreditsCents-res.creditsCents);
+      }
+    }
     w.status='queued';
     w.lastError=w.waitingReason=undefined;
     w.retryAfter=undefined;
@@ -281,7 +294,8 @@ export class AutopilotManager {
 
   private videoRecord(id:string,w:Work,taskNo:string) {
     return [...this.runner.records.values()].find(r=>r.projectId===id && r.episodeKey===w.episodeKey &&
-      r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && (r.remoteTaskId || r.source==='autopilot' ||
+      r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && !isConfirmedCloudFailed(r) &&
+      (r.remoteTaskId || r.source==='autopilot' ||
         r.status==='running' || r.status==='interrupted' || r.status==='failed' || r.status==='cancelled'));
   }
 
@@ -290,15 +304,16 @@ export class AutopilotManager {
       !this.runner.active().some(r=>r.projectId===s.projectId && r.episodeKey===w.episodeKey && r.batchId!==s.batchId);
   }
 
-  private block(s:AutopilotState,w:Work,message:string,budget=false) {
+  private block(s:AutopilotState,w:Work,message:string,budget=false,stageLabel?:string) {
     this.invalidate(s,w);
     w.status=budget ? 'paused_budget' : 'paused_error';
+    if (stageLabel) w.currentStageLabel=stageLabel;
     w.waitingReason=w.lastError=message;
     w.updatedAt=now();
   }
 
-  private failure(s:AutopilotState,w:Work,key:string,message:string) {
-    if (w.retryMap[key]) return this.block(s,w,message);
+  private failure(s:AutopilotState,w:Work,key:string,message:string,stageLabel?:string) {
+    if (w.retryMap[key]) return this.block(s,w,message,false,stageLabel);
     w.retryMap[key]=1;
     w.retryAfter=Date.now()+1500;
     w.waitingReason='等待重试：'+message;
@@ -339,11 +354,32 @@ export class AutopilotManager {
   private reconcileVideo(s:AutopilotState,w:Work,r:AgentRunRecord) {
     const reservation=s.reservations[w.episodeKey+':video:'+r.happywanTaskNo];
     if (!reservation || (reservation.runId && reservation.runId!==r.runId)) return;
+    const taskTag = '任务 ' + r.happywanTaskNo;
+    const stageLabel = '生片 · 任务' + r.happywanTaskNo;
     reservation.remoteTaskId=r.remoteTaskId;
-    reservation.status=r.status==='completed' ? 'committed' : 'uncertain';
     reservation.updatedAt=now();
-    if (reservation.status==='uncertain' && runnable(w))
-      this.block(s,w,'视频提交结果待核对，已保留占款，请勿重复提交。'+(r.errorMessage ?? ''));
+    if (r.status==='completed') {
+      reservation.status='committed';
+      return;
+    }
+    if (isConfirmedCloudFailed(r)) {
+      if (reservation.status!=='released') {
+        reservation.status='released';
+        s.batchSpentCreditsCents=Math.max(0,s.batchSpentCreditsCents-reservation.creditsCents);
+        w.spentCreditsCents=Math.max(0,w.spentCreditsCents-reservation.creditsCents);
+      }
+      if (runnable(w)) {
+        const detail = errMsg(r.errorMessage || '云端任务已终止');
+        const msg = detail.includes(taskTag) || detail.includes('任务'+r.happywanTaskNo) ? detail : `${taskTag} ${detail}`;
+        this.block(s,w,msg,false,stageLabel);
+      }
+      return;
+    }
+    reservation.status='uncertain';
+    if (runnable(w)) {
+      const detail = r.errorMessage ? errMsg(r.errorMessage) : '';
+      this.block(s,w,`${taskTag} 视频提交结果待核对，已保留占款，请勿重复提交。${detail}`,false,stageLabel);
+    }
   }
 
   recovered(r:AgentRunRecord) {
@@ -553,7 +589,7 @@ export class AutopilotManager {
           w.currentStageLabel='已完成';
         }
       } catch (error) {
-        this.block(s,w,String(error));
+        this.block(s,w,errMsg(error));
       }
     }
     if (s.episodes.every(w=>w.status==='completed' || w.status==='skipped')) {
@@ -603,7 +639,7 @@ export class AutopilotManager {
         requireInput(Number.isSafeInteger(total) && Number.isSafeInteger(subtotal),'积分累计超出安全范围');
         if ((maxBatchCredits!==null && total>cents(maxBatchCredits)) ||
             (maxEpisodeCredits!==null && subtotal>cents(maxEpisodeCredits))) {
-          this.block(s,w,'任务 '+taskNo+' 超出'+(maxBatchCredits!==null && total>cents(maxBatchCredits) ? '整批' : '单集')+'积分上限',true);
+          this.block(s,w,'任务 '+taskNo+' 超出'+(maxBatchCredits!==null && total>cents(maxBatchCredits) ? '整批' : '单集')+'积分上限',true,'生片 · 任务'+taskNo);
           this.save(s);
           return;
         }
@@ -632,9 +668,12 @@ export class AutopilotManager {
       });
     } catch (error) {
       if (!current()) return;
-      if (s.reservations[key]?.status==='reserved') this.block(s,w,'视频提交待核对：'+String(error));
+      const reason = errMsg(error);
+      const tagged = reason.includes('任务 '+taskNo) || reason.includes('任务'+taskNo) ? reason : '任务 '+taskNo+'：'+reason;
+      const stageLabel = '生片 · 任务'+taskNo;
+      if (s.reservations[key]?.status==='reserved') this.block(s,w,'任务 '+taskNo+' 视频提交待核对：'+reason,false,stageLabel);
       else if (busy(error)) w.waitingReason='等待生片槽位或音色锁';
-      else this.failure(s,w,'video:'+taskNo,String(error));
+      else this.failure(s,w,'video:'+taskNo,tagged,stageLabel);
       this.save(s);
     } finally {
       if (this.preparing.get(token)===generation) this.preparing.delete(token);

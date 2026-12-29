@@ -701,3 +701,65 @@ it('已通过初验但排队等待登记时剧本又变更，锁内仍拒绝登�
   expect(runner.records.get(r.runId)?.errorMessage).toContain('上游文件或规格在任务执行期间已变更，已拒绝登记旧产物');
   expect(store.readState(id)[episodeKey].baselines?.[3]).toBeUndefined();
 });
+
+it('并行估价时任务 02 失败必须精准归因到任务 02，绝不误报成已启动的任务 03',async()=>{
+  ready(task('01')+'\n'+task('02')+'\n'+task('03'));
+  const {quote}=videos();
+  quote.mockImplementation(async (e:Episode,taskNo)=>{
+    if (taskNo==='02') {
+      return {
+        ready:false,confirmToken:undefined,seed:7,promptSha256:e.files[4].sha256,
+        summary:'无法取得预估积分（接口限流，请稍后重试）',taskNo,shotLabel:'镜02',resolution:'720p',
+        durationSec:4,missingAssets:[],scriptExists:true,apiKeyConfigured:true
+      };
+    }
+    return {
+      ready:true,estimatedCredits:1.23,confirmToken:'mock-'+taskNo,seed:7,promptSha256:e.files[4].sha256,
+      summary:'预估',taskNo,shotLabel:'镜'+taskNo,resolution:'720p',durationSec:4,missingAssets:[],scriptExists:true,apiKeyConfigured:true
+    };
+  });
+  const s=start();
+  await tick(5000);
+  expect(s.episodes[0].status).toBe('paused_error');
+  expect(s.episodes[0].currentStageLabel).toBe('生片 · 任务02');
+  expect(s.episodes[0].lastError).toContain('任务 02');
+  expect(s.episodes[0].lastError).not.toContain('Error:');
+});
+
+it('云端明确返回审核失败（remoteTerminalStatus=failed）时释放占款、透出真实原因并允许重试',async()=>{
+  ready();
+  const {submit}=videos();
+  let attempt=0;
+  submit.mockImplementation(async (_e,_job,r)=>{
+    attempt++;
+    r.remoteTaskId='remote-'+attempt;
+    if (attempt===1) {
+      r.remoteTerminalStatus='failed';
+      r.remoteErrorCode='seedance_output_video_copyright_rejected';
+      throw new Error('平台版权审核未通过：生成的视频可能涉及版权限制，未通过审核');
+    }
+    return new Promise(()=>{});
+  });
+  const s=start();
+  await tick(5000);
+  expect(s.episodes[0].status).toBe('paused_error');
+  expect(s.episodes[0].currentStageLabel).toBe('生片 · 任务01');
+  expect(s.episodes[0].lastError).toContain('任务 01');
+  expect(s.episodes[0].lastError).toContain('版权');
+  expect(s.reservations['S01E01:video:01'].status).toBe('released');
+  expect(s.batchSpentCreditsCents).toBe(0);
+  expect(s.episodes[0].spentCreditsCents).toBe(0);
+  manager.retryEpisode(id,episodeKey);
+  await tick(200);
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(s.reservations['S01E01:video:01'].status).toBe('reserved');
+});
+
+it('voiceLabel 精准提取方括号内定音标签，不把整行标题泄漏到 MP4 文件名',()=>{
+  ready([
+    '### 任务 91｜对应镜号：[音色定音·玄光老住持]（480P 无背景音纯干声定音 · 不计入正片时长）',
+    '时长 6 秒 分辨率 480P 音轨 开启','- @图片1：桥.png','~~~text',
+    '【概要】','【参考素材绑定】@图片1','【整体设定】3D非真人，无背景音','【分镜设计】朗读','~~~'
+  ].join('\n').replaceAll('~~~',String.fromCharCode(96).repeat(3)));
+  expect(hw.voiceLabel(ep(),'91')).toBe('音色定音·玄光老住持');
+});
