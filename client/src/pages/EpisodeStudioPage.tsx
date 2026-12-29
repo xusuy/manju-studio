@@ -100,6 +100,7 @@ export const EpisodeStudioPage: React.FC = () => {
   const [epMenuOnlyRunning, setEpMenuOnlyRunning] = useState(false);
   const [epMenuFocusIdx, setEpMenuFocusIdx] = useState(0);
   const epSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const epListScrollRef = useRef<HTMLDivElement | null>(null);
   const [projectRunningRuns, setProjectRunningRuns] = useState<AgentRunRecord[]>([]);
   const [mappingPreview, setMappingPreview] = useState<{ taskNo: string; shotNos: string[] } | null>(null);
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
@@ -1645,13 +1646,18 @@ export const EpisodeStudioPage: React.FC = () => {
     [project]
   );
 
-  // Sync switcher active season & auto-focus search input whenever menu opens
+  // Sync switcher active season, auto-focus search input, and scroll to latest episode on open
   useEffect(() => {
     if (epMenuOpen) {
       setEpMenuSeasonId(seasonId ?? project?.seasons[0]?.seasonId ?? '');
       setEpMenuFocusIdx(0);
-      const t = window.setTimeout(() => epSearchInputRef.current?.focus(), 30);
-      return () => window.clearTimeout(t);
+      const raf = window.requestAnimationFrame(() => {
+        if (epListScrollRef.current) {
+          epListScrollRef.current.scrollTop = epListScrollRef.current.scrollHeight;
+        }
+        epSearchInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(raf);
     } else {
       setEpMenuQuery('');
       setEpMenuOnlyRunning(false);
@@ -1659,9 +1665,30 @@ export const EpisodeStudioPage: React.FC = () => {
     }
   }, [epMenuOpen, seasonId, project?.seasons]);
 
+  // Keep scroll position aligned: top when searching, bottom (latest episode) when browsing a season
   useEffect(() => {
     setEpMenuFocusIdx(0);
-  }, [epMenuQuery, epMenuSeasonId, epMenuOnlyRunning]);
+    if (!epMenuOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = epListScrollRef.current;
+      if (!el) return;
+      if (epMenuQuery.trim() || epMenuOnlyRunning) {
+        el.scrollTop = 0;
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [epMenuOpen, epMenuQuery, epMenuSeasonId, epMenuOnlyRunning]);
+
+  // Keep focused keyboard search item scrolled into view
+  useEffect(() => {
+    if (!epMenuOpen || !epMenuQuery.trim()) return;
+    const target = epListScrollRef.current?.querySelector<HTMLElement>(
+      `[data-ep-idx="${epMenuFocusIdx}"]`
+    );
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [epMenuOpen, epMenuQuery, epMenuFocusIdx]);
 
   // Close episode menu on Escape (if search input has text, clear first)
   useEffect(() => {
@@ -1933,7 +1960,7 @@ export const EpisodeStudioPage: React.FC = () => {
               return (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                  <div className="animate-cinema-in absolute left-0 top-10 z-50 w-[min(92vw,540px)] overflow-hidden rounded-2xl border border-white/[0.14] bg-[#0e1017]/95 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.92)] backdrop-blur-2xl">
+                  <div className="animate-cinema-in absolute left-0 top-10 z-50 w-[min(90vw,360px)] overflow-hidden rounded-xl border border-white/[0.14] bg-[#0e1017]/95 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.92)] backdrop-blur-2xl">
                     {/* Subtle warm top rim */}
                     <div
                       className="pointer-events-none absolute inset-x-0 top-0 h-px"
@@ -1944,8 +1971,8 @@ export const EpisodeStudioPage: React.FC = () => {
                     />
 
                     {/* Top Header: Season Tabs / Title + Running Filter + Always-On Quick Search */}
-                    <div className="space-y-2.5 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-2 border-b border-white/[0.08] bg-white/[0.02] px-3 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
                         {hasMultipleSeasons ? (
                           <div className="flex flex-wrap items-center gap-1">
                             {allSeasons.map((s) => {
@@ -1962,7 +1989,7 @@ export const EpisodeStudioPage: React.FC = () => {
                                     setEpMenuQuery('');
                                   }}
                                   className={cn(
-                                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition',
+                                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition',
                                     active
                                       ? 'border-[#e2b354]/50 bg-[#e2b354]/15 text-[#fff0c2]'
                                       : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white'
@@ -1970,22 +1997,22 @@ export const EpisodeStudioPage: React.FC = () => {
                                 >
                                   <span>第 {pad2(s.seasonNumber)} 季</span>
                                   {hasRunning && (
-                                    <Loader2 className="h-3 w-3 animate-spin text-[#e2b354]" />
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin text-[#e2b354]" />
                                   )}
                                 </button>
                               );
                             })}
                           </div>
                         ) : (
-                          <div className="flex min-w-0 items-center gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
                             <span className="truncate font-display text-xs font-semibold tracking-[0.03em] text-zinc-100">
                               {activeMenuSeason
                                 ? `第 ${pad2(activeMenuSeason.seasonNumber)} 季 · ${activeMenuSeason.title}`
                                 : '选择剧集'}
                             </span>
-                            <span className="shrink-0 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] tabular-nums text-zinc-400">
+                            <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
                               {isSearching
-                                ? `${visibleEntries.length}/${seasonEpisodes.length} 集`
+                                ? `${visibleEntries.length}/${seasonEpisodes.length}`
                                 : `共 ${seasonEpisodes.length} 集`}
                             </span>
                           </div>
@@ -1997,20 +2024,20 @@ export const EpisodeStudioPage: React.FC = () => {
                               type="button"
                               onClick={() => setEpMenuOnlyRunning((v) => !v)}
                               className={cn(
-                                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium transition',
+                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition',
                                 epMenuOnlyRunning
                                   ? 'border-[#e2b354]/60 bg-[#e2b354]/20 text-[#fff0c2]'
                                   : 'border-[#e2b354]/30 bg-[#e2b354]/10 text-[#edd08a] hover:bg-[#e2b354]/20'
                               )}
                             >
-                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
                               <span>运行中 {filterRunningCount}</span>
                             </button>
                           )}
                           {hasMultipleSeasons && (
                             <span className="font-mono text-[11px] tabular-nums text-zinc-400">
                               {isCrossSeasonSearch
-                                ? `全剧匹配 ${visibleEntries.length} 集`
+                                ? `匹配 ${visibleEntries.length}`
                                 : `${seasonEpisodes.length} 集`}
                             </span>
                           )}
@@ -2018,7 +2045,7 @@ export const EpisodeStudioPage: React.FC = () => {
                       </div>
 
                       <div className="relative">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
                         <input
                           ref={epSearchInputRef}
                           type="text"
@@ -2043,13 +2070,13 @@ export const EpisodeStudioPage: React.FC = () => {
                               if (target) handleSwitchEpisode(target.seasonId, target.ep.episodeId);
                             }
                           }}
-                          placeholder="快速检索：输入集号（如 4）、标题关键词或状态（如 运行中）…"
-                          className="w-full rounded-xl border border-white/[0.12] bg-black/45 py-2 pl-9 pr-20 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-[#e2b354]/60 focus:bg-black/60"
+                          placeholder="快速检索集号、标题或状态…"
+                          className="w-full rounded-lg border border-white/[0.12] bg-black/45 py-1.5 pl-8 pr-16 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-[#e2b354]/60 focus:bg-black/60"
                         />
-                        <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+                        <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
                           {isSearching && visibleEntries.length > 0 && (
-                            <span className="hidden rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
-                              回车直达
+                            <span className="rounded border border-white/[0.1] bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+                              回车
                             </span>
                           )}
                           {epMenuQuery && (
@@ -2059,7 +2086,7 @@ export const EpisodeStudioPage: React.FC = () => {
                                 setEpMenuQuery('');
                                 epSearchInputRef.current?.focus();
                               }}
-                              className="rounded-md p-0.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-200"
+                              className="rounded p-0.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-200"
                               aria-label="清空搜索"
                             >
                               <X className="h-3.5 w-3.5" />
@@ -2069,14 +2096,17 @@ export const EpisodeStudioPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Multi-Episode Clean 2-Column Card Grid */}
-                    <div className="max-h-[56vh] overflow-y-auto p-2.5 scrollbar-thin">
+                    {/* Fixed-Height Single-Column Dropdown List (defaults scrolled to latest episode) */}
+                    <div
+                      ref={epListScrollRef}
+                      className="h-[280px] overflow-y-auto p-1.5 scrollbar-thin"
+                    >
                       {visibleEntries.length === 0 ? (
-                        <div className="py-8 text-center text-xs text-zinc-400">
+                        <div className="flex h-full items-center justify-center text-xs text-zinc-400">
                           {epMenuOnlyRunning ? '当前范围内暂无运行中的任务' : '未找到匹配的剧集'}
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1">
                           {visibleEntries.map((item, idx) => {
                             const { seasonId: sId, seasonNumber: sNum, ep } = item;
                             const epNumLabel = `第 ${pad2(ep.episodeNumber)} 集`;
@@ -2085,14 +2115,14 @@ export const EpisodeStudioPage: React.FC = () => {
                                 ? ep.title
                                 : '未命名剧集';
                             const isCurrent = sId === seasonId && ep.episodeId === episodeId;
+                            const isLatestInSeason =
+                              !isSearching &&
+                              !epMenuOnlyRunning &&
+                              idx === visibleEntries.length - 1;
                             const isKeyboardActive = isSearching && idx === clampedFocusIdx;
                             const epRuns = runningByEpisodeKey.get(ep.episodeKey) ?? [];
                             const isRunning = epRuns.length > 0;
                             const isDone = ep.totalSteps > 0 && ep.completedSteps >= ep.totalSteps;
-                            const progressPct =
-                              ep.totalSteps > 0
-                                ? Math.min(100, Math.round((ep.completedSteps / ep.totalSteps) * 100))
-                                : 0;
                             const runSummary = isRunning
                               ? `运行中：${epRuns.map(describeRunBrief).join('、')}`
                               : `${epNumLabel} · ${cleanTitle}`;
@@ -2100,6 +2130,7 @@ export const EpisodeStudioPage: React.FC = () => {
                             return (
                               <button
                                 key={`${sId}-${ep.episodeId}`}
+                                data-ep-idx={idx}
                                 type="button"
                                 title={runSummary}
                                 onMouseEnter={() => {
@@ -2107,75 +2138,62 @@ export const EpisodeStudioPage: React.FC = () => {
                                 }}
                                 onClick={() => handleSwitchEpisode(sId, ep.episodeId)}
                                 className={cn(
-                                  'group relative flex flex-col gap-1.5 overflow-hidden rounded-xl border px-3 py-2.5 text-left transition duration-150',
+                                  'group flex w-full items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-left transition duration-150',
                                   isCurrent
-                                    ? 'border-[#e2b354]/55 bg-[#e2b354]/[0.12] shadow-[0_8px_24px_-14px_rgba(226,179,84,0.65)]'
+                                    ? 'border-[#e2b354]/45 bg-[#e2b354]/[0.14] text-white'
                                     : isRunning
-                                    ? 'border-[#e2b354]/35 bg-[#e2b354]/[0.05] hover:border-[#e2b354]/55 hover:bg-[#e2b354]/[0.1]'
-                                    : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.06]',
+                                    ? 'border-[#e2b354]/25 bg-[#e2b354]/[0.05] text-zinc-100 hover:border-[#e2b354]/45 hover:bg-[#e2b354]/[0.1]'
+                                    : 'border-transparent bg-transparent text-zinc-200 hover:border-white/[0.08] hover:bg-white/[0.06]',
                                   isKeyboardActive &&
-                                    'ring-1 ring-[#e2b354]/70 border-[#e2b354]/60 bg-[#e2b354]/[0.1]'
+                                    'border-[#e2b354]/60 bg-[#e2b354]/[0.12] ring-1 ring-[#e2b354]/50'
                                 )}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-1.5">
-                                    {isCrossSeasonSearch && (
-                                      <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
-                                        第{pad2(sNum)}季
-                                      </span>
-                                    )}
-                                    <span
-                                      className={cn(
-                                        'inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
-                                        isCurrent
-                                          ? 'bg-[#e2b354]/25 text-[#fff0c2]'
-                                          : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white'
-                                      )}
-                                    >
-                                      {epNumLabel}
-                                    </span>
-                                  </div>
-
-                                  {isRunning ? (
-                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/45 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#f6dfa2]">
-                                      <Loader2 className="h-3 w-3 animate-spin text-[#e2b354]" />
-                                      <span>{epRuns.length > 1 ? `×${epRuns.length}` : '运行中'}</span>
-                                    </span>
-                                  ) : isDone ? (
-                                    <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-medium text-[#6ee7b7]">
-                                      <Check className="h-3 w-3" />
-                                      已完成
-                                    </span>
-                                  ) : (
-                                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
-                                      {ep.completedSteps}/{ep.totalSteps}
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  {isCrossSeasonSearch && (
+                                    <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
+                                      第{pad2(sNum)}季
                                     </span>
                                   )}
-                                </div>
-
-                                <div
-                                  className={cn(
-                                    'truncate text-xs font-medium',
-                                    isCurrent ? 'text-white' : 'text-zinc-200 group-hover:text-white'
-                                  )}
-                                >
-                                  {cleanTitle}
-                                </div>
-
-                                {/* Minimal 2px progress hairline */}
-                                <div className="mt-0.5 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.07]">
-                                  <div
+                                  <span
                                     className={cn(
-                                      'h-full rounded-full transition-all duration-300',
-                                      isRunning
-                                        ? 'bg-gradient-to-r from-[#e2b354] to-[#f6dfa2]'
-                                        : isDone
-                                        ? 'bg-[#34d399]'
-                                        : 'bg-white/35'
+                                      'shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                                      isCurrent
+                                        ? 'bg-[#e2b354]/25 text-[#fff0c2]'
+                                        : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white'
                                     )}
-                                    style={{ width: `${Math.max(progressPct, isRunning ? 18 : 0)}%` }}
-                                  />
+                                  >
+                                    {epNumLabel}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'min-w-0 truncate text-xs font-medium',
+                                      isCurrent ? 'text-white' : 'text-zinc-200 group-hover:text-white'
+                                    )}
+                                  >
+                                    {cleanTitle}
+                                  </span>
+                                  {isLatestInSeason && (
+                                    <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 text-[10px] text-zinc-400">
+                                      最新
+                                    </span>
+                                  )}
                                 </div>
+
+                                {isRunning ? (
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/45 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#f6dfa2]">
+                                    <Loader2 className="h-3 w-3 animate-spin text-[#e2b354]" />
+                                    <span>{epRuns.length > 1 ? `×${epRuns.length}` : '运行中'}</span>
+                                  </span>
+                                ) : isDone ? (
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-medium text-[#6ee7b7]">
+                                    <Check className="h-3 w-3" />
+                                    {ep.completedSteps}/{ep.totalSteps}
+                                  </span>
+                                ) : (
+                                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
+                                    {ep.completedSteps}/{ep.totalSteps}
+                                  </span>
+                                )}
                               </button>
                             );
                           })}
@@ -2184,7 +2202,7 @@ export const EpisodeStudioPage: React.FC = () => {
                     </div>
 
                     {/* Compact Dual-Action Footer */}
-                    <div className="flex items-center gap-2 border-t border-white/[0.08] bg-white/[0.02] p-2.5">
+                    <div className="flex items-center gap-2 border-t border-white/[0.08] bg-white/[0.02] p-2">
                       <button
                         type="button"
                         onClick={() => {
