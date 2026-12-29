@@ -689,7 +689,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting || !capsReady || !selectedStartEp}
+              disabled={submitting || !capsReady || (!isAutoNextSelected && !selectedStartEp)}
               className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D388] to-[#38BDF8] px-6 py-2 text-xs font-semibold text-[#060608] shadow-[0_10px_28px_-10px_rgba(56,189,248,0.65)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
