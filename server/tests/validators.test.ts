@@ -91,6 +91,7 @@ it('高频微表情复读、全息 UI 超 22 字及画面 AI 水印触发告警�
     '## 二、正文',
     '00:00—01:08',
     '△ 她冷眸一眯，随后再次冷眸一眯。',
+    '△ 陈长生拧开保温杯吹热气，随后又端着保温杯轻呷热茶。',
     '**【花字/全息投影】**：`这是一张超过二十二个汉字非常冗长且手机端根本看不完的全息账单说明卡片`',
     '**【合规标识】**：`本内容由AI辅助生成`',
     '**甲**（说）：“' + '字'.repeat(180) + '”',
@@ -98,6 +99,7 @@ it('高频微表情复读、全息 UI 超 22 字及画面 AI 水印触发告警�
   const report = validateScript(body, 70, 'ensemble');
   expect(report.passed).toBe(true);
   expect(report.issues.map(i => i.rule)).toEqual(expect.arrayContaining(['MICRO_REPEAT', 'UI_OVERLOAD', 'AI_WATERMARK']));
+  expect(report.issues.some(i => i.rule === 'MICRO_REPEAT' && i.message.includes('保温杯/喝茶动作'))).toBe(true);
 });
 
 it('审核结论不从正文推断，拒绝多条相互冲突的结论',()=>{

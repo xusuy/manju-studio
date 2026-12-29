@@ -11,6 +11,7 @@ const microPatterns: [string, RegExp][] = [
   ['眼角轻抽', /眼角(?:微不可察地|克制地|剧烈地|轻轻)?(?:轻抽|微抽)/g],
   ['眼神瞬间失焦', /眼神(?:瞬间)?失焦|瞳孔(?:明显|彻底)?失焦/g],
   ['一寸寸缓转头', /一寸寸(?:缓|慢|缓慢)转头/g],
+  ['保温杯/喝茶动作', /(?:端着|捧着|拎着|拿着|拧开|旋紧|拧紧|放下|搁上)[^，。；\n]{0,10}(?:保温杯|茶杯)|(?:喝茶|轻呷|啜了一口|抿了一口|吹热气)[^，。；\n]{0,6}(?:茶|保温杯|水)?/g],
 ];
 const range = /(\d+):(\d+(?:\.\d+)?)\s*[-—–~至]\s*(\d+):(\d+(?:\.\d+)?)/;
 export const countChars = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
@@ -129,7 +130,14 @@ export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMod
     issues.push({severity:'warn',rule:'ACTION_DENSITY',message:'请在连续台词间穿插 △ 3D 动作或微表情，避免站桩广播剧'});
   for (const [label, count] of microCounts) {
     if (count > 1) {
-      issues.push({severity:'warn', rule:'MICRO_REPEAT', message:`高频微表情「${label}」本集重复出现 ${count} 次（新规每集最多 1 次），建议改用 3D 肢体反差动作`});
+      issues.push({
+        severity: 'warn',
+        rule: 'MICRO_REPEAT',
+        message:
+          label === '保温杯/喝茶动作'
+            ? `招牌动作「${label}」本集重复出现 ${count} 次（新规须间隔 2–3 集最多 1 次、单集最多 1 处），建议改用空手/揣袖/翻账本/轻敲桌面等轮换动作`
+            : `高频微表情「${label}」本集重复出现 ${count} 次（新规每集最多 1 次），建议改用 3D 肢体反差动作`,
+      });
     }
   }
   return {passed:!issues.some(i => i.severity === 'error'), spec, rhythmMode, totalChars, totalDurationSec,
