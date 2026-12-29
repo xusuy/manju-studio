@@ -194,6 +194,15 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
         !/非真人|非2D/.test(prompt) || !/保留|保持|维持|锁定|锁死|延续/.test(prompt) ||
         (/合法实体文字|「欠」字|「限高」|「天道查封」/.test(blockForLegalText) && !/保留[^。；\n]*(?:欠|限高|天道查封)/.test(prompt)))
       fail(8,prefix+'检查正向画风、排除与实体文字保护');
+    const hasCrowd = /(?:十万|群像|人群|围观|群众|群演|路人们|众魔修|魔修们|弟子们|街坊|众人|食客|百姓|大批|一众|满街|修士们|(?:玄黑|黑衣).{0,4}魔修)/.test(design);
+    const hasAntiClone = /(?:面容各异|长相各异|五官.{0,6}各异|各不相同|严禁复制|同脸|撞脸|防克隆|不同年龄|形态各异)/.test(prompt);
+    if (hasCrowd && !hasAntiClone) {
+      if (gates[7].status === 'pass') {
+        gates[7].status = 'warn';
+        gates[7].summary = '含多人群像建议补齐防克隆脸约束';
+      }
+      gates[7].details.push(prefix+'含多人群像，建议在【整体设定】补充「群演面容/年龄/体型/发型各不相同，严禁复制同一张脸或与主角撞脸」并细化前排差异');
+    }
   }
   const mainTasks = tasks.filter(t => !t.isSkip && !voiceSeedTaskNos.has(t.taskNo));
   const taskCount = mainTasks.length;

@@ -273,3 +273,21 @@ it('G8 排除成对校验：否定备注「无「限高」字贴」不误报，�
   const rFail = validateHappywan(missingProtectTask, assets, lines, [], []);
   expect(rFail.gates[7].status).toBe('fail');
 });
+
+it('G8 多人群像缺少防克隆脸约束时提示 warn，写明面容各异与严禁复制同脸后通过 pass',()=>{
+  const assets = [{id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,ext:'.png'}];
+  const crowdNoRule = '### 任务 01｜对应镜号：[镜01]\n自定义时长 6 秒 分辨率 720P 音轨 关闭\n- @图片1：场景01.png\n' +
+    '```text\n【概要】\n魔修群像仰望夜空。\n【参考素材绑定】\n@图片1 场景\n【整体设定】\n3D国漫次世代CG风格，保持冷峻夜色，非真人摄影，非2D手绘。无对白字幕与水印。\n【分镜设计】\n俯拍广场，玄黑长袍的十万魔修齐刷刷仰望夜空。\n```';
+  const rWarn = validateHappywan(crowdNoRule, assets, [], [], []);
+  expect(rWarn.passed).toBe(true);
+  expect(rWarn.gates[7].status).toBe('warn');
+  expect(rWarn.gates[7].details.join('')).toContain('严禁复制同一张脸');
+
+  const crowdWithRule = crowdNoRule.replace(
+    '保持冷峻夜色',
+    '保持冷峻夜色，同框群演五官脸型、年龄体型与发型各不相同，严禁复制粘贴同一张脸或与主角撞脸'
+  );
+  const rPass = validateHappywan(crowdWithRule, assets, [], [], []);
+  expect(rPass.passed).toBe(true);
+  expect(rPass.gates[7].status).toBe('pass');
+});
