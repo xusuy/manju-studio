@@ -250,8 +250,14 @@ export class AutopilotManager {
     w.retryAfter=undefined;
     w.retryMap={};
     w.updatedAt=now();
+    const shouldResume = s.status==='paused' && Boolean(s.config && s.batchId) && this.checkCapabilities(id).ready;
+    if (shouldResume) {
+      s.status='running';
+      s.pauseReason=undefined;
+    }
     this.save(s);
-    this.scheduleTick(id);
+    if (shouldResume) this.syncLimits();
+    else this.scheduleTick(id);
     return s;
   }
 
