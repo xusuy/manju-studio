@@ -221,6 +221,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     if (reducedMotion) setScrollLocked(true);
   }, [reducedMotion]);
 
+  // Stable signature that changes whenever tasks start/finish/fail or autopilot state updates
+  const snapshotSyncKey = useMemo(() => {
+    if (!snapshot) return '';
+    const activeSig = snapshot.activeTasks.map((t) => `${t.id}:${t.status}`).join(',');
+    const recentSig = snapshot.recentEvents.map((t) => `${t.id}:${t.status}`).join(',');
+    return `${snapshot.autopilot.status}|${snapshot.autopilot.updatedAt}|${activeSig}|${recentSig}`;
+  }, [snapshot]);
+
   // Fetch latest 12 historical records + project runs for per-episode duration calculation
   useEffect(() => {
     if (!projectId) return;
@@ -244,7 +252,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [projectId, snapshot?.recentEvents.length, snapshot?.activeTasks.length]);
+  }, [projectId, snapshotSyncKey]);
 
   // Smooth auto vertical scroll inside the live flight board (pauses immediately on hover/wheel/touch)
   useEffect(() => {
@@ -281,10 +289,10 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   }, [tab, scrollLocked, reducedMotion]);
 
   const loadHistory = useCallback(
-    async (append = false, cursor?: string | null) => {
+    async (append = false, cursor?: string | null, silent = false) => {
       if (!projectId) return;
       if (append) setHistoryLoadingMore(true);
-      else setHistoryLoading(true);
+      else if (!silent) setHistoryLoading(true);
       try {
         const page = await api.listAutopilotHistory(projectId, {
           seasonId: seasonId || undefined,
@@ -302,11 +310,13 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
           return page;
         });
       } catch (err) {
-        pushToast({
-          tone: 'error',
-          title: '加载历史任务失败',
-          description: err instanceof Error ? err.message : '请稍后重试',
-        });
+        if (!silent) {
+          pushToast({
+            tone: 'error',
+            title: '加载历史任务失败',
+            description: err instanceof Error ? err.message : '请稍后重试',
+          });
+        }
       } finally {
         setHistoryLoading(false);
         setHistoryLoadingMore(false);
@@ -318,10 +328,16 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   useEffect(() => {
     if (tab !== 'history') return;
     const timer = window.setTimeout(() => {
-      void loadHistory(false, null);
+      void loadHistory(false, null, false);
     }, 150);
     return () => window.clearTimeout(timer);
   }, [tab, loadHistory]);
+
+  // Silent live refresh for History tab whenever tasks start/finish while viewing History
+  useEffect(() => {
+    if (tab !== 'history' || !snapshotSyncKey) return;
+    void loadHistory(false, null, true);
+  }, [tab, snapshotSyncKey, loadHistory]);
 
   const navigateToTask = (item: MissionControlTaskItem) => {
     const base = episodeRoute(projectId, item.seasonId, item.episodeId);

@@ -351,82 +351,129 @@ export const SeriesHomePage: React.FC = () => {
     };
   }, [projectId, selectedSeasonId]);
 
-  // Subscribe to Autopilot Mission Control SSE stream with fallback polling
+  // Subscribe to Autopilot Mission Control SSE stream with auto-reconnect + continuous visibility-aware safety sync
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
     seenRecentIdsRef.current.clear();
     snapshotInitializedRef.current = false;
+    let lastSseAt = 0;
+    let lastProjectRefreshAt = 0;
+    let prevActiveKey = '';
+    let prevAutopilotUpdatedAt = '';
+    let prevAutopilotStatus = '';
 
-    const applySnapshot = (snap: MissionControlSnapshot) => {
+    const refreshProjectDetail = () => {
+      const now = Date.now();
+      if (now - lastProjectRefreshAt < 2500) return;
+      lastProjectRefreshAt = now;
+      void api
+        .getProject(projectId)
+        .then((detail) => {
+          if (!cancelled) setProject(detail);
+        })
+        .catch(() => {
+          // ignore transient refresh errors
+        });
+    };
+
+    const applySnapshot = (snap: MissionControlSnapshot, fromSse = false) => {
       if (cancelled) return;
+      if (fromSse) lastSseAt = Date.now();
       setMissionSnapshot(snap);
 
+      const activeKey = snap.activeTasks.map((t) => t.id).sort().join(',');
+      const updatedAt = snap.autopilot.updatedAt ?? '';
+      const status = snap.autopilot.status ?? '';
       const newlyCompleted = snap.recentEvents.filter(
         (ev) => !seenRecentIdsRef.current.has(ev.id)
       );
-      if (snapshotInitializedRef.current && newlyCompleted.length > 0) {
+
+      if (snapshotInitializedRef.current) {
         let shouldRefreshProject = false;
         for (const ev of newlyCompleted) {
           episodeCacheRef.current.delete(`${projectId}:${ev.seasonId}:${ev.episodeId}`);
-          if (ev.status === 'completed') shouldRefreshProject = true;
+          if (ev.status === 'completed' || ev.status === 'failed') shouldRefreshProject = true;
+        }
+        if (
+          activeKey !== prevActiveKey ||
+          updatedAt !== prevAutopilotUpdatedAt ||
+          status !== prevAutopilotStatus
+        ) {
+          shouldRefreshProject = true;
         }
         if (shouldRefreshProject) {
-          void api
-            .getProject(projectId)
-            .then((detail) => {
-              if (!cancelled) setProject(detail);
-            })
-            .catch(() => {
-              // ignore transient refresh errors
-            });
+          refreshProjectDetail();
         }
       }
+      prevActiveKey = activeKey;
+      prevAutopilotUpdatedAt = updatedAt;
+      prevAutopilotStatus = status;
       for (const ev of snap.recentEvents) {
         seenRecentIdsRef.current.add(ev.id);
       }
       snapshotInitializedRef.current = true;
     };
 
-    void api
-      .getAutopilotSnapshot(projectId)
-      .then(applySnapshot)
-      .catch(() => {
-        // SSE or fallback poll will recover
-      });
-
-    let fallbackTimer: number | null = null;
-    const ensurePolling = () => {
-      if (fallbackTimer !== null) return;
-      fallbackTimer = window.setInterval(() => {
-        void api
-          .getAutopilotSnapshot(projectId)
-          .then(applySnapshot)
-          .catch(() => {
-            // keep retrying silently
-          });
-      }, 6000);
+    const pullSnapshot = () => {
+      void api
+        .getAutopilotSnapshot(projectId)
+        .then((snap) => applySnapshot(snap, false))
+        .catch(() => {
+          // silent retry on next tick
+        });
     };
 
-    const unsub = subscribeAutopilotStream(projectId, {
-      onSnapshot: (snap) => {
-        if (fallbackTimer !== null) {
-          window.clearInterval(fallbackTimer);
-          fallbackTimer = null;
+    pullSnapshot();
+
+    let unsub: (() => void) | null = null;
+    const connectSse = () => {
+      unsub?.();
+      unsub = subscribeAutopilotStream(projectId, {
+        onSnapshot: (snap) => applySnapshot(snap, true),
+        onError: () => {
+          // Immediately pull fresh snapshot when SSE disconnects (e.g. backend reload / proxy drop)
+          pullSnapshot();
+        },
+      });
+    };
+    connectSse();
+
+    // Safety sync every 3s when SSE hasn't delivered recently (guards against silent Vite proxy / half-open SSE drops)
+    let silentTicks = 0;
+    const syncTimer = window.setInterval(() => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const silenceMs = Date.now() - lastSseAt;
+      if (silenceMs > 2500) {
+        pullSnapshot();
+        silentTicks += 1;
+        // Re-establish EventSource if proxy silently dropped the stream for > 18s
+        if (silentTicks >= 6) {
+          silentTicks = 0;
+          connectSse();
         }
-        applySnapshot(snap);
-      },
-      onError: () => {
-        ensurePolling();
-      },
-    });
+      } else {
+        silentTicks = 0;
+      }
+    }, 3000);
+
+    const handleWake = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      pullSnapshot();
+      refreshProjectDetail();
+      if (Date.now() - lastSseAt > 10000) connectSse();
+    };
+    window.addEventListener('focus', handleWake);
+    document.addEventListener('visibilitychange', handleWake);
 
     return () => {
       cancelled = true;
-      unsub();
-      if (fallbackTimer !== null) {
-        window.clearInterval(fallbackTimer);
-      }
+      unsub?.();
+      window.clearInterval(syncTimer);
+      window.removeEventListener('focus', handleWake);
+      document.removeEventListener('visibilitychange', handleWake);
     };
   }, [projectId]);
 
