@@ -199,8 +199,7 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
   const child = spawn(cmd.file,cmd.args,{cwd:ep.root,env:environment(),shell:false,windowsHide:true,
     windowsVerbatimArguments:cmd.verbatim,detached:!windows});
   let stopped = false;
-  const terminate = () => {
-    stopped = true;
+  const cleanupProcess = () => {
     try { child.stdin.end(); } catch { /* ignore */ }
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
     if (windows) {
@@ -208,6 +207,10 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
     } else {
       try { process.kill(-child.pid,'SIGKILL'); } catch { /* ignore */ }
     }
+  };
+  const terminate = () => {
+    stopped = true;
+    cleanupProcess();
   };
   let rpcId = 0;
   const pending = new Map<number,{resolve:(v:Record<string,unknown>)=>void;reject:(e:Error)=>void}>();
@@ -317,7 +320,7 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
     } finally {
       clearTimeout(timer);
       rl.close();
-      terminate();
+      cleanupProcess();
     }
     onValidating();
     const after = snapshot(ep.root);
