@@ -170,7 +170,6 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       : null
   );
   const [assetsManuallyEdited, setAssetsManuallyEdited] = useState<boolean>(false);
-  const [showExtraTaskAssets, setShowExtraTaskAssets] = useState<boolean>(false);
 
   const [buildingDraft, setBuildingDraft] = useState(false);
   const [polishing, setPolishing] = useState(false);
@@ -206,7 +205,6 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         : null
     );
     setAssetsManuallyEdited(false);
-    setShowExtraTaskAssets(false);
     setEstimate(null);
     setGenStartedAt(existingPickup?.status === 'running' ? Date.parse(existingPickup.updatedAt) || Date.now() : null);
   }, [open, existingPickup, defaultRange]);
@@ -355,24 +353,10 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       ),
     [availableImages, shotPresetSet, effectiveSelectedSet]
   );
-  const extraImages = useMemo(
-    () =>
-      availableImages.filter(
-        (a) => !shotPresetSet.has(a.fileName) && !effectiveSelectedSet.has(a.fileName)
-      ),
-    [availableImages, shotPresetSet, effectiveSelectedSet]
-  );
   const primaryAudios = useMemo(
     () =>
       availableAudios.filter(
         (a) => shotPresetSet.has(a.fileName) || effectiveSelectedSet.has(a.fileName)
-      ),
-    [availableAudios, shotPresetSet, effectiveSelectedSet]
-  );
-  const extraAudios = useMemo(
-    () =>
-      availableAudios.filter(
-        (a) => !shotPresetSet.has(a.fileName) && !effectiveSelectedSet.has(a.fileName)
       ),
     [availableAudios, shotPresetSet, effectiveSelectedSet]
   );
@@ -494,20 +478,6 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     const exists = base.includes(fileName);
     const next = exists ? base.filter((n) => n !== fileName) : [...base, fileName];
     setSelectedAssetNames(next);
-    setAssetsManuallyEdited(true);
-  };
-
-  const applyImageSelection = (nextImages: string[]) => {
-    const base = selectedAssetNames ?? effectiveSelectedAssetNames;
-    const keptAudios = base.filter((name) => availableAudios.some((a) => a.fileName === name));
-    setSelectedAssetNames([...nextImages, ...keptAudios]);
-    setAssetsManuallyEdited(true);
-  };
-
-  const applyAudioSelection = (nextAudios: string[]) => {
-    const base = selectedAssetNames ?? effectiveSelectedAssetNames;
-    const keptImages = base.filter((name) => availableImages.some((a) => a.fileName === name));
-    setSelectedAssetNames([...keptImages, ...nextAudios]);
     setAssetsManuallyEdited(true);
   };
 
@@ -1070,9 +1040,9 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
               </div>
             </div>
 
-            {/* Interactive Reference Images & Audio Picker (Loaded from Shot Preset First) */}
-            {(availableImages.length > 0 || availableAudios.length > 0) && (
-              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0d13] p-3.5">
+            {/* Shot Preset Reference Images & Audios (Clean, Direct Toggle) */}
+            {(primaryImages.length > 0 || primaryAudios.length > 0 || availableImages.length > 0) && (
+              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#0b0d13] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
                     <Layers className="h-3.5 w-3.5 text-sky-300" />
@@ -1085,232 +1055,109 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                       已选 {availableImages.filter((a) => effectiveSelectedSet.has(a.fileName)).length} 图 ·{' '}
                       {availableAudios.filter((a) => effectiveSelectedSet.has(a.fileName)).length} 音
                     </span>
-                    <button
-                      type="button"
-                      disabled={isRunning}
-                      onClick={applyShotPreset}
-                      title="重置为当前镜号预设所需的参考图与声音"
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition disabled:opacity-40',
-                        isMatchingShotPreset
-                          ? 'border-teal-400/55 bg-teal-500/20 text-teal-100'
-                          : 'border-[#e2b354]/45 bg-[#e2b354]/15 text-[#f6dfa2] hover:bg-[#e2b354]/25'
-                      )}
-                    >
-                      {isMatchingShotPreset && <Check className="h-3 w-3" />}
-                      {isMatchingShotPreset ? '已用本镜预设' : '恢复本镜预设'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Preset Images */}
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium text-zinc-300">
-                      本镜参考图（直接勾选或取消）
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {primaryImages.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={isRunning}
-                          onClick={() => applyImageSelection(primaryImages.map((a) => a.fileName))}
-                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
-                        >
-                          全选本镜图
-                        </button>
-                      )}
-                      {availableImages.some((a) => effectiveSelectedSet.has(a.fileName)) && (
-                        <button
-                          type="button"
-                          disabled={isRunning}
-                          onClick={() => applyImageSelection([])}
-                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-400 hover:bg-white/[0.1] hover:text-zinc-100 disabled:opacity-40"
-                        >
-                          清空图
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {primaryImages.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {primaryImages.map((img) => {
-                        const checked = effectiveSelectedSet.has(img.fileName);
-                        const isPreset = shotPresetSet.has(img.fileName);
-                        return (
-                          <button
-                            key={img.fileName}
-                            type="button"
-                            disabled={isRunning}
-                            onClick={() => toggleAssetFileName(img.fileName)}
-                            title={img.fileName}
-                            className={cn(
-                              'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-xs transition disabled:opacity-50',
-                              checked
-                                ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-100'
-                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                                checked
-                                  ? 'border-emerald-400 bg-emerald-400 text-[#060608]'
-                                  : 'border-zinc-600 bg-transparent'
-                              )}
-                            >
-                              {checked && <Check className="h-2.5 w-2.5" />}
-                            </span>
-                            {img.url && (
-                              <img
-                                src={img.url}
-                                alt={img.fileName}
-                                className="h-5 w-7 shrink-0 rounded object-cover"
-                              />
-                            )}
-                            <span className="max-w-[180px] truncate font-mono">
-                              {img.fileName.replace(/\.[^.]+$/, '')}
-                            </span>
-                            {!isPreset && (
-                              <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] text-amber-200">
-                                额外
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-zinc-500">本镜预设无参考图（可展开下方本任务其余素材补充）</div>
-                  )}
-                </div>
-
-                {/* Preset Audios */}
-                <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium text-zinc-300">
-                      本镜参考声音（无对白镜头预设为 0 音）
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {primaryAudios.some((a) => effectiveSelectedSet.has(a.fileName)) && (
-                        <button
-                          type="button"
-                          disabled={isRunning}
-                          onClick={() => applyAudioSelection([])}
-                          className="rounded border border-purple-400/35 bg-purple-500/10 px-2 py-0.5 text-purple-200 hover:bg-purple-500/20 disabled:opacity-40"
-                        >
-                          清空声音
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {primaryAudios.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {primaryAudios.map((aud) => {
-                        const checked = effectiveSelectedSet.has(aud.fileName);
-                        const isPreset = shotPresetSet.has(aud.fileName);
-                        return (
-                          <button
-                            key={aud.fileName}
-                            type="button"
-                            disabled={isRunning}
-                            onClick={() => toggleAssetFileName(aud.fileName)}
-                            title={aud.fileName}
-                            className={cn(
-                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition disabled:opacity-50',
-                              checked
-                                ? 'border-purple-400/55 bg-purple-500/20 text-purple-100'
-                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                                checked
-                                  ? 'border-purple-300 bg-purple-300 text-[#060608]'
-                                  : 'border-zinc-600 bg-transparent'
-                              )}
-                            >
-                              {checked && <Check className="h-2.5 w-2.5" />}
-                            </span>
-                            <Volume2 className="h-3 w-3 shrink-0" />
-                            <span className="font-mono">{aud.fileName}</span>
-                            {!isPreset && (
-                              <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] text-amber-200">
-                                非本镜预设
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-[11px] text-emerald-300/85">
-                      本镜为无对白镜头，默认不挂载任何角色音色（避免人物强行开口）
-                    </div>
-                  )}
-                </div>
-
-                {/* Collapsible Extra Assets from Parent Task */}
-                {(extraImages.length > 0 || extraAudios.length > 0) && (
-                  <div className="border-t border-white/[0.06] pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowExtraTaskAssets((v) => !v)}
-                      className="text-[11px] text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
-                    >
-                      {showExtraTaskAssets
-                        ? '收起本任务其余素材'
-                        : `+ 如需补充，展开本任务其余素材（还有 ${extraImages.length} 图 · ${extraAudios.length} 音）`}
-                    </button>
-                    {showExtraTaskAssets && (
-                      <div className="mt-2 space-y-2 rounded-lg border border-white/[0.06] bg-[#07080d] p-2.5">
-                        {extraImages.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {extraImages.map((img) => (
-                              <button
-                                key={img.fileName}
-                                type="button"
-                                disabled={isRunning}
-                                onClick={() => toggleAssetFileName(img.fileName)}
-                                title={`点击补充加入：${img.fileName}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2 py-1 text-xs text-zinc-400 transition hover:border-emerald-400/45 hover:bg-emerald-500/10 hover:text-emerald-100 disabled:opacity-50"
-                              >
-                                <span className="font-mono text-emerald-300">+</span>
-                                {img.url && (
-                                  <img
-                                    src={img.url}
-                                    alt={img.fileName}
-                                    className="h-4 w-6 shrink-0 rounded object-cover opacity-80"
-                                  />
-                                )}
-                                <span className="max-w-[160px] truncate font-mono">
-                                  {img.fileName.replace(/\.[^.]+$/, '')}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {extraAudios.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {extraAudios.map((aud) => (
-                              <button
-                                key={aud.fileName}
-                                type="button"
-                                disabled={isRunning}
-                                onClick={() => toggleAssetFileName(aud.fileName)}
-                                title={`点击补充加入：${aud.fileName}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2 py-1 text-xs text-zinc-400 transition hover:border-purple-400/45 hover:bg-purple-500/10 hover:text-purple-100 disabled:opacity-50"
-                              >
-                                <span className="font-mono text-purple-300">+</span>
-                                <Volume2 className="h-3 w-3 shrink-0" />
-                                <span className="font-mono">{aud.fileName}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                    {!isMatchingShotPreset && (
+                      <button
+                        type="button"
+                        disabled={isRunning}
+                        onClick={applyShotPreset}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#e2b354]/45 bg-[#e2b354]/15 px-2 py-0.5 text-xs font-medium text-[#f6dfa2] transition hover:bg-[#e2b354]/25 disabled:opacity-40"
+                      >
+                        恢复本镜预设
+                      </button>
                     )}
+                  </div>
+                </div>
+
+                {/* Preset Images & Audios Chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  {primaryImages.map((img) => {
+                    const checked = effectiveSelectedSet.has(img.fileName);
+                    const isPreset = shotPresetSet.has(img.fileName);
+                    return (
+                      <button
+                        key={img.fileName}
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => toggleAssetFileName(img.fileName)}
+                        title={`点击可取消或勾选：${img.fileName}`}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-xs transition disabled:opacity-50',
+                          checked
+                            ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-100'
+                            : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                            checked
+                              ? 'border-emerald-400 bg-emerald-400 text-[#060608]'
+                              : 'border-zinc-600 bg-transparent'
+                          )}
+                        >
+                          {checked && <Check className="h-2.5 w-2.5" />}
+                        </span>
+                        {img.url && (
+                          <img
+                            src={img.url}
+                            alt={img.fileName}
+                            className="h-5 w-7 shrink-0 rounded object-cover"
+                          />
+                        )}
+                        <span className="max-w-[180px] truncate font-mono">
+                          {img.fileName.replace(/\.[^.]+$/, '')}
+                        </span>
+                        {!isPreset && (
+                          <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] text-amber-200">
+                            非预设
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {primaryAudios.map((aud) => {
+                    const checked = effectiveSelectedSet.has(aud.fileName);
+                    const isPreset = shotPresetSet.has(aud.fileName);
+                    return (
+                      <button
+                        key={aud.fileName}
+                        type="button"
+                        disabled={isRunning}
+                        onClick={() => toggleAssetFileName(aud.fileName)}
+                        title={`点击可取消或勾选：${aud.fileName}`}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition disabled:opacity-50',
+                          checked
+                            ? 'border-purple-400/55 bg-purple-500/20 text-purple-100'
+                            : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                            checked
+                              ? 'border-purple-300 bg-purple-300 text-[#060608]'
+                              : 'border-zinc-600 bg-transparent'
+                          )}
+                        >
+                          {checked && <Check className="h-2.5 w-2.5" />}
+                        </span>
+                        <Volume2 className="h-3 w-3 shrink-0" />
+                        <span className="font-mono">{aud.fileName}</span>
+                        {!isPreset && (
+                          <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] text-amber-200">
+                            非预设
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {primaryAudios.length === 0 && (
+                  <div className="text-[11px] text-emerald-300/85">
+                    本镜无对白，默认 0 音色（仅保留场景环境音效）
                   </div>
                 )}
 
