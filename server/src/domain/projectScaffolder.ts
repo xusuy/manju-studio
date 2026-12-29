@@ -88,11 +88,21 @@ export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:s
     throw new ApiError(409,'STEP_GATE_BLOCKED','上一集尚未确认回写，人工覆盖需要理由');
   const number = (last?.episodeNumber ?? 0)+1;
   const root = projectRoot(id);
-  const {beats,unit,arc} = readEpisodeOutline(root,'分季生产/'+season.seasonId,number);
+  const {title:plannedTitle,beats,unit,arc} = readEpisodeOutline(root,'分季生产/'+season.seasonId,number);
   const episode = makeEpisode(root,season.seasonId,number);
   const detail = getEpisode(id,seasonId,episode).detail;
-  if (blocked) saveState(id,detail.episodeKey,{history:[{action:'force-create',at:new Date().toISOString(),note:reason}]});
-  if (skipAutoBeat) return detail;
+  const blueprint = unit ? undefined : project.detail.seasonBlueprints.find(b=>b.seasonNumber===season.seasonNumber);
+  const desc = [plannedTitle,...(beats ?? []),unit?.name,unit?.debt,unit?.climax,unit?.cast,!beats && blueprint?.coreConflict].join(' ');
+  const suggestedMode = /修罗场|雌竞|内斗|拌嘴|绩效|团建|护短|联手/.test(desc) ? 'ensemble' as const
+    : /承接上集|无缝衔接/.test(desc) || (unit && unit.start < number) ? 'continuity' as const
+    : 'four_beat' as const;
+  if (blocked || skipAutoBeat) {
+    saveState(id,detail.episodeKey,{
+      ...(skipAutoBeat ? {rhythmMode:suggestedMode} : {}),
+      ...(blocked ? {history:[{action:'force-create',at:new Date().toISOString(),note:reason}]} : {}),
+    });
+  }
+  if (skipAutoBeat) return getEpisode(id,seasonId,episode).detail;
   if (beats || unit || arc || project.detail.seasonBlueprints.some(b=>b.seasonNumber===season.seasonNumber))
     return autoPlanEpisodeBeat(id,seasonId,episode,{overwrite:false}).episode;
   return detail;
