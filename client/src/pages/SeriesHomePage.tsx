@@ -177,6 +177,8 @@ export const SeriesHomePage: React.FC = () => {
   const snapshotInitializedRef = useRef<boolean>(false);
   const monitorEpisodeIdRef = useRef<string>('');
   monitorEpisodeIdRef.current = monitorEpisodeId;
+  const activeClipUrlRef = useRef<string>('');
+  activeClipUrlRef.current = activeClipUrl;
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<{
     seasonId: string;
@@ -532,8 +534,16 @@ export const SeriesHomePage: React.FC = () => {
       .then((detail) => {
         if (cancelled) return;
         const classified = detail ? classifyEpisodeClips(detail) : [];
+        const currentClipUrl = activeClipUrlRef.current;
+        const isVoiceSelected =
+          Boolean(stillValid && currentClipUrl) &&
+          classified.some((c) => c.clip.url === currentClipUrl && c.kind === 'voice');
         const preferred = classified.filter((c) => c.kind !== 'voice');
-        const list = preferred.length > 0 ? preferred : classified;
+        const list = isVoiceSelected
+          ? classified
+          : preferred.length > 0
+          ? preferred
+          : classified;
         setMonitorClips(list);
         setActiveClipUrl((prev) => {
           if (stillValid && prev && list.some((item) => item.clip.url === prev)) {

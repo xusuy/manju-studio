@@ -73,6 +73,7 @@ export class AutopilotManager {
   private ticks = new Set<string>();
   private clients = new Map<string,Set<Response>>();
   private broadcasts = new Set<string>();
+  private capabilities = new Map<string,AutopilotCapabilityCheck>();
 
   constructor(private runner:Runner,projects:string[]=[]) {
     for (const id of projects) this.load(id);
@@ -142,8 +143,10 @@ export class AutopilotManager {
     if (!hasHappywanScript) warnings.push('缺少工具/HappyWan视频生成客户端.py');
     if (!hasHappywanKey) warnings.push('未配置 HappyWan 密钥');
     if (!hasJianyingBuilder) warnings.push('缺少工具/剪映草稿构建工具.py');
-    return {ready:!warnings.length,hasTextRunner,hasImageRunner,hasPostEditRunner,
+    const result={ready:!warnings.length,hasTextRunner,hasImageRunner,hasPostEditRunner,
       hasHappywanScript,hasHappywanKey,hasJianyingBuilder,warnings};
+    this.capabilities.set(id,result);
+    return result;
   }
 
   private syncLimits() {
@@ -180,8 +183,11 @@ export class AutopilotManager {
     requireInput(caps.ready,caps.warnings.join('，'));
     const config:AutopilotBatchConfig={seasonId:season.seasonId,mode:req.mode,startEpisodeNumber:start,
       targetEpisodeNumber:target,maxBatchCredits,maxEpisodeCredits,videoResolutionPolicy,postEditMode,concurrency};
+    const firstWork=work(first.detail);
+    const prevPending=prior.episodes.find(e=>e.episodeKey===first.detail.episodeKey)?.pendingRetrySteps;
+    if (prevPending?.length) firstWork.pendingRetrySteps=[...prevPending];
     const s:AutopilotState={projectId:id,batchId:randomUUID(),seasonId:season.seasonId,status:'running',
-      startedAt:now(),updatedAt:now(),config,episodes:[work(first.detail)],batchSpentCreditsCents:0,reservations:{}};
+      startedAt:now(),updatedAt:now(),config,episodes:[firstWork],batchSpentCreditsCents:0,reservations:{}};
     this.states.set(id,s);
     this.queued.delete(id);
     this.save(s);
@@ -262,7 +268,7 @@ export class AutopilotManager {
   private videoRecord(id:string,w:Work,taskNo:string) {
     return [...this.runner.records.values()].find(r=>r.projectId===id && r.episodeKey===w.episodeKey &&
       r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && (r.remoteTaskId || r.source==='autopilot' ||
-        r.status==='running' || r.status==='interrupted' || r.status==='failed'));
+        r.status==='running' || r.status==='interrupted' || r.status==='failed' || r.status==='cancelled'));
   }
 
   private live(s:AutopilotState,w:Work) {
@@ -652,9 +658,11 @@ export class AutopilotManager {
     return {items,total:matches.length,hasMore,nextCursor:hasMore ? items.at(-1)!.id : null};
   }
 
-  getSnapshot(id:string):MissionControlSnapshot {
+  getSnapshot(id:string,refreshCapabilities=true):MissionControlSnapshot {
     const s=this.load(id);
-    const capabilities=this.checkCapabilities(id);
+    const capabilities=refreshCapabilities
+      ? this.checkCapabilities(id)
+      : (this.capabilities.get(id) ?? this.checkCapabilities(id));
     const tasks=this.items(s);
     const activeTasks=tasks.filter(t=>t.status==='running');
     const queuedTasks=[...this.queued.get(id)?.values() ?? []].filter(t=>
@@ -684,7 +692,7 @@ export class AutopilotManager {
     this.broadcasts.add(id);
     setTimeout(()=>{
       this.broadcasts.delete(id);
-      const data='event: snapshot\ndata: '+JSON.stringify(this.getSnapshot(id))+'\n\n';
+      const data='event: snapshot\ndata: '+JSON.stringify(this.getSnapshot(id,false))+'\n\n';
       for (const res of this.clients.get(id) ?? []) res.write(data);
     },120).unref();
   }

@@ -567,10 +567,46 @@ export const EpisodeStudioPage: React.FC = () => {
           if (reqId !== loadReqIdRef.current) return;
           const trimmedDeepNode = deepNode?.trim() || '';
           const isPlaceholderDeepNode = trimmedDeepNode === EMPTY_SHOT_NODE_ID;
-          const resolvedFromRun =
-            isPlaceholderDeepNode && runningRecord
-              ? resolveDefaultFocusNodeId(ep, sb?.shots ?? [], hw?.tasks ?? [], runningRecord)
-              : null;
+          let resolvedFromRun: string | null = null;
+          if (isPlaceholderDeepNode && runningRecord) {
+            if (
+              runningRecord.taskKind === 'image_gen' &&
+              (runningRecord.targetAssetRef || runningRecord.targetAssetRelPath)
+            ) {
+              const targetRef = runningRecord.targetAssetRef?.trim() ?? '';
+              const targetBase = runningRecord.targetAssetRelPath
+                ? runningRecord.targetAssetRelPath.split('/').at(-1)?.replace(/\.[^.]+$/, '') ?? ''
+                : '';
+              const hitShot = (sb?.shots ?? []).find((s) => {
+                if (
+                  targetRef &&
+                  (s.assetRefs.includes(targetRef) ||
+                    s.resolvedAssets.some((a) => a.ref === targetRef))
+                ) {
+                  return true;
+                }
+                if (targetBase) {
+                  return s.resolvedAssets.some((a) => {
+                    const nameBase = (a.name ?? '').replace(/\.[^.]+$/, '');
+                    return (
+                      (nameBase && (nameBase === targetBase || nameBase.includes(targetBase))) ||
+                      Boolean(a.url && decodeURIComponent(a.url).includes(targetBase))
+                    );
+                  });
+                }
+                return false;
+              });
+              if (hitShot) resolvedFromRun = shotNodeId(hitShot.shotNo);
+            }
+            if (!resolvedFromRun) {
+              resolvedFromRun = resolveDefaultFocusNodeId(
+                ep,
+                sb?.shots ?? [],
+                hw?.tasks ?? [],
+                runningRecord
+              );
+            }
+          }
           const focusId =
             resolvedFromRun && resolvedFromRun !== EMPTY_SHOT_NODE_ID
               ? resolvedFromRun
