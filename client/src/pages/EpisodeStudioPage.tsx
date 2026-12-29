@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -71,6 +71,9 @@ import { episodeRoute, projectRoute, setRememberedSeasonId } from '../utils/rout
 
 export const EpisodeStudioPage: React.FC = () => {
   const { projectId = '', seasonId = '', episodeId = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
   const navigate = useNavigate();
   const { pushToast } = useToast();
 
@@ -546,24 +549,76 @@ export const EpisodeStudioPage: React.FC = () => {
         const { sb, hw } = await refreshReports(ep);
         if (reqId !== loadReqIdRef.current) return;
 
-        // On first load of this episode, automatically focus the current in-progress node & open its inspector
+        // On first load of this episode, honor one-shot deep-link (?node=...&runId=...) or auto-focus current in-progress node
         if (initialFocusedRouteRef.current !== routeKeyRef.current) {
           initialFocusedRouteRef.current = routeKeyRef.current;
+          const deepNode = searchParamsRef.current.get('node');
+          const deepRunId = searchParamsRef.current.get('runId');
           let runningRecord = aiActiveRunRef.current;
-          if (!runningRecord && ep.activeRunId) {
+          if (deepRunId) {
+            const matchedRun = await api.getAgentRun(deepRunId).catch(() => null);
+            if (matchedRun) {
+              runningRecord = matchedRun;
+              setAiActiveRun(matchedRun);
+            }
+          } else if (!runningRecord && ep.activeRunId) {
             runningRecord = await api.getAgentRun(ep.activeRunId).catch(() => null);
           }
           if (reqId !== loadReqIdRef.current) return;
-          const focusId = resolveDefaultFocusNodeId(
-            ep,
-            sb?.shots ?? [],
-            hw?.tasks ?? [],
-            runningRecord
-          );
+          const trimmedDeepNode = deepNode?.trim() || '';
+          const isPlaceholderDeepNode = trimmedDeepNode === EMPTY_SHOT_NODE_ID;
+          let resolvedFromRun: string | null = null;
+          if (isPlaceholderDeepNode && runningRecord) {
+            if (
+              runningRecord.taskKind === 'image_gen' &&
+              (runningRecord.targetAssetRef || runningRecord.targetAssetRelPath)
+            ) {
+              const targetRef = runningRecord.targetAssetRef?.trim() ?? '';
+              const targetBase = runningRecord.targetAssetRelPath
+                ? runningRecord.targetAssetRelPath.split('/').at(-1)?.replace(/\.[^.]+$/, '') ?? ''
+                : '';
+              const hitShot = (sb?.shots ?? []).find((s) => {
+                if (
+                  targetRef &&
+                  (s.assetRefs.includes(targetRef) ||
+                    s.resolvedAssets.some((a) => a.ref === targetRef))
+                ) {
+                  return true;
+                }
+                if (targetBase) {
+                  return s.resolvedAssets.some((a) => {
+                    const nameBase = (a.name ?? '').replace(/\.[^.]+$/, '');
+                    return (
+                      (nameBase && (nameBase === targetBase || nameBase.includes(targetBase))) ||
+                      Boolean(a.url && decodeURIComponent(a.url).includes(targetBase))
+                    );
+                  });
+                }
+                return false;
+              });
+              if (hitShot) resolvedFromRun = shotNodeId(hitShot.shotNo);
+            }
+            if (!resolvedFromRun) {
+              resolvedFromRun = resolveDefaultFocusNodeId(
+                ep,
+                sb?.shots ?? [],
+                hw?.tasks ?? [],
+                runningRecord
+              );
+            }
+          }
+          const focusId =
+            resolvedFromRun && resolvedFromRun !== EMPTY_SHOT_NODE_ID
+              ? resolvedFromRun
+              : trimmedDeepNode ||
+                resolveDefaultFocusNodeId(ep, sb?.shots ?? [], hw?.tasks ?? [], runningRecord);
           setSelectedNodeId(focusId);
-          setInspectorTab('node');
+          setInspectorTab(deepRunId ? 'ai' : 'node');
           setInspectorOpen(true);
           setCanvasFocusReq((prev) => ({ nodeId: focusId, seq: (prev?.seq ?? 0) + 1 }));
+          if (deepNode || deepRunId) {
+            setSearchParams({}, { replace: true });
+          }
         }
       } catch (err) {
         if (reqId !== loadReqIdRef.current) return;
@@ -572,7 +627,7 @@ export const EpisodeStudioPage: React.FC = () => {
         if (reqId === loadReqIdRef.current) setLoading(false);
       }
     },
-    [projectId, seasonId, episodeId, loadFileIntoBuffer, refreshReports]
+    [projectId, seasonId, episodeId, loadFileIntoBuffer, refreshReports, setSearchParams]
   );
 
   const refreshEpisodeOnly = useCallback(async () => {
@@ -979,6 +1034,20 @@ export const EpisodeStudioPage: React.FC = () => {
                 description: sameRouteSbChain?.dryRun
                   ? '当前为演练模式，未实际写入图片。'
                   : '未检测到新增图片文件，请查看 AI 日志或剩余缺图提示。',
+              });
+              return;
+            }
+
+            // Guard: when a run is managed by backend Autopilot, never trigger frontend auto-chaining
+            const isAutopilotManaged =
+              initialRun.source === 'autopilot' || Boolean(initialRun.batchId);
+            if (isAutopilotManaged) {
+              if (sameRouteChain) setScriptQaChain(null);
+              if (sameRouteSbChain) setStoryboardChain(null);
+              pushToast({
+                tone: 'success',
+                title: '自动流水线阶段完成',
+                description: `耗时 ${formatDurationMs(ev.data.durationMs)} · 下游已由后端调度器接管`,
               });
               return;
             }
@@ -2553,7 +2622,7 @@ export const EpisodeStudioPage: React.FC = () => {
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#e2b354]" />
               <span className="truncate font-medium text-white">
                 {liveRuns.length > 1
-                  ? `并行生成中（${liveRuns.length}/5 路）`
+                  ? `并行生成中（${liveRuns.length}/4 路）`
                   : primaryLiveRun?.progress?.headline || 'AI 正在生成中…'}
               </span>
               <span className="shrink-0 font-mono text-[#edd08a]">

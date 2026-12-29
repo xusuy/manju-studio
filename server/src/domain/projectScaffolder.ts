@@ -79,7 +79,7 @@ export function createSeason(projectId:string, input:CreateSeasonReq):ProjectDet
   return scanProject(projectId).detail;
 }
 
-export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:string) {
+export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:string,skipAutoBeat=false) {
   const project = scanProject(id);
   const season = found(project.detail.seasons.find(s=>s.seasonId===seasonId));
   const last = season.episodes.at(-1);
@@ -92,6 +92,7 @@ export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:s
   const episode = makeEpisode(root,season.seasonId,number);
   const detail = getEpisode(id,seasonId,episode).detail;
   if (blocked) saveState(id,detail.episodeKey,{history:[{action:'force-create',at:new Date().toISOString(),note:reason}]});
+  if (skipAutoBeat) return detail;
   if (beats || unit || arc || project.detail.seasonBlueprints.some(b=>b.seasonNumber===season.seasonNumber))
     return autoPlanEpisodeBeat(id,seasonId,episode,{overwrite:false}).episode;
   return detail;

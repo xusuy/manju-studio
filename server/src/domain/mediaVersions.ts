@@ -57,7 +57,8 @@ export function checkFormat(bytes:Buffer,name:string) {
 function stored(t:Target):MediaVersionManifest|undefined {
   if (!fs.existsSync(t.manifest)) return;
   const m:MediaVersionManifest = JSON.parse(fs.readFileSync(t.manifest,'utf8'));
-  requireInput(m?.targetKey===t.key && Array.isArray(m.versions) && m.versions.some(v=>v.versionId===m.activeVersionId),'版本清单损坏');
+  requireInput(m?.targetKey===t.key && Array.isArray(m.versions) && m.versions.length &&
+    ((t.taskNo && m.activeVersionId===null) || m.versions.some(v=>v.versionId===m.activeVersionId)),'版本清单损坏');
   for (const v of m.versions) {
     checkSegment(v.mainFileName);
     requireInput(/^v\d{3,}_\d{8}_\d{6}_[a-f0-9]{4}\.(png|jpe?g|webp|mp4)$/i.test(v.fileName) &&
@@ -136,13 +137,20 @@ export function readVersions(t:Target) {
 
 // Callers hold the project lock. Stage every replacement before publishing the main file.
 function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer,names:string[],
-  log:ReturnType<typeof taskRecords>|undefined,append=false,snapshots:MediaVersionItem[]=[]) {
+  log:ReturnType<typeof taskRecords>|undefined,append=false,snapshots:MediaVersionItem[]=[],activate=true) {
   const main = t.dir+'/'+v.mainFileName;
-  m.activeVersionId=v.versionId;
-  m.targetRelPath=main;
-  for (const entry of m.versions) entry.isActive=entry===v;
-  const writes:[string,Buffer|string][] = [[main,bytes],[t.folder+'/manifest.json',JSON.stringify(m,null,2)]];
-  if (log) {
+  const writes:[string,Buffer|string][] = [];
+  if (activate) {
+    m.activeVersionId=v.versionId;
+    m.targetRelPath=main;
+    for (const entry of m.versions) entry.isActive=entry===v;
+    writes.push([main,bytes]);
+  } else {
+    // 其他集可能已有较新的共享母带，本集首次归档也允许只保留候选底片。
+    requireInput(m.activeVersionId || t.taskNo,'候选版本需要已有的生效版本');
+  }
+  writes.push([t.folder+'/manifest.json',JSON.stringify(m,null,2)]);
+  if (log && activate) {
     const res = (v.resolution ?? v.mainFileName.match(/(?:480|720|1080)p/i)?.[0] ?? '720p').toLowerCase();
     const key = `任务${t.taskNo}_${res}`;
     const meta = v.source==='upload' ? {source:'upload',note:v.note,resolution:res} : v.meta;
@@ -186,7 +194,7 @@ function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer
       fs.renameSync(tmp,file);
       done++;
     }
-    for (const name of names) {
+    for (const name of activate ? names : []) {
       if (name===v.mainFileName) continue;
       const file = resolveSafeProjectPath(t.root,t.dir+'/'+name,{forWrite:true});
       const hash = sha256(fs.readFileSync(file));
@@ -233,7 +241,13 @@ function collectUntrackedSnapshots(t:Target,m:MediaVersionManifest,names:string[
   return snapshots;
 }
 
-export function commitGeneratedVersion(t:Target,bytes:Buffer,info:VersionInfo) {
+export function archivedHappywanVersion(t:Target,remoteTaskId:string) {
+  const m = readVersions(t);
+  if (m.versions.some(v=>v.meta?.task_id===remoteTaskId) ||
+      Object.values(taskRecords(t).matching).some(row=>row.task_id===remoteTaskId)) return m;
+}
+
+export function commitGeneratedVersion(t:Target,bytes:Buffer,{activate=true,...info}:VersionInfo & {activate?:boolean}) {
   assertTargetContainerExists(t);
   checkFormat(bytes,t.name);
   const log = t.taskNo ? taskRecords(t) : undefined;
@@ -244,9 +258,14 @@ export function commitGeneratedVersion(t:Target,bytes:Buffer,info:VersionInfo) {
   const next = Math.max(0,...m.versions.map(v=>v.versionNo))+1;
   const v = item(t,t.name,next,bytes,info);
   m.versions.push(v);
-  const manifest = publish(t,m,v,bytes,names,log,true,snapshots);
-  if (!t.image) {
-    syncVoiceMasterFromVideo(t.root, v.mainFileName, resolveSafeProjectPath(t.root, manifest.targetRelPath));
+  const manifest = publish(t,m,v,bytes,names,log,true,snapshots,activate);
+  if (activate && !t.image) {
+    const label = String(info.meta?.shot_label ?? '')+' '+v.mainFileName;
+    const voice = syncVoiceMasterFromVideo(t.root,label,resolveSafeProjectPath(t.root,manifest.targetRelPath));
+    if (info.source==='happywan' && /音色定音|首次开声定音/.test(label)) {
+      requireInput(voice.extracted && voice.relPath && fs.existsSync(resolveSafeProjectPath(t.root,voice.relPath)),
+        '音色定音抽音失败：'+(voice.error ?? '未生成目标 WAV'));
+    }
   }
   return manifest;
 }

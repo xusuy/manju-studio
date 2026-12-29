@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
@@ -26,17 +27,20 @@ import { RHYTHM_MODE_CONFIG } from '@manju/shared';
 import type {
   EpisodeDetail,
   MediaAssetItem,
+  MissionControlSnapshot,
   ProjectAssetsPayload,
   ProjectDetail,
   ProjectSummary,
 } from '@manju/shared';
-import { ApiError, api } from '../api/client';
+import { ApiError, api, subscribeAutopilotStream } from '../api/client';
 import { AgentConfigModal } from '../components/AgentConfigModal';
+import { AutopilotConfigModal } from '../components/AutopilotConfigModal';
 import { CinematicBackdrop } from '../components/CinematicBackdrop';
 import { CreateProjectModal } from '../components/CreateProjectModal';
 import { CreateSeasonModal } from '../components/CreateSeasonModal';
 import { ForceEpisodeModal } from '../components/ForceEpisodeModal';
 import { MediaLightbox, type LightboxMedia } from '../components/MediaLightbox';
+import { MissionControlPanel } from '../components/MissionControlPanel';
 import {
   SeasonScreeningDrawer,
   classifyEpisodeClips,
@@ -166,6 +170,15 @@ export const SeriesHomePage: React.FC = () => {
   );
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [agentConfigOpen, setAgentConfigOpen] = useState(false);
+  const [autopilotConfigOpen, setAutopilotConfigOpen] = useState(false);
+  const [missionSnapshot, setMissionSnapshot] = useState<MissionControlSnapshot | null>(null);
+  const missionPanelRef = useRef<HTMLDivElement | null>(null);
+  const seenRecentIdsRef = useRef<Set<string>>(new Set());
+  const snapshotInitializedRef = useRef<boolean>(false);
+  const monitorEpisodeIdRef = useRef<string>('');
+  monitorEpisodeIdRef.current = monitorEpisodeId;
+  const activeClipUrlRef = useRef<string>('');
+  activeClipUrlRef.current = activeClipUrl;
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<{
     seasonId: string;
@@ -339,6 +352,85 @@ export const SeriesHomePage: React.FC = () => {
     };
   }, [projectId, selectedSeasonId]);
 
+  // Subscribe to Autopilot Mission Control SSE stream with fallback polling
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    seenRecentIdsRef.current.clear();
+    snapshotInitializedRef.current = false;
+
+    const applySnapshot = (snap: MissionControlSnapshot) => {
+      if (cancelled) return;
+      setMissionSnapshot(snap);
+
+      const newlyCompleted = snap.recentEvents.filter(
+        (ev) => !seenRecentIdsRef.current.has(ev.id)
+      );
+      if (snapshotInitializedRef.current && newlyCompleted.length > 0) {
+        let shouldRefreshProject = false;
+        for (const ev of newlyCompleted) {
+          episodeCacheRef.current.delete(`${projectId}:${ev.seasonId}:${ev.episodeId}`);
+          if (ev.status === 'completed') shouldRefreshProject = true;
+        }
+        if (shouldRefreshProject) {
+          void api
+            .getProject(projectId)
+            .then((detail) => {
+              if (!cancelled) setProject(detail);
+            })
+            .catch(() => {
+              // ignore transient refresh errors
+            });
+        }
+      }
+      for (const ev of snap.recentEvents) {
+        seenRecentIdsRef.current.add(ev.id);
+      }
+      snapshotInitializedRef.current = true;
+    };
+
+    void api
+      .getAutopilotSnapshot(projectId)
+      .then(applySnapshot)
+      .catch(() => {
+        // SSE or fallback poll will recover
+      });
+
+    let fallbackTimer: number | null = null;
+    const ensurePolling = () => {
+      if (fallbackTimer !== null) return;
+      fallbackTimer = window.setInterval(() => {
+        void api
+          .getAutopilotSnapshot(projectId)
+          .then(applySnapshot)
+          .catch(() => {
+            // keep retrying silently
+          });
+      }, 6000);
+    };
+
+    const unsub = subscribeAutopilotStream(projectId, {
+      onSnapshot: (snap) => {
+        if (fallbackTimer !== null) {
+          window.clearInterval(fallbackTimer);
+          fallbackTimer = null;
+        }
+        applySnapshot(snap);
+      },
+      onError: () => {
+        ensurePolling();
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+      }
+    };
+  }, [projectId]);
+
   const currentSeason = useMemo(() => {
     if (!project || project.seasons.length === 0) return null;
     return (
@@ -430,18 +522,35 @@ export const SeriesHomePage: React.FC = () => {
       return;
     }
 
-    const latestFilmed = clipEps[clipEps.length - 1];
-    setMonitorEpisodeId(latestFilmed.episodeId);
-    setClipsLoading(true);
+    const currentMonitorId = monitorEpisodeIdRef.current;
+    const stillValid = currentMonitorId && clipEps.some((e) => e.episodeId === currentMonitorId);
+    const targetEpisodeId = stillValid ? currentMonitorId : clipEps[clipEps.length - 1].episodeId;
+    if (!stillValid) {
+      setMonitorEpisodeId(targetEpisodeId);
+      setClipsLoading(true);
+    }
 
-    void loadEpisodeDetail(latestFilmed.episodeId)
+    void loadEpisodeDetail(targetEpisodeId)
       .then((detail) => {
         if (cancelled) return;
         const classified = detail ? classifyEpisodeClips(detail) : [];
+        const currentClipUrl = activeClipUrlRef.current;
+        const isVoiceSelected =
+          Boolean(stillValid && currentClipUrl) &&
+          classified.some((c) => c.clip.url === currentClipUrl && c.kind === 'voice');
         const preferred = classified.filter((c) => c.kind !== 'voice');
-        const list = preferred.length > 0 ? preferred : classified;
+        const list = isVoiceSelected
+          ? classified
+          : preferred.length > 0
+          ? preferred
+          : classified;
         setMonitorClips(list);
-        setActiveClipUrl(list[0]?.clip.url ?? '');
+        setActiveClipUrl((prev) => {
+          if (stillValid && prev && list.some((item) => item.clip.url === prev)) {
+            return prev;
+          }
+          return list[0]?.clip.url ?? '';
+        });
       })
       .finally(() => {
         if (!cancelled) setClipsLoading(false);
@@ -729,6 +838,44 @@ export const SeriesHomePage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {missionSnapshot && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (missionSnapshot.autopilot.status === 'running') {
+                    missionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  } else {
+                    setAutopilotConfigOpen(true);
+                  }
+                }}
+                className={cn(
+                  'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-xl transition active:scale-[0.97]',
+                  missionSnapshot.autopilot.status === 'running'
+                    ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#BAE6FD] shadow-[0_0_20px_-8px_rgba(56,189,248,0.8)]'
+                    : missionSnapshot.autopilot.status === 'paused'
+                    ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                    : 'border-white/[0.14] bg-[#0D0E13]/75 text-zinc-200 hover:border-[#38BDF8]/45 hover:text-white'
+                )}
+              >
+                <Activity
+                  className={cn(
+                    'h-3.5 w-3.5',
+                    missionSnapshot.autopilot.status === 'running'
+                      ? 'animate-pulse text-[#38BDF8]'
+                      : missionSnapshot.autopilot.status === 'paused'
+                      ? 'text-amber-300'
+                      : 'text-zinc-400'
+                  )}
+                />
+                <span className="hidden sm:inline">
+                  {missionSnapshot.autopilot.status === 'running'
+                    ? `自动生产 ${missionSnapshot.activeTasks.length} 路`
+                    : missionSnapshot.autopilot.status === 'paused'
+                    ? '流水线已暂停'
+                    : '自动流水线'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAgentConfigOpen(true)}
@@ -882,147 +1029,140 @@ export const SeriesHomePage: React.FC = () => {
                 </button>
               </div>
 
-              {/* Main Hero Split: Monumental Editorial Showcase + Flagship DIT Cinema Monitor */}
-              <div className="flex flex-col gap-10 lg:flex-row lg:items-end lg:justify-between lg:gap-12">
-                {/* Left: Monumental Shimmer Title, Hook Quote, Studio Telemetry & Magnetic CTAs */}
+              {/* Main Hero Split: Left Compact Info + Monitor, Right Mission Control Hall */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+                {/* Left Column (5 cols): Compact Series Info + Compact 16:9 Live Monitor */}
                 <div
-                  className="hub-reveal-up max-w-2xl flex-1"
+                  className="hub-reveal-up flex flex-col justify-between gap-5 lg:col-span-5"
                   style={{ animationDelay: '110ms' }}
                 >
-                  <div
-                    className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3.5 py-1 text-xs tracking-[0.12em] text-[#F2D48E] backdrop-blur-xl"
-                    title={project.visualStyle}
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354] shadow-[0_0_10px_rgba(226,179,84,0.9)]" />
-                    <span>
-                      第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
-                      {selectedSeason ? ` · ${formatSeasonTitleDisplay(selectedSeason.title)}` : ''}
-                    </span>
-                    <span className="text-zinc-500">/</span>
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1 font-medium',
-                        project.orientation === 'portrait' ? 'text-[#E9D5FF]' : 'text-[#BAE6FD]'
-                      )}
+                  <div>
+                    <div
+                      className="inline-flex flex-wrap items-center gap-2 rounded-full border border-[#E2B354]/30 bg-[#0D0E13]/75 px-3 py-1 text-xs tracking-[0.1em] text-[#F2D48E] backdrop-blur-xl"
+                      title={project.visualStyle}
                     >
-                      {project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9'}
-                    </span>
-                    <span className="text-zinc-500">/</span>
-                    <span className="text-zinc-200">{compactStyleLabel(project.visualStyle)}</span>
-                  </div>
-
-                  <h1 className="hub-gold-shimmer-text mt-4 font-display text-4xl font-semibold leading-[1.12] tracking-[0.06em] sm:text-5xl xl:text-6xl">
-                    {project.name}
-                  </h1>
-
-                  {heroSubtitleText && (
-                    <p className="mt-4 max-w-xl border-l-2 border-[#E2B354]/65 pl-4 text-[15px] leading-7 text-zinc-200 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-                      {heroSubtitleText}
-                    </p>
-                  )}
-
-                  {/* Glassmorphic Series Telemetry Strip */}
-                  <div className="mt-6 grid max-w-xl grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    {[
-                      { label: '角色定妆', val: project.stats.characterCount, accent: 'text-[#F2D48E]' },
-                      { label: '场景母图', val: project.stats.sceneCount, accent: 'text-[#7DD3FC]' },
-                      { label: '道具与UI', val: project.stats.propAndUiCount, accent: 'text-[#C4B5FD]' },
-                      { label: '实拍底片', val: project.stats.videoClipCount, accent: 'text-[#6EE7B7]' },
-                    ].map((stat) => (
-                      <div
-                        key={stat.label}
-                        className="rounded-xl border border-white/[0.1] bg-[#0B0C12]/70 px-3.5 py-2.5 backdrop-blur-xl"
-                      >
-                        <div className="text-xs text-zinc-400">{stat.label}</div>
-                        <div className={cn('mt-0.5 font-mono text-lg font-semibold tabular-nums', stat.accent)}>
-                          {stat.val}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Season Progress Hairline */}
-                  <div className="mt-5 max-w-xl">
-                    <div className="flex items-center justify-between font-mono text-[13px] tabular-nums text-zinc-200">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#E2B354] shadow-[0_0_10px_rgba(226,179,84,0.9)]" />
                       <span>
-                        {isSelectedLedgerSeason
-                          ? `账本已结 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
-                          : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已归档 ${selectedSeasonCompletedCount} 集`}
+                        第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季
+                        {selectedSeason ? ` · ${formatSeasonTitleDisplay(selectedSeason.title)}` : ''}
                       </span>
-                      <span className="font-semibold text-[#F2D48E]">{progressPct}%</span>
+                      <span className="text-zinc-500">/</span>
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1 font-medium',
+                          project.orientation === 'portrait' ? 'text-[#E9D5FF]' : 'text-[#BAE6FD]'
+                        )}
+                      >
+                        {project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9'}
+                      </span>
+                      <span className="text-zinc-500">/</span>
+                      <span className="text-zinc-200">{compactStyleLabel(project.visualStyle)}</span>
                     </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.12]">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#E2B354] via-[#FFF2C6] to-[#E2B354] shadow-[0_0_12px_rgba(226,179,84,0.8)] transition-all duration-700"
-                        style={{
-                          width: `${Math.max(
-                            progressPct,
-                            isSelectedLedgerSeason
-                              ? project.completedEpisodes > 0
+
+                    <h1 className="hub-gold-shimmer-text mt-3 font-display text-3xl font-semibold leading-[1.14] tracking-[0.05em] sm:text-4xl">
+                      {project.name}
+                    </h1>
+
+                    {heroSubtitleText && (
+                      <p className="mt-2.5 line-clamp-2 border-l-2 border-[#E2B354]/60 pl-3 text-[13px] leading-6 text-zinc-300">
+                        {heroSubtitleText}
+                      </p>
+                    )}
+
+                    {/* Compact 4-Tile Telemetry Strip */}
+                    <div className="mt-4 grid grid-cols-4 gap-2">
+                      {[
+                        { label: '角色定妆', val: project.stats.characterCount, accent: 'text-[#F2D48E]' },
+                        { label: '场景母图', val: project.stats.sceneCount, accent: 'text-[#7DD3FC]' },
+                        { label: '道具与UI', val: project.stats.propAndUiCount, accent: 'text-[#C4B5FD]' },
+                        { label: '实拍底片', val: project.stats.videoClipCount, accent: 'text-[#6EE7B7]' },
+                      ].map((stat) => (
+                        <div
+                          key={stat.label}
+                          className="rounded-xl border border-white/[0.1] bg-[#0B0C12]/72 px-2.5 py-2 backdrop-blur-xl"
+                        >
+                          <div className="truncate text-[11px] text-zinc-400">{stat.label}</div>
+                          <div className={cn('mt-0.5 font-mono text-base font-semibold tabular-nums', stat.accent)}>
+                            {stat.val}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Season Progress Hairline */}
+                    <div className="mt-3.5">
+                      <div className="flex items-center justify-between font-mono text-xs tabular-nums text-zinc-200">
+                        <span>
+                          {isSelectedLedgerSeason
+                            ? `账本已结 ${project.completedEpisodes} / ${project.targetEpisodes} 集`
+                            : `本季已建 ${selectedSeason?.episodes.length ?? 0} 集 · 已归档 ${selectedSeasonCompletedCount} 集`}
+                        </span>
+                        <span className="font-semibold text-[#F2D48E]">{progressPct}%</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.12]">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-[#E2B354] via-[#FFF2C6] to-[#E2B354] shadow-[0_0_12px_rgba(226,179,84,0.8)] transition-all duration-700"
+                          style={{
+                            width: `${Math.max(
+                              progressPct,
+                              isSelectedLedgerSeason
+                                ? project.completedEpisodes > 0
+                                  ? 4
+                                  : 0
+                                : selectedSeasonCompletedCount > 0
                                 ? 4
                                 : 0
-                              : selectedSeasonCompletedCount > 0
-                              ? 4
-                              : 0
-                          )}%`,
-                        }}
-                      />
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Compact Triple CTAs */}
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleEnterStudio}
+                        disabled={!selectedSeason || !currentEpisode}
+                        className="hub-cta-gold inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D388] to-[#D9A23E] px-4 py-2 text-xs font-semibold text-[#060608] shadow-[0_12px_28px_-10px_rgba(226,179,84,0.85)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {selectedSeason && currentEpisode
+                          ? `进入第 ${pad2(currentEpisode.episodeNumber)} 集工作台`
+                          : '进入当前集工作台'}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAutopilotConfigOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/50 bg-[#38BDF8]/15 px-4 py-2 text-xs font-semibold text-[#BAE6FD] backdrop-blur-xl transition hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/25 active:scale-[0.97]"
+                      >
+                        <Activity className="h-3.5 w-3.5" />
+                        自动流水线
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCreateNextEpisode()}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.18] bg-[#0B0C12]/72 px-4 py-2 text-xs font-semibold text-zinc-100 backdrop-blur-xl transition hover:border-[#E2B354]/55 hover:bg-white/[0.12] active:scale-[0.97]"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-[#E2B354]" />
+                        开启下一集
+                      </button>
                     </div>
                   </div>
 
-                  {/* Dual Luxury CTAs */}
-                  <div className="mt-7 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={handleEnterStudio}
-                      disabled={!selectedSeason || !currentEpisode}
-                      className="hub-cta-gold inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D388] to-[#D9A23E] px-6 py-3 text-sm font-semibold text-[#060608] shadow-[0_14px_34px_-12px_rgba(226,179,84,0.85)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {selectedSeason && currentEpisode
-                        ? `进入第 ${pad2(selectedSeason.seasonNumber)} 季 · 第 ${pad2(currentEpisode.episodeNumber)} 集工作台`
-                        : `进入第 ${pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季工作台`}
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCreateNextEpisode()}
-                      className="inline-flex items-center gap-2 rounded-full border border-white/[0.2] bg-[#0B0C12]/70 px-6 py-3 text-sm font-semibold text-zinc-100 backdrop-blur-xl transition duration-200 hover:border-[#E2B354]/55 hover:bg-white/[0.12] active:scale-[0.97]"
-                    >
-                      <Plus className="h-4 w-4 text-[#E2B354]" />
-                      开启第 {pad2(selectedSeason?.seasonNumber ?? project.currentSeason)} 季下一集
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right: Flagship Gold-Rimmed DIT Cinema Monitor */}
-                {selectedSeason && (
-                  <div
-                    className="hub-reveal-up relative w-full max-w-[440px] shrink-0 xl:max-w-[500px]"
-                    style={{ animationDelay: '180ms' }}
-                  >
-                    {heroVideoUrl ? (
-                      <>
-                        <div className="relative">
-                          <div className="orbital-floor-glow" aria-hidden="true" />
-                          <TactileCard
-                            variant="gold"
-                            maxTiltDeg={4.5}
-                            liftPx={6}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() =>
-                              setLightbox({
-                                kind: 'video',
-                                url: heroVideoUrl,
-                                title: heroVideoName,
-                                subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
-                                  heroVideoResolution ? `${heroVideoResolution} 成片底片` : '成片底片'
-                                }`,
-                              })
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
+                  {/* Compact Flagship 16:9 DIT Cinema Monitor */}
+                  {selectedSeason && (
+                    <div className="relative w-full">
+                      {heroVideoUrl ? (
+                        <>
+                          <div className="relative">
+                            <TactileCard
+                              variant="gold"
+                              maxTiltDeg={3.5}
+                              liftPx={4}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
                                 setLightbox({
                                   kind: 'video',
                                   url: heroVideoUrl,
@@ -1030,252 +1170,275 @@ export const SeriesHomePage: React.FC = () => {
                                   subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
                                     heroVideoResolution ? `${heroVideoResolution} 成片底片` : '成片底片'
                                   }`,
-                                });
+                                })
                               }
-                            }}
-                            className={cn(
-                              'group cursor-pointer rounded-2xl bg-black/80',
-                              !reducedMotion && 'hub-hero-rim'
-                            )}
-                          >
-                            <div className="relative aspect-video w-full overflow-hidden rounded-[inherit] bg-black">
-                              <video
-                                key={heroVideoUrl}
-                                src={heroVideoUrl}
-                                poster={defaultHeroUrl ?? undefined}
-                                muted
-                                loop
-                                autoPlay={!reducedMotion}
-                                playsInline
-                                preload="auto"
-                                className="h-full w-full object-cover opacity-95 transition duration-700 group-hover:scale-[1.03] group-hover:opacity-100"
-                              />
-                              {!reducedMotion && <div className="hub-anamorphic-sweep" />}
-                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/90 via-transparent to-[#060608]/45" />
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setLightbox({
+                                    kind: 'video',
+                                    url: heroVideoUrl,
+                                    title: heroVideoName,
+                                    subtitle: `${project.name} · 第 ${pad2(selectedSeason.seasonNumber)} 季 · ${
+                                      heroVideoResolution ? `${heroVideoResolution} 成片底片` : '成片底片'
+                                    }`,
+                                  });
+                                }
+                              }}
+                              className={cn(
+                                'group cursor-pointer rounded-2xl bg-black/80',
+                                !reducedMotion && 'hub-hero-rim'
+                              )}
+                            >
+                              <div className="relative aspect-video w-full overflow-hidden rounded-[inherit] bg-black">
+                                <video
+                                  key={heroVideoUrl}
+                                  src={heroVideoUrl}
+                                  poster={defaultHeroUrl ?? undefined}
+                                  muted
+                                  loop
+                                  autoPlay={!reducedMotion}
+                                  playsInline
+                                  preload="auto"
+                                  className="h-full w-full object-cover opacity-95 transition duration-700 group-hover:scale-[1.03] group-hover:opacity-100"
+                                />
+                                {!reducedMotion && <div className="hub-anamorphic-sweep" />}
+                                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060608]/90 via-transparent to-[#060608]/45" />
 
-                              {/* Top DIT Monitor HUD */}
-                              <div className="absolute inset-x-3.5 top-3 flex items-center justify-between gap-2 font-mono text-xs text-zinc-100">
-                                <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 backdrop-blur-md">
-                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
-                                  实时监看
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  {heroVideoResolution && (
-                                    <span className="rounded-full border border-[#E2B354]/45 bg-[#060608]/75 px-2 py-0.5 text-[#F6DFA2] backdrop-blur-md">
-                                      {heroVideoResolution}
+                                <div className="absolute inset-x-3 top-2.5 flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-100">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 backdrop-blur-md">
+                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
+                                    实时监看
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    {heroVideoResolution && (
+                                      <span className="rounded-full border border-[#E2B354]/45 bg-[#060608]/75 px-2 py-0.5 text-[#F6DFA2] backdrop-blur-md">
+                                        {heroVideoResolution}
+                                      </span>
+                                    )}
+                                    {heroVideoCredits !== undefined && (
+                                      <span
+                                        title="该视频片段消耗的 HappyWan 积分"
+                                        className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#060608]/80 px-2 py-0.5 font-semibold tabular-nums text-[#F6DFA2] backdrop-blur-md"
+                                      >
+                                        <Coins className="h-3 w-3 text-[#E2B354]" />
+                                        {formatCredits(heroVideoCredits)}
+                                      </span>
+                                    )}
+                                    <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 tabular-nums backdrop-blur-md">
+                                      {pad2(Math.max(1, activeMonitorIdx + 1))}/{pad2(Math.max(1, monitorClips.length))}
                                     </span>
-                                  )}
-                                  {heroVideoCredits !== undefined && (
-                                    <span
-                                      title="该视频片段消耗的 HappyWan 积分"
-                                      className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/45 bg-[#060608]/80 px-2 py-0.5 font-semibold tabular-nums text-[#F6DFA2] backdrop-blur-md"
-                                    >
-                                      <Coins className="h-3 w-3 text-[#E2B354]" />
-                                      {formatCredits(heroVideoCredits)} 积分
-                                    </span>
-                                  )}
-                                  <span className="rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 tabular-nums backdrop-blur-md">
-                                    {pad2(Math.max(1, activeMonitorIdx + 1))}/{pad2(Math.max(1, monitorClips.length))}
+                                  </div>
+                                </div>
+
+                                <div className="absolute inset-0 flex items-center justify-center">
+                                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white backdrop-blur-md transition duration-200 group-hover:scale-110 group-hover:border-[#E2B354]/75 group-hover:text-[#F6DFA2]">
+                                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                                  </div>
+                                </div>
+
+                                <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
+                                  <span className="truncate text-xs font-medium text-zinc-100 drop-shadow">
+                                    {videoClipLabel}
+                                  </span>
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-[#060608]/75 px-2 py-0.5 text-[11px] text-zinc-200 backdrop-blur-md transition group-hover:border-[#E2B354]/50 group-hover:text-[#F6DFA2]">
+                                    <Maximize2 className="h-3 w-3" />
+                                    全屏检视
                                   </span>
                                 </div>
                               </div>
+                            </TactileCard>
+                          </div>
 
-                              {/* Center Play Orb */}
-                              <div className="absolute inset-0 flex items-center justify-center">
-                                <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/35 bg-[#060608]/65 text-white shadow-[0_8px_24px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.25)] backdrop-blur-md transition duration-200 group-hover:scale-110 group-hover:border-[#E2B354]/75 group-hover:text-[#F6DFA2]">
-                                  <Play className="ml-0.5 h-5 w-5 fill-current" />
-                                </div>
-                              </div>
+                          <div className="relative mt-2.5 flex items-center justify-between gap-2 rounded-full border border-white/[0.1] bg-[#0B0C12]/80 px-2 py-1 backdrop-blur-xl">
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={monitorClips.length <= 1}
+                                onClick={() => stepMonitorClip(-1)}
+                                aria-label="上一条片段"
+                                className="flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <ChevronLeft className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={monitorClips.length <= 1}
+                                onClick={() => stepMonitorClip(1)}
+                                aria-label="下一条片段"
+                                className="flex h-6 w-6 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
 
-                              {/* Bottom Caption Bar */}
-                              <div className="absolute inset-x-3.5 bottom-3 flex items-center justify-between gap-2">
-                                <span className="truncate text-sm font-medium text-zinc-100 drop-shadow">
+                            <div className="relative min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => setClipMenuOpen((v) => !v)}
+                                className="flex w-full items-center justify-between gap-1.5 rounded-full px-2 py-0.5 text-left text-xs text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
+                              >
+                                <span className="truncate font-medium">
                                   {videoClipLabel}
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-[#060608]/75 px-2.5 py-0.5 text-xs text-zinc-200 backdrop-blur-md transition group-hover:border-[#E2B354]/50 group-hover:text-[#F6DFA2]">
-                                  <Maximize2 className="h-3 w-3" />
-                                  全屏检视
-                                </span>
-                              </div>
-                            </div>
-                          </TactileCard>
-                        </div>
-
-                        {/* Single-Row Fixed-Height Cinema Transport Bar + On-Demand Season Vault Trigger */}
-                        <div className="relative mt-3 flex items-center justify-between gap-2 rounded-full border border-white/[0.1] bg-[#0B0C12]/80 px-2 py-1.5 backdrop-blur-xl">
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={monitorClips.length <= 1}
-                              onClick={() => stepMonitorClip(-1)}
-                              aria-label="上一条片段"
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={monitorClips.length <= 1}
-                              onClick={() => stepMonitorClip(1)}
-                              aria-label="下一条片段"
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.04] text-zinc-200 transition hover:border-[#E2B354]/55 hover:text-[#F6DFA2] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-
-                          {/* Current Episode Clip Quick Selector */}
-                          <div className="relative min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={() => setClipMenuOpen((v) => !v)}
-                              className="flex w-full items-center justify-between gap-1.5 rounded-full px-2 py-1 text-left text-xs text-zinc-200 transition hover:bg-white/[0.06] hover:text-white"
-                            >
-                              <span className="truncate font-medium">
-                                {videoClipLabel}
-                              </span>
-                              <ChevronDown
-                                className={cn(
-                                  'h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
-                                  clipMenuOpen && 'rotate-180 text-[#E2B354]'
-                                )}
-                              />
-                            </button>
-
-                            {clipMenuOpen && (
-                              <>
-                                <div
-                                  className="fixed inset-0 z-30"
-                                  onClick={() => setClipMenuOpen(false)}
+                                <ChevronDown
+                                  className={cn(
+                                    'h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform duration-200',
+                                    clipMenuOpen && 'rotate-180 text-[#E2B354]'
+                                  )}
                                 />
-                                <div className="animate-cinema-in absolute bottom-10 left-0 right-0 z-40 min-w-[260px] overflow-hidden rounded-2xl border border-white/15 bg-[#12141C]/95 p-1.5 shadow-2xl shadow-black/90 backdrop-blur-2xl">
-                                  <div className="flex items-center justify-between px-2.5 py-1.5 text-xs text-zinc-400">
-                                    <span>
-                                      {activeMonitorItem
-                                        ? `第 ${pad2(activeMonitorItem.episodeNumber)} 集 · 全部片段`
-                                        : '本集片段'}
-                                    </span>
-                                    <span className="font-mono tabular-nums">
-                                      共 {monitorClips.length} 条
-                                    </span>
-                                  </div>
-                                  <div className="max-h-56 space-y-0.5 overflow-y-auto scrollbar-thin">
-                                    {monitorClips.map((item, idx) => {
-                                      const active = idx === activeMonitorIdx;
-                                      return (
-                                        <button
-                                          key={item.clip.id || item.clip.url}
-                                          type="button"
-                                          onClick={() => {
-                                            setActiveClipUrl(item.clip.url);
-                                            setClipMenuOpen(false);
-                                          }}
-                                          className={cn(
-                                            'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition',
-                                            active
-                                              ? 'bg-[#E2B354]/15 font-semibold text-[#FFF0C2]'
-                                              : 'text-zinc-200 hover:bg-white/[0.06]'
-                                          )}
-                                        >
-                                          <span className="truncate">
-                                            {item.shortLabel}
-                                          </span>
-                                          <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-                                            {item.resolution ?? pad2(idx + 1)}
-                                          </span>
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                  <div className="mt-1 border-t border-white/[0.08] pt-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setClipMenuOpen(false);
-                                        setScreeningDrawer({
-                                          open: true,
-                                          episodeId: monitorEpisodeId || undefined,
-                                          clipUrl: heroVideoUrl,
-                                        });
-                                      }}
-                                      className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-[#F6DFA2] transition hover:bg-[#E2B354]/15"
-                                    >
-                                      <span>打开全季片库 · 自由切换任意集片段</span>
-                                      <ArrowRight className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-                              </>
-                            )}
-                          </div>
+                              </button>
 
-                          {/* Open Full Season Screening Vault Drawer */}
+                              {clipMenuOpen && (
+                                <>
+                                  <div
+                                    className="fixed inset-0 z-30"
+                                    onClick={() => setClipMenuOpen(false)}
+                                  />
+                                  <div className="animate-cinema-in absolute bottom-9 left-0 right-0 z-40 min-w-[260px] overflow-hidden rounded-2xl border border-white/15 bg-[#12141C]/95 p-1.5 shadow-2xl shadow-black/90 backdrop-blur-2xl">
+                                    <div className="flex items-center justify-between px-2.5 py-1.5 text-xs text-zinc-400">
+                                      <span>
+                                        {activeMonitorItem
+                                          ? `第 ${pad2(activeMonitorItem.episodeNumber)} 集 · 全部片段`
+                                          : '本集片段'}
+                                      </span>
+                                      <span className="font-mono tabular-nums">
+                                        共 {monitorClips.length} 条
+                                      </span>
+                                    </div>
+                                    <div className="max-h-56 space-y-0.5 overflow-y-auto scrollbar-thin">
+                                      {monitorClips.map((item, idx) => {
+                                        const active = idx === activeMonitorIdx;
+                                        return (
+                                          <button
+                                            key={item.clip.id || item.clip.url}
+                                            type="button"
+                                            onClick={() => {
+                                              setActiveClipUrl(item.clip.url);
+                                              setClipMenuOpen(false);
+                                            }}
+                                            className={cn(
+                                              'flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition',
+                                              active
+                                                ? 'bg-[#E2B354]/15 font-semibold text-[#FFF0C2]'
+                                                : 'text-zinc-200 hover:bg-white/[0.06]'
+                                            )}
+                                          >
+                                            <span className="truncate">
+                                              {item.shortLabel}
+                                            </span>
+                                            <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
+                                              {item.resolution ?? pad2(idx + 1)}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <div className="mt-1 border-t border-white/[0.08] pt-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setClipMenuOpen(false);
+                                          setScreeningDrawer({
+                                            open: true,
+                                            episodeId: monitorEpisodeId || undefined,
+                                            clipUrl: heroVideoUrl,
+                                          });
+                                        }}
+                                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-[#F6DFA2] transition hover:bg-[#E2B354]/15"
+                                      >
+                                        <span>打开全季片库 · 自由切换任意集片段</span>
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setClipMenuOpen(false);
+                                setScreeningDrawer({
+                                  open: true,
+                                  episodeId: monitorEpisodeId || undefined,
+                                  clipUrl: heroVideoUrl,
+                                });
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#FFF0C2] transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/25 active:scale-95"
+                            >
+                              <Film className="h-3 w-3 text-[#E2B354]" />
+                              <span>全季片库</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <TactileCard
+                          variant="default"
+                          maxTiltDeg={3}
+                          liftPx={4}
+                          className="rounded-2xl bg-[#0D0E13]/85 backdrop-blur-2xl"
+                          innerClassName="p-5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-mono text-xs tracking-[0.12em] text-[#E2B354]">
+                              <Film className="h-3.5 w-3.5" />
+                              第 {pad2(selectedSeason.seasonNumber)} 季监视器
+                            </span>
+                            <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-zinc-200">
+                              {clipsLoading ? '读取中…' : '待开拍'}
+                            </span>
+                          </div>
+                          <h3 className="mt-2 font-display text-base font-semibold tracking-[0.04em] text-white">
+                            第 {pad2(selectedSeason.seasonNumber)} 季样片待开拍
+                          </h3>
+                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                            {selectedSeasonBlueprint?.positioning ||
+                              `${selectedSeason.title} 尚未生成本季视频底片，进入首集完成分镜与视频生成后将在此自动轮播。`}
+                          </p>
                           <button
                             type="button"
                             onClick={() => {
-                              setClipMenuOpen(false);
-                              setScreeningDrawer({
-                                open: true,
-                                episodeId: monitorEpisodeId || undefined,
-                                clipUrl: heroVideoUrl,
-                              });
+                              const firstEp = selectedSeason.episodes[0];
+                              if (firstEp) {
+                                navigate(
+                                  episodeRoute(
+                                    project.projectId,
+                                    selectedSeason.seasonId,
+                                    firstEp.episodeId
+                                  )
+                                );
+                              } else {
+                                void handleCreateNextEpisode();
+                              }
                             }}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2B354]/40 bg-[#E2B354]/15 px-3 py-1 text-xs font-semibold text-[#FFF0C2] transition hover:border-[#E2B354]/75 hover:bg-[#E2B354]/25 active:scale-95"
+                            className="mt-3.5 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/55 bg-[#E2B354]/15 px-3.5 py-1.5 text-xs font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/85 hover:bg-[#E2B354]/25 active:scale-[0.97]"
                           >
-                            <Film className="h-3.5 w-3.5 text-[#E2B354]" />
-                            <span>全季片库</span>
+                            <span>前往首集开拍</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
                           </button>
-                        </div>
-                      </>
-                    ) : (
-                      <TactileCard
-                        variant="default"
-                        maxTiltDeg={3}
-                        liftPx={4}
-                        className="rounded-2xl bg-[#0D0E13]/85 backdrop-blur-2xl"
-                        innerClassName="p-6"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 font-mono text-xs tracking-[0.14em] text-[#E2B354]">
-                            <Film className="h-3.5 w-3.5" />
-                            第 {pad2(selectedSeason.seasonNumber)} 季监视器
-                          </span>
-                          <span className="rounded-full border border-white/[0.14] bg-white/[0.06] px-2.5 py-0.5 text-xs text-zinc-200">
-                            {clipsLoading ? '读取中…' : '待开拍'}
-                          </span>
-                        </div>
-                        <h3 className="mt-3 font-display text-xl font-semibold tracking-[0.04em] text-white">
-                          第 {pad2(selectedSeason.seasonNumber)} 季样片待开拍
-                        </h3>
-                        <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-zinc-300">
-                          {selectedSeasonBlueprint?.positioning ||
-                            `${selectedSeason.title} 尚未生成本季视频底片，进入首集完成分镜与视频生成后将在此自动轮播。`}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const firstEp = selectedSeason.episodes[0];
-                            if (firstEp) {
-                              navigate(
-                                episodeRoute(
-                                  project.projectId,
-                                  selectedSeason.seasonId,
-                                  firstEp.episodeId
-                                )
-                              );
-                            } else {
-                              void handleCreateNextEpisode();
-                            }
-                          }}
-                          className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/55 bg-[#E2B354]/15 px-4 py-2 text-[13px] font-semibold text-[#F6DFA2] transition hover:border-[#E2B354]/85 hover:bg-[#E2B354]/25 active:scale-[0.97]"
-                        >
-                          <span>前往首集开拍</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                      </TactileCard>
-                    )}
-                  </div>
-                )}
+                        </TactileCard>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column (7 cols): Futuristic Mission Control Hall */}
+                <div
+                  ref={missionPanelRef}
+                  className="hub-reveal-up flex min-h-[500px] flex-col lg:col-span-7"
+                  style={{ animationDelay: '180ms' }}
+                >
+                  <MissionControlPanel
+                    projectId={project.projectId}
+                    seasonId={selectedSeason?.seasonId ?? ''}
+                    snapshot={missionSnapshot}
+                    onOpenConfig={() => setAutopilotConfigOpen(true)}
+                    onSnapshotChange={(next) => setMissionSnapshot(next)}
+                    className="flex-1"
+                  />
+                </div>
               </div>
             </section>
 
@@ -1895,6 +2058,22 @@ export const SeriesHomePage: React.FC = () => {
       <AgentConfigModal
         open={agentConfigOpen}
         onClose={() => setAgentConfigOpen(false)}
+      />
+      <AutopilotConfigModal
+        open={autopilotConfigOpen}
+        project={project}
+        season={selectedSeason}
+        capabilities={missionSnapshot?.capabilities ?? null}
+        onClose={() => setAutopilotConfigOpen(false)}
+        onStarted={() => {
+          void api
+            .getAutopilotSnapshot(projectId)
+            .then((snap) => setMissionSnapshot(snap))
+            .catch(() => {
+              // SSE will push the latest snapshot
+            });
+          missionPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }}
       />
       <ForceEpisodeModal
         open={Boolean(forceBlock)}

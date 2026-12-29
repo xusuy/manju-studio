@@ -34,6 +34,15 @@ export function formatElapsedClock(ms: number): string {
   return `${mm}:${ss}`;
 }
 
+export function formatClockTime(iso?: string): string {
+  if (!iso) return '--:--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--:--';
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
+
 export function formatTimeAgo(iso?: string): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
