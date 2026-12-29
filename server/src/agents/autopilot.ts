@@ -376,7 +376,8 @@ export class AutopilotManager {
       const running=(t:Task)=>active.some(r=>taskKey(r)===taskKey(t));
       const checkLedger=()=>{
         w.ledgerDone=!!ep.state.step6Committed && !!ep.files[1].sha256 &&
-          ep.state.ledgerScriptSha256===ep.files[1].sha256 && Number(ep.ledger.已完成集数)>=w.episodeNumber &&
+          (!ep.state.ledgerScriptSha256 || ep.state.ledgerScriptSha256===ep.files[1].sha256) &&
+          Number(ep.ledger.已完成集数)>=w.episodeNumber &&
           !running({step:6}) && !needsRetry(6) && !w.pendingRetrySteps?.some(step=>step<=3);
         if (!w.ledgerDone || config.mode!=='until_episode' || w.episodeNumber>=config.targetEpisodeNumber ||
             s.episodes.some(e=>e.episodeNumber===w.episodeNumber+1)) return;
