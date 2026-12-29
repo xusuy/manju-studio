@@ -7,6 +7,8 @@ import type {
   ApiResponse,
   AutoBeatReq,
   AutoBeatResult,
+  AutopilotHistoryPage,
+  AutopilotState,
   CreateProjectReq,
   CreateSeasonReq,
   EpisodeDetail,
@@ -19,6 +21,7 @@ import type {
   HappyWanRecoverResult,
   HappyWanValidationReport,
   MediaVersionManifest,
+  MissionControlSnapshot,
   MountPlan,
   ProjectAssetsPayload,
   ProjectDetail,
@@ -28,6 +31,7 @@ import type {
   ScriptSpec,
   ScriptValidationReport,
   StartAgentRunReq,
+  StartAutopilotReq,
   StepNumber,
   StoryboardValidationReport,
   VideoPickupItem,
@@ -130,7 +134,7 @@ export const api = {
   createNextEpisode: (
     projectId: string,
     seasonId: string,
-    body?: { force?: boolean; reason?: string; title?: string }
+    body?: { force?: boolean; reason?: string; title?: string; skipAutoBeat?: boolean }
   ) =>
     apiFetch<EpisodeDetail>(
       `/projects/${enc(projectId)}/seasons/${enc(seasonId)}/episodes`,
@@ -579,6 +583,70 @@ export const api = {
         method: 'DELETE',
       }
     ),
+
+  // Autopilot & Mission Control
+  getAutopilotSnapshot: (projectId: string) =>
+    apiFetch<MissionControlSnapshot>(`/projects/${enc(projectId)}/autopilot`),
+
+  listAutopilotHistory: (
+    projectId: string,
+    params?: {
+      seasonId?: string;
+      episodeKey?: string;
+      status?: string;
+      q?: string;
+      days?: number;
+      limit?: number;
+      cursor?: string;
+    }
+  ) => {
+    const search = new URLSearchParams();
+    if (params?.seasonId) search.set('seasonId', params.seasonId);
+    if (params?.episodeKey) search.set('episodeKey', params.episodeKey);
+    if (params?.status) search.set('status', params.status);
+    if (params?.q) search.set('q', params.q);
+    if (typeof params?.days === 'number') search.set('days', String(params.days));
+    if (typeof params?.limit === 'number') search.set('limit', String(params.limit));
+    if (params?.cursor) search.set('cursor', params.cursor);
+    const qs = search.toString();
+    return apiFetch<AutopilotHistoryPage>(
+      `/projects/${enc(projectId)}/autopilot/history${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  startAutopilot: (projectId: string, req: StartAutopilotReq) =>
+    apiFetch<AutopilotState>(`/projects/${enc(projectId)}/autopilot/start`, {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+
+  pauseAutopilot: (projectId: string) =>
+    apiFetch<AutopilotState>(`/projects/${enc(projectId)}/autopilot/pause`, {
+      method: 'POST',
+    }),
+
+  resumeAutopilot: (projectId: string) =>
+    apiFetch<AutopilotState>(`/projects/${enc(projectId)}/autopilot/resume`, {
+      method: 'POST',
+    }),
+
+  stopAutopilot: (projectId: string, cancelRunning = false) =>
+    apiFetch<AutopilotState>(`/projects/${enc(projectId)}/autopilot/stop`, {
+      method: 'POST',
+      body: JSON.stringify({ cancelRunning }),
+    }),
+
+  retryAutopilotEpisode: (projectId: string, episodeKey: string) =>
+    apiFetch<AutopilotState>(
+      `/projects/${enc(projectId)}/autopilot/episodes/${enc(episodeKey)}/retry`,
+      { method: 'POST' }
+    ),
+
+  skipAutopilotEpisode: (projectId: string, episodeKey: string) =>
+    apiFetch<AutopilotState>(
+      `/projects/${enc(projectId)}/autopilot/episodes/${enc(episodeKey)}/skip`,
+      { method: 'POST' }
+    ),
 };
 
 const STREAM_EVENT_TYPES: ReadonlyArray<AgentStreamEvent['type']> = [
@@ -665,6 +733,49 @@ export function subscribeAgentRunStream(
     if (es.readyState === EventSource.CLOSED) {
       close();
     }
+  };
+
+  return close;
+}
+
+export interface AutopilotStreamHandlers {
+  onSnapshot: (snapshot: MissionControlSnapshot) => void;
+  onError?: (err: Event) => void;
+}
+
+/**
+ * Subscribe to the project Autopilot Mission Control SSE stream.
+ */
+export function subscribeAutopilotStream(
+  projectId: string,
+  handlers: AutopilotStreamHandlers
+): () => void {
+  const url = `${API_BASE}/projects/${enc(projectId)}/autopilot/stream`;
+  const es = new EventSource(url);
+  let closed = false;
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+  };
+
+  es.addEventListener('snapshot', (rawEvent) => {
+    if (closed) return;
+    const msg = rawEvent as MessageEvent<string>;
+    try {
+      const parsed = JSON.parse(msg.data) as MissionControlSnapshot;
+      if (parsed && typeof parsed === 'object' && 'autopilot' in parsed) {
+        handlers.onSnapshot(parsed);
+      }
+    } catch {
+      // ignore malformed frames
+    }
+  });
+
+  es.onerror = (err) => {
+    if (closed) return;
+    handlers.onError?.(err);
   };
 
   return close;

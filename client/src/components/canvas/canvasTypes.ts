@@ -377,6 +377,7 @@ export function resolveExecutingCanvasTarget(
       const targetBase = run.targetAssetRelPath
         ? run.targetAssetRelPath.split('/').at(-1)?.replace(/\.[^.]+$/, '') ?? ''
         : '';
+      const targetRef = run.targetAssetRef?.trim() ?? '';
       const matchedShotIds = new Set<string>();
       for (const s of shots) {
         const hit = targetBase
@@ -387,22 +388,25 @@ export function resolveExecutingCanvasTarget(
                 (a.url && decodeURIComponent(a.url).includes(targetBase))
               );
             })
+          : targetRef
+          ? s.resolvedAssets.some((a) => a.ref === targetRef || a.ref.includes(targetRef))
           : s.resolvedAssets.some((a) => !a.existsOnDisk);
         if (hit) matchedShotIds.add(shotNodeId(s.shotNo));
       }
-      const isAutoImg = storyboardChainStage === 'generating_images' && !targetBase;
+      const isAutoImg = storyboardChainStage === 'generating_images' && !targetBase && !targetRef;
       const firstId = matchedShotIds.values().next().value ?? (shots.length === 0 ? EMPTY_SHOT_NODE_ID : null);
+      const displayLabel = targetBase || targetRef;
       return {
         nodeIds: matchedShotIds,
         columnIndex: 2,
         columnBannerOnly: matchedShotIds.size === 0,
         primaryScrollNodeId: firstId,
-        actionLabel: targetBase
-          ? `AI 重绘 ${targetBase}`
+        actionLabel: displayLabel
+          ? `AI 重绘 ${displayLabel}`
           : isAutoImg
           ? '②/2 AI 自动补齐缺图中'
           : 'AI 补齐缺失资产中',
-        columnBadgeText: targetBase ? '重绘资产' : isAutoImg ? '2/2 补图' : '补齐缺图',
+        columnBadgeText: displayLabel ? '重绘资产' : isAutoImg ? '2/2 补图' : '补齐缺图',
       };
     }
 
