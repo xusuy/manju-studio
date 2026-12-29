@@ -226,6 +226,8 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   const [filterDays, setFilterDays] = useState<'7' | 'all'>('7');
   const [epDropdownOpen, setEpDropdownOpen] = useState<boolean>(false);
   const epDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [alertsExpanded, setAlertsExpanded] = useState<boolean>(false);
+  const alertsDockRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!epDropdownOpen) return;
@@ -237,6 +239,24 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [epDropdownOpen]);
+
+  useEffect(() => {
+    if (!alertsExpanded) return;
+    const onDown = (e: MouseEvent) => {
+      if (alertsDockRef.current && !alertsDockRef.current.contains(e.target as Node)) {
+        setAlertsExpanded(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAlertsExpanded(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [alertsExpanded]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
@@ -446,6 +466,36 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         title: '重试失败',
         description: err instanceof Error ? err.message : '请稍后重试',
       });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRetryAllPaused = async () => {
+    if (pausedEpisodes.length === 0) return;
+    setActionBusy(true);
+    let okCount = 0;
+    let firstErr: string | null = null;
+    try {
+      for (const ep of pausedEpisodes) {
+        try {
+          await api.retryAutopilotEpisode(projectId, ep.episodeKey);
+          okCount += 1;
+        } catch (err) {
+          if (!firstErr) firstErr = err instanceof Error ? err.message : '请稍后重试';
+        }
+      }
+      if (okCount > 0) {
+        setAlertsExpanded(false);
+        pushToast({
+          tone: firstErr ? 'warn' : 'success',
+          title: `已重试 ${okCount} 个暂停剧集`,
+          description: firstErr ?? undefined,
+        });
+      } else if (firstErr) {
+        pushToast({ tone: 'error', title: '批量重试失败', description: firstErr });
+      }
+      await refreshSnapshot();
     } finally {
       setActionBusy(false);
     }
@@ -1155,7 +1205,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       />
 
       {/* Unified Single-Row Command Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.045] to-white/[0.015] px-4 py-2.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.045] to-white/[0.015] px-4 py-2 sm:px-5">
         {/* Left: Title + Status + Precision Compute Lane Meters */}
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -1346,27 +1396,28 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Structured Per-Episode Intervention Dock (1 clean row per paused episode, zero ambiguous duplicated buttons) */}
+      {/* Compact Single-Line Intervention Dock (1 episode inline; ≥2 episodes collapse into 1 slim summary bar + floating glass overlay so laptop screens never lose list height) */}
       {(pausedEpisodes.length > 0 || (autopilot?.status === 'paused' && autopilot.pauseReason)) && (
-        <div className="divide-y divide-amber-400/[0.12] border-b border-amber-400/20 bg-gradient-to-r from-[#1A120A]/92 via-[#130E0A]/90 to-[#0C0C12]/90">
-          {pausedEpisodes.length > 0 ? (
-            pausedEpisodes.map((ep) => {
+        <div
+          ref={alertsDockRef}
+          className="relative z-30 border-b border-amber-400/20 bg-gradient-to-r from-[#1A120A]/94 via-[#130E0A]/92 to-[#0C0C12]/92"
+        >
+          {pausedEpisodes.length === 1 ? (
+            (() => {
+              const ep = pausedEpisodes[0];
               const isBudgetPause = ep.status === 'paused_budget';
               const cleanErr = (ep.lastError || '执行异常暂停').replace(/^Error:\s*/i, '').trim();
               return (
-                <div
-                  key={ep.episodeKey}
-                  className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 text-xs sm:flex-nowrap sm:px-5"
-                >
+                <div className="flex items-center justify-between gap-2.5 px-4 py-1.5 text-xs sm:px-5">
                   <button
                     type="button"
                     onClick={() => navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId))}
-                    className="group flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    className="group flex min-w-0 flex-1 items-center gap-2 text-left"
                     title={`点击进入第 ${pad2(ep.episodeNumber)} 集工作台排查：${cleanErr}`}
                   >
                     <span
                       className={cn(
-                        'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                        'inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
                         isBudgetPause
                           ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
                           : 'border-rose-400/45 bg-rose-500/15 text-rose-200'
@@ -1380,13 +1431,12 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     </span>
                   </button>
 
-                  {/* Unified Segmented Pair belonging strictly to this episode */}
-                  <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-white/[0.14] bg-black/55 divide-x divide-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                  <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-white/[0.14] bg-black/55 divide-x divide-white/[0.1]">
                     <button
                       type="button"
                       disabled={actionBusy}
                       onClick={() => void handleRetryEpisode(ep)}
-                      className="inline-flex items-center gap-1 bg-emerald-500/[0.14] px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/[0.26] hover:text-white disabled:opacity-50"
+                      className="inline-flex items-center gap-1 bg-emerald-500/[0.14] px-2.5 py-0.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/[0.26] hover:text-white disabled:opacity-50"
                     >
                       <RotateCcw className="h-3 w-3" />
                       重试
@@ -1396,7 +1446,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                       disabled={actionBusy}
                       onClick={() => void handleSkipEpisode(ep)}
                       title={`跳过第 ${pad2(ep.episodeNumber)} 集自动调度，改为人工进工作台接管`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
                     >
                       <SkipForward className="h-3 w-3" />
                       人工接管
@@ -1404,9 +1454,134 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                   </div>
                 </div>
               );
-            })
+            })()
+          ) : pausedEpisodes.length > 1 ? (
+            <>
+              {/* Always 1 slim row on all viewports */}
+              <div className="flex items-center justify-between gap-2.5 px-4 py-1.5 text-xs sm:px-5">
+                <button
+                  type="button"
+                  onClick={() => setAlertsExpanded((v) => !v)}
+                  className="group flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-rose-400/45 bg-rose-500/18 px-2 py-0.5 text-[11px] font-semibold text-rose-100">
+                    <AlertTriangle className="h-3 w-3 shrink-0 text-rose-300" />
+                    <span>{pausedEpisodes.length} 集异常待处理</span>
+                  </span>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                    {pausedEpisodes.map((ep) => {
+                      const shortErr = (ep.lastError || '异常暂停').replace(/^Error:\s*/i, '').trim();
+                      return (
+                        <span
+                          key={ep.episodeKey}
+                          className="inline-flex min-w-0 max-w-[260px] items-center gap-1.5 truncate rounded-md border border-white/[0.08] bg-black/45 px-2 py-0.5 text-[11px] text-zinc-200 transition group-hover:border-amber-400/35"
+                        >
+                          <span className="shrink-0 font-mono font-semibold tabular-nums text-amber-200">
+                            第{pad2(ep.episodeNumber)}集
+                          </span>
+                          <span className="truncate text-zinc-300">{shortErr}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleRetryAllPaused()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/[0.15] px-2.5 py-0.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/[0.28] disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    全部重试
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsExpanded((v) => !v)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-medium transition',
+                      alertsExpanded
+                        ? 'border-[#E2B354]/55 bg-[#E2B354]/18 text-[#FFF2CC]'
+                        : 'border-white/[0.14] bg-black/55 text-zinc-200 hover:border-white/30 hover:text-white'
+                    )}
+                  >
+                    <span>{alertsExpanded ? '收起详情' : '逐集处理'}</span>
+                    <ChevronDown
+                      className={cn(
+                        'h-3 w-3 transition-transform',
+                        alertsExpanded && 'rotate-180'
+                      )}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Floating Obsidian Overlay Drawer (zero layout shift / zero height stolen from scroll list) */}
+              {alertsExpanded && (
+                <div className="animate-cinema-in absolute inset-x-3 top-full z-40 mt-1 max-h-[220px] overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0A0C14]/98 shadow-[0_24px_64px_rgba(0,0,0,0.94)] backdrop-blur-2xl scrollbar-thin sm:inset-x-4">
+                  <div className="divide-y divide-white/[0.08]">
+                    {pausedEpisodes.map((ep) => {
+                      const isBudgetPause = ep.status === 'paused_budget';
+                      const cleanErr = (ep.lastError || '执行异常暂停').replace(/^Error:\s*/i, '').trim();
+                      return (
+                        <div
+                          key={ep.episodeKey}
+                          className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition hover:bg-white/[0.03] sm:flex-nowrap"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAlertsExpanded(false);
+                              navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId));
+                            }}
+                            className="group flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                          >
+                            <span
+                              className={cn(
+                                'mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                                isBudgetPause
+                                  ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                  : 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                              )}
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              <span>第 {pad2(ep.episodeNumber)} 集</span>
+                            </span>
+                            <span className="min-w-0 flex-1 leading-relaxed text-zinc-200 transition group-hover:text-white">
+                              {isBudgetPause ? '已触及预算上限，等待确认后续跑' : cleanErr}
+                            </span>
+                          </button>
+
+                          <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-white/[0.14] bg-black/60 divide-x divide-white/[0.1]">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => void handleRetryEpisode(ep)}
+                              className="inline-flex items-center gap-1 bg-emerald-500/[0.14] px-2.5 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/[0.26] hover:text-white disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              重试
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={() => void handleSkipEpisode(ep)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.1] hover:text-white disabled:opacity-50"
+                            >
+                              <SkipForward className="h-3 w-3" />
+                              人工接管
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
-            <div className="flex items-center gap-2 px-4 py-2 text-xs text-amber-100 sm:px-5">
+            <div className="flex items-center gap-2 px-4 py-1.5 text-xs text-amber-100 sm:px-5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
               <span className="truncate">{autopilot?.pauseReason}</span>
             </div>
