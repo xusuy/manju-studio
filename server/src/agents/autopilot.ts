@@ -15,6 +15,7 @@ import { withProjectLock } from '../domain/projectWriteLock.js';
 import { qaConclusion, recordStep, validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { collectProjectAssets, keyConfigured, prepareAutoHappywanJob, recoverHappywanJob, taskAssets, voiceLabel } from './happywanRunner.js';
+import { hasApimartImageFallback } from './apimartImageRunner.js';
 import { maxConcurrency, Runner, type RunnerChange } from './runner.js';
 
 type Task = Pick<StartAgentRunReq,'step'|'taskKind'|'targetAssetRef'|'happywanTaskNo'>;
@@ -132,8 +133,8 @@ export class AutopilotManager {
       (p.resolvedPath && fs.statSync(p.resolvedPath,{throwIfNoEntry:false})?.isFile())));
     const script=(name:string)=>fs.lstatSync(resolveSafeProjectPath(root,'工具/'+name+'.py'),{throwIfNoEntry:false})?.isFile()===true;
     const hasTextRunner=profiles.some(p=>p.runnerType==='agy');
-    const hasImageRunner=profiles.some(p=>p.runnerType==='codex' && p.role!=='post_edit');
-    const hasPostEditRunner=profiles.some(p=>p.runnerType==='codex' && p.role==='post_edit');
+    const hasImageRunner=profiles.some(p=>p.runnerType==='codex' && p.role!=='post_edit') || hasApimartImageFallback(root);
+    const hasPostEditRunner=profiles.some(p=>(p.runnerType==='codex' && p.role==='post_edit') || p.runnerType==='dsh');
     const hasHappywanScript=script('HappyWan视频生成客户端');
     const hasHappywanKey=keyConfigured(root);
     const hasJianyingBuilder=script('剪映草稿构建工具');

@@ -83,6 +83,11 @@ export function getProfiles(): AgentProfile[] {
       ? { ...p, timeoutSec: 1800 }
       : p);
   }
+  const hasDsh = result.some(p => p.runnerType === 'dsh' || p.id === 'ai-dsh-workbuddy');
+  if (hasAuto && !hasDsh) {
+    const freshDsh = fresh.find(p => p.id === 'ai-dsh-workbuddy');
+    if (freshDsh) result = [...result, freshDsh];
+  }
   return result;
 }
 export const saveProfiles = (data: AgentProfile[]) => atomicWrite(profiles, data);

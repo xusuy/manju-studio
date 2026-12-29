@@ -10,7 +10,7 @@ export type StepStatus =
   | 'blocked_circuit'
   | 'completed';
 
-export type TrustedRunnerType = 'codex' | 'claude' | 'agy' | 'python' | 'node';
+export type TrustedRunnerType = 'codex' | 'claude' | 'agy' | 'dsh' | 'python' | 'node';
 
 export type ErrorCode =
   | 'BAD_REQUEST'

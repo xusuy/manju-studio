@@ -263,6 +263,7 @@ export const TRUSTED_RUNNER_TYPES: readonly TrustedRunnerType[] = [
   'codex',
   'claude',
   'agy',
+  'dsh',
   'python',
   'node',
 ] as const;

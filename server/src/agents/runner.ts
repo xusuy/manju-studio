@@ -19,6 +19,7 @@ import { getProfiles, recoverRuns, saveRun } from '../domain/runtimeStore.js';
 import { episodeScriptConfig, qaConclusion, recordStep, stepBaseline, validateEpisode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { requireIsolatedSession, runCli, type CliResult } from './cliAdapter.js';
+import { hasApimartImageFallback, runApimartImageFallback } from './apimartImageRunner.js';
 import { dryRun } from './dryRunAdapter.js';
 
 type WithoutId<T> = T extends unknown ? Omit<T,'id'> : never;
@@ -33,11 +34,46 @@ function selectProfile(taskKind:AgentTaskKind,profileId?:string) {
   const targetRole = postEdit ? 'post_edit' : image ? 'image_gen' : 'primary';
   const targetRunner = (image || postEdit) ? 'codex' : 'agy';
   const selected = profileId!==undefined ? enabled.find(profile=>profile.id===profileId) :
+    enabled.find(profile=>profile.role===targetRole && profile.runnerType===targetRunner) ??
     enabled.find(profile=>profile.role===targetRole) ??
-    enabled.find(profile=>profile.runnerType===targetRunner);
+    enabled.find(profile=>profile.runnerType===targetRunner) ??
+    (postEdit ? enabled.find(profile=>profile.runnerType==='dsh') : undefined);
   if (!selected) throw new ApiError(400,'UNSUPPORTED_RUNNER',profileId!==undefined ? '指定的执行器不存在或未启用' :
-    `未检测到本机 ${postEdit ? 'Codex 6.3 后期剪辑引擎' : image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
+    `未检测到本机 ${postEdit ? 'Codex / DSH 后期剪辑引擎' : image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
   return selected;
+}
+
+function selectCodexFallbackProfile() {
+  const enabled = getProfiles().filter(profile=>profile.enabled===true);
+  return enabled.find(profile=>profile.id==='ai-dsh-workbuddy') ??
+    enabled.find(profile=>profile.runnerType==='dsh');
+}
+
+function formatCliError(engineName:string,exitCode:number|undefined,stderrTail:string,existingError?:string):string {
+  if (existingError && existingError.trim()) return existingError.trim();
+  const cleanLines = stderrTail
+    .split(/\r?\n/)
+    .map(l=>l.trim())
+    .filter(l=>l && !/^hook:\s|^warning:\s|^OpenAI Codex\b|^-{4,}$|^(?:workdir|model|provider|approval|sandbox|reasoning|session id):/i.test(l));
+  const joined = cleanLines.join(' ');
+  if (/usage limit|rate.?limit|quota|too many requests|\b429\b/i.test(joined)) {
+    const reset = joined.match(/try again at\s+([0-9:]+\s*(?:AM|PM)?)/i)?.[1];
+    return `${engineName} 额度已达上限${reset ? `（预计 ${reset} 恢复）` : ''}`;
+  }
+  if (/not logged in|unauthorized|invalid api key|authentication|sign.?in/i.test(joined)) {
+    return `${engineName} 未登录或鉴权已失效，请重新登录`;
+  }
+  if (/no output produced|auto-denied|permission denied/i.test(joined)) {
+    const tail = cleanLines.slice(-2).join(' ').slice(0,180);
+    return `${engineName} 权限受限未产出内容：${tail}`;
+  }
+  const errorLine = [...cleanLines].reverse().find(l=>/\bERROR\b|失败|异常|denied|timeout|ETIMEDOUT|ECONNREFUSED/i.test(l))
+    ?? cleanLines.at(-1);
+  if (errorLine) {
+    const compact = errorLine.replace(/^ERROR:\s*/i,'').slice(0,220);
+    return `${engineName} 执行失败（退出码 ${exitCode ?? '未知'}）：${compact}`;
+  }
+  return `${engineName} 执行失败（退出码 ${exitCode ?? '未知'}）`;
 }
 
 class EventStream {
@@ -437,7 +473,7 @@ export class Runner {
         latestLine = '';
       },4000);
       stopChild = ()=>{clearInterval(timer);cli.stop();};
-      const result = await cli.done.finally(()=>clearInterval(timer));
+      let result = await cli.done.finally(()=>clearInterval(timer));
       record.exitCode = result.exitCode;
       record.readonlyAuditViolation = result.readonlyAuditViolation;
       if (result.readonlyAuditViolation.length) {
@@ -446,7 +482,98 @@ export class Runner {
       }
       const stderrSummary = stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0,220);
       if (!abort.signal.aborted && !result.error && /no output produced|auto-denied/i.test(stderrTail)) {
-        result.error = 'AI 执行器权限受限未产出内容：'+stderrSummary;
+        result.error = formatCliError(profile.modelLabel || profile.name,result.exitCode,stderrTail);
+      } else if (!abort.signal.aborted && (result.error || result.exitCode!==0)) {
+        result.error = formatCliError(profile.modelLabel || profile.name,result.exitCode,stderrTail,result.error);
+      }
+      // Codex 失败（非只读违规、非手动取消）时按职责精准降级：
+      // - 剪映后期（post_edit）→ 自动切第 2 引擎 DSH（WorkBuddy 池子）
+      // - 视觉生图（image_gen / 单图重绘）→ 自动切本机对接的 APIMart 生图平台（严禁切给 DSH）
+      const codexFailed = !abort.signal.aborted &&
+        profile.runnerType==='codex' &&
+        profileId===undefined &&
+        !result.readonlyAuditViolation.length &&
+        (Boolean(result.error) || result.exitCode!==0);
+      if (codexFailed && postEdit) {
+        const dshProfile = selectCodexFallbackProfile();
+        if (dshProfile) {
+          const primaryReason = result.error ?? `退出码 ${result.exitCode}`;
+          const fallbackLabel = `${dshProfile.modelLabel || dshProfile.name}（自动降级）`;
+          output('stdout',`\n[引擎自动降级] ${primaryReason}，正在自动切换第 2 引擎：${fallbackLabel} 继续执行…\n`);
+          record.engineLabel = fallbackLabel;
+          record.profileId = dshProfile.id;
+          if (mode==='cli') saveRun(record);
+          emitProgress({
+            phase:'generating',
+            percent:Math.max(percent,40),
+            headline:`Codex 不可用，已自动切换 ${dshProfile.modelLabel || 'DSH WorkBuddy 池子'} 继续执行…`,
+            detail:primaryReason,
+            engineLabel:fallbackLabel,
+            ts:new Date().toISOString(),
+          });
+          let fbStderrTail = '';
+          const fbOutput = (type:'stdout'|'stderr',chunk:string)=>{
+            if (type==='stderr') fbStderrTail = (fbStderrTail+stripVTControlCharacters(chunk)).slice(-1500);
+            output(type,chunk);
+          };
+          const fbCli = runCli(ep,step,`${runId}_dsh`,dshProfile,prompt,fbOutput,validating);
+          const fbTimer = setInterval(()=>{
+            percent += Math.ceil((88-percent)/10);
+            emitProgress({
+              phase:'generating',
+              percent,
+              headline,
+              detail:latestLine || details[tick++ % details.length],
+              engineLabel:fallbackLabel,
+              ts:new Date().toISOString(),
+            });
+            latestLine = '';
+          },4000);
+          stopChild = ()=>{clearInterval(fbTimer);fbCli.stop();};
+          result = await fbCli.done.finally(()=>clearInterval(fbTimer));
+          record.exitCode = result.exitCode;
+          record.readonlyAuditViolation = result.readonlyAuditViolation;
+          if (result.readonlyAuditViolation.length) {
+            result.error='只读文件发生变更：'+result.readonlyAuditViolation.join('、');
+            output('stderr',result.error);
+          } else if (!abort.signal.aborted && (result.error || result.exitCode!==0)) {
+            const fbReason = formatCliError(dshProfile.modelLabel || 'DSH WorkBuddy',result.exitCode,fbStderrTail,result.error);
+            result.error = `${primaryReason}；降级至 DSH（WorkBuddy 池子）后仍失败：${fbReason}`;
+          }
+        }
+      } else if (codexFailed && image && hasApimartImageFallback(ep.root)) {
+        const primaryReason = result.error ?? `退出码 ${result.exitCode}`;
+        const fallbackLabel = 'APIMart 生图平台（自动降级）';
+        output('stdout',`\n[生图自动降级] ${primaryReason}，正在自动切换至本机对接的 APIMart 生图平台继续出图…\n`);
+        record.engineLabel = fallbackLabel;
+        if (mode==='cli') saveRun(record);
+        emitProgress({
+          phase:'generating',
+          percent:Math.max(percent,40),
+          headline:'Codex 不可用，已自动切换 APIMart 生图平台继续绘制…',
+          detail:primaryReason,
+          engineLabel:fallbackLabel,
+          ts:new Date().toISOString(),
+        });
+        try {
+          await runApimartImageFallback({
+            ep,
+            missingRefs: targetAssetRef ? [targetAssetRef] : [...missingMapInitial.keys()],
+            singleStagingRel: staging,
+            singleOriginalRel: asset?.rel,
+            userInstruction,
+            signal: abort.signal,
+            onLog: (msg) => output('stdout', msg),
+            onProgress: (pct, det) =>
+              emitProgress({ phase: 'generating', percent: pct, headline: 'APIMart 生图平台正在绘制视觉资产…', detail: det, engineLabel: fallbackLabel, ts: new Date().toISOString() }),
+          });
+          result = { exitCode: 0, readonlyAuditViolation: [] };
+          record.exitCode = 0;
+        } catch (fbErr) {
+          const fbReason = fbErr instanceof Error ? fbErr.message : String(fbErr);
+          result = { exitCode: 1, readonlyAuditViolation: [], error: `${primaryReason}；降级至 APIMart 生图平台后仍失败：${fbReason}` };
+          record.exitCode = 1;
+        }
       }
       if (asset && staging) {
         if (result.readonlyAuditViolation.length) result.error='只读审计失败，拒绝晋升';
@@ -616,14 +743,34 @@ export class Runner {
                   record.readonlyAuditViolation = [...new Set([...(record.readonlyAuditViolation ?? []), ...imgRes.readonlyAuditViolation])];
                   output('stderr', '自动补图触发只读文件变更：' + imgRes.readonlyAuditViolation.join('、') + '\n');
                 }
+                let finalImgRes = imgRes;
+                let finalImgStderr = imgStderrTail;
+                if (!abort.signal.aborted && imageProfile.runnerType==='codex' && !imgRes.readonlyAuditViolation.length && (imgRes.error || imgRes.exitCode !== 0) && hasApimartImageFallback(current.root)) {
+                  const primaryReason = formatCliError(imageProfile.modelLabel || 'Codex', imgRes.exitCode, imgStderrTail, imgRes.error);
+                  output('stdout', `\n[自动补图降级] ${primaryReason}，自动切换至本机对接的 APIMart 生图平台继续补图…\n`);
+                  imgProgress('generating', imgPercent, 'Codex 不可用，已切换 APIMart 生图平台补图…', primaryReason);
+                  try {
+                    await runApimartImageFallback({
+                      ep: current,
+                      missingRefs: missingKeys,
+                      signal: abort.signal,
+                      onLog: (msg) => imgOutput('stdout', msg),
+                      onProgress: (pct, det) => imgProgress('generating', pct, 'APIMart 生图平台正在自动补齐缺失资产图…', det),
+                    });
+                    finalImgRes = { exitCode: 0, readonlyAuditViolation: [] };
+                    finalImgStderr = '';
+                  } catch (fbErr) {
+                    const fbReason = fbErr instanceof Error ? fbErr.message : String(fbErr);
+                    finalImgRes = { exitCode: 1, readonlyAuditViolation: [], error: `${primaryReason}；降级至 APIMart 生图平台后仍失败：${fbReason}` };
+                  }
+                }
                 const afterImgEp = getEpisode(projectId, seasonId, episodeId);
                 const { generated, afterBoard } = collectDiffGeneratedAssets(afterImgEp, imgBeforeSnap);
                 if (generated.length > 0) record.generatedAssets = generated;
                 if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
 
-                const imgErrTail = imgStderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0,220);
-                if (!abort.signal.aborted && (imgRes.error || imgRes.exitCode !== 0 || imgRes.readonlyAuditViolation.length)) {
-                  const reason = imgRes.error || imgErrTail || `退出码 ${imgRes.exitCode}`;
+                if (!abort.signal.aborted && (finalImgRes.error || finalImgRes.exitCode !== 0 || finalImgRes.readonlyAuditViolation.length)) {
+                  const reason = formatCliError('视觉补图引擎', finalImgRes.exitCode, finalImgStderr, finalImgRes.error);
                   result.error = `分镜表已生成并保存，但自动补齐缺失资产图失败：${reason}`;
                 }
               }
@@ -650,7 +797,9 @@ export class Runner {
         else if (result && (result.error || result.exitCode!==0)) throw new Error(result.error ?? '退出码 '+result.exitCode);
       } catch (err) {
         status=abort.signal.aborted ? 'cancelled' : 'failed';
-        record.errorMessage = job && err instanceof SyntaxError ? 'HappyWan 任务记录格式错误' : String(err);
+        record.errorMessage = job && err instanceof SyntaxError
+          ? 'HappyWan 任务记录格式错误'
+          : (err instanceof Error ? err.message : String(err));
         stream.emit({type:'error',data:{code:'INTERNAL_ERROR',message:record.errorMessage}});
       }
       record.status = status;
