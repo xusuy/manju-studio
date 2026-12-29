@@ -119,13 +119,18 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
   return steps;
 }
 
-export function recordStep(ep:Episode, step:StepNumber) {
+export function stepBaseline(ep:Episode, step:StepNumber) {
   const {state, files, detail} = ep;
   const upstream = step === 6 ? PIPELINE_STAGES[5].mountTemplates.slice(1).map(m => expand(m.pathTemplate,ep))
     : step === 1 ? [files[0].relPath]
     : step === 4 || step === 5 ? [files[1].relPath,files[step-2].relPath] : [files[step-2].relPath];
   const baseline = Object.fromEntries(upstream.map(rel => [rel,readFile(ep.root,rel).sha256]));
   if (step >= 2 && step <= 6) baseline.__settings__ = episodeScriptConfig(state, detail.episodeNumber).configFingerprint;
+  return baseline;
+}
+
+export function recordStep(ep:Episode, step:StepNumber, baseline=stepBaseline(ep,step)) {
+  const {state,files,detail}=ep;
   (state.baselines ??= {})[step] = baseline;
   if (step === 3) {
     const report = readFile(ep.root,files[2].relPath);

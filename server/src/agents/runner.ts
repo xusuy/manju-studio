@@ -6,7 +6,7 @@ import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
 import { confirmHappywanTask, runHappywanTask, saveHappywanJob, voiceLabel } from './happywanRunner.js';
 import { randomUUID } from 'node:crypto';
-import { stripVTControlCharacters } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 import type { Response } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
   type AgentProgressPayload, type AutopilotConcurrencyConfig, type AutopilotSlotKey, type AutopilotSlotsState,
@@ -16,7 +16,7 @@ import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode, seasonDirs, sharedDirs } from '../domain/projectScanner.js';
 import { assembleMount } from '../domain/mountAssembler.js';
 import { getProfiles, recoverRuns, saveRun } from '../domain/runtimeStore.js';
-import { episodeScriptConfig, qaConclusion, recordStep, validateEpisode } from '../domain/pipelineState.js';
+import { episodeScriptConfig, qaConclusion, recordStep, stepBaseline, validateEpisode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { requireIsolatedSession, runCli, type CliResult } from './cliAdapter.js';
 import { dryRun } from './dryRunAdapter.js';
@@ -115,7 +115,7 @@ export class Runner {
     return {runId:id,status:this.records.get(id)!.status};
   }
 
-  start(input:StartAgentRunReq,estimatedCreditsCents?:number) {
+  start(input:StartAgentRunReq,estimatedCreditsCents?:number,retryingStep=false) {
     const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general',postEditMode='full'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
     const {targetAssetRelPath,happywanTaskNo,targetAssetRef,source='manual',batchId,skipAutoImageGen} = input;
@@ -137,6 +137,7 @@ export class Runner {
     requireInput(postEditMode==='full' || postEditMode==='rough_only','后期剪辑模式不合法');
     requireInput(stage && (mode==='dry-run' || mode==='cli') && (userInstruction===undefined || typeof userInstruction==='string'));
     const ep = getEpisode(projectId,seasonId,episodeId);
+    const upstream = mode==='cli' && taskKind==='general' && step>=2 && step<=5 ? stepBaseline(ep,step) : undefined;
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
     const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
     const activeVideoTasks = epActive.filter(r=>r.taskKind==='video_gen').map(r=>r.happywanTaskNo!);
@@ -518,11 +519,20 @@ export class Runner {
       }
       if (!image && !postEdit && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
         const current = getEpisode(projectId,seasonId,episodeId);
+        const checkedBaseline=(target:typeof ep)=>{
+          const baseline=stepBaseline(target,step);
+          requireInput(isDeepStrictEqual(upstream,baseline),'上游文件或规格在任务执行期间已变更，已拒绝登记旧产物');
+          return baseline;
+        };
+        // 先阻止旧产物参与校验和自动补图，登记时在项目锁内再核对一次。
+        if (upstream) checkedBaseline(current);
         const written = current.files[step-1];
         if (!written.exists || !written.content.trim()) {
           result.error = `AI 已结束但未生成目标文件（${plan.outputRelPath}）`+(stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
         } else {
           const automatic = source==='autopilot';
+          if (retryingStep) requireInput(written.sha256!==ep.files[step-1].sha256 ||
+            written.mtimeMs!==ep.files[step-1].mtimeMs,'重试未更新上次失败的残留产物');
           if (automatic && step>=2) {
             if (step===2 || step===4) requireInput(current.detail.steps[step-1].status==='completed','产物校验未通过');
             if (step===3) requireInput(qaConclusion(written.content),'缺少唯一质检结论');
@@ -622,8 +632,9 @@ export class Runner {
           if (step>=2 && !result.error && !abort.signal.aborted && (automatic || written.sha256!==ep.files[step-1].sha256)) {
             await withProjectLock(projectId,()=>{
               const locked=getEpisode(projectId,seasonId,episodeId);
+              const baseline=checkedBaseline(locked);
               requireInput(locked.files[step-1].sha256===written.sha256,'验收期间目标文件已变化');
-              recordStep(locked,step);
+              recordStep(locked,step,baseline);
             });
           }
         }

@@ -262,7 +262,12 @@ function archiveRemote(ep:Episode,name:string,bytes:Buffer,startedAt:string,meta
   const existing = typeof meta.task_id==='string' && archivedHappywanVersion(t,meta.task_id);
   if (existing) return existing;
   const active = readVersions(t).versions.find(v=>v.isActive);
-  const activate = !active || Date.parse(String(active.meta?.startedAt ?? active.createdAt)) <= Date.parse(startedAt);
+  const started=Date.parse(startedAt);
+  const character=parseVoiceSeedCharacter(String(meta.shot_label ?? '')+' '+name);
+  const master=character && fs.statSync(resolveSafeProjectPath(ep.root,
+    '共享资产库/04_角色音色母带/音色_'+character+'.wav'),{throwIfNoEntry:false});
+  const activate = (!active || Date.parse(String(active.meta?.startedAt ?? active.createdAt))<=started) &&
+    !(master && master.mtimeMs>started);
   return commitGeneratedVersion(t,bytes,{source:'happywan',activate,seed,resolution,durationSec,meta:{...meta,startedAt,output_file:name}});
 }
 

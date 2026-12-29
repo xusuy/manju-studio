@@ -174,6 +174,9 @@ export const SeriesHomePage: React.FC = () => {
   const [missionSnapshot, setMissionSnapshot] = useState<MissionControlSnapshot | null>(null);
   const missionPanelRef = useRef<HTMLDivElement | null>(null);
   const seenRecentIdsRef = useRef<Set<string>>(new Set());
+  const snapshotInitializedRef = useRef<boolean>(false);
+  const monitorEpisodeIdRef = useRef<string>('');
+  monitorEpisodeIdRef.current = monitorEpisodeId;
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
   const [forceBlock, setForceBlock] = useState<{
     seasonId: string;
@@ -352,6 +355,7 @@ export const SeriesHomePage: React.FC = () => {
     if (!projectId) return;
     let cancelled = false;
     seenRecentIdsRef.current.clear();
+    snapshotInitializedRef.current = false;
 
     const applySnapshot = (snap: MissionControlSnapshot) => {
       if (cancelled) return;
@@ -360,7 +364,7 @@ export const SeriesHomePage: React.FC = () => {
       const newlyCompleted = snap.recentEvents.filter(
         (ev) => !seenRecentIdsRef.current.has(ev.id)
       );
-      if (seenRecentIdsRef.current.size > 0 && newlyCompleted.length > 0) {
+      if (snapshotInitializedRef.current && newlyCompleted.length > 0) {
         let shouldRefreshProject = false;
         for (const ev of newlyCompleted) {
           episodeCacheRef.current.delete(`${projectId}:${ev.seasonId}:${ev.episodeId}`);
@@ -380,6 +384,7 @@ export const SeriesHomePage: React.FC = () => {
       for (const ev of snap.recentEvents) {
         seenRecentIdsRef.current.add(ev.id);
       }
+      snapshotInitializedRef.current = true;
     };
 
     void api
@@ -515,18 +520,27 @@ export const SeriesHomePage: React.FC = () => {
       return;
     }
 
-    const latestFilmed = clipEps[clipEps.length - 1];
-    setMonitorEpisodeId(latestFilmed.episodeId);
-    setClipsLoading(true);
+    const currentMonitorId = monitorEpisodeIdRef.current;
+    const stillValid = currentMonitorId && clipEps.some((e) => e.episodeId === currentMonitorId);
+    const targetEpisodeId = stillValid ? currentMonitorId : clipEps[clipEps.length - 1].episodeId;
+    if (!stillValid) {
+      setMonitorEpisodeId(targetEpisodeId);
+      setClipsLoading(true);
+    }
 
-    void loadEpisodeDetail(latestFilmed.episodeId)
+    void loadEpisodeDetail(targetEpisodeId)
       .then((detail) => {
         if (cancelled) return;
         const classified = detail ? classifyEpisodeClips(detail) : [];
         const preferred = classified.filter((c) => c.kind !== 'voice');
         const list = preferred.length > 0 ? preferred : classified;
         setMonitorClips(list);
-        setActiveClipUrl(list[0]?.clip.url ?? '');
+        setActiveClipUrl((prev) => {
+          if (stillValid && prev && list.some((item) => item.clip.url === prev)) {
+            return prev;
+          }
+          return list[0]?.clip.url ?? '';
+        });
       })
       .finally(() => {
         if (!cancelled) setClipsLoading(false);

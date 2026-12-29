@@ -22,7 +22,7 @@ type Work = AutopilotEpisodeState & {
   unchangedCount?:number;
   postStartedAt?:string;
   retryAfter?:number;
-  retryStep?:Task['step'];
+  retryStep?:Task['step']; // 旧批次加载时迁入 pendingRetrySteps
 };
 type HistoryQuery = Partial<Record<'cursor'|'limit'|'days'|'seasonId'|'episodeKey'|'status'|'q',string|number>>;
 const now = ()=>new Date().toISOString();
@@ -31,6 +31,11 @@ const taskKey = (t:Task)=>t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.hap
   t.taskKind==='post_edit' ? 'postEdit' : 'step:'+t.step);
 const cents = (credits:number)=>Math.round(credits*100);
 const busy = (e:unknown)=>e instanceof ApiError && e.code==='RUN_ALREADY_ACTIVE';
+
+function markPending(w:Work,step:number) {
+  const pending=w.pendingRetrySteps ??= [];
+  if (!pending.includes(step)) pending.push(step);
+}
 
 function work({episodeKey,seasonId,episodeId,episodeNumber,title}:EpisodeDetail):Work {
   return {episodeKey,seasonId,episodeId,episodeNumber,title,status:'queued',currentStageLabel:'等待调度',
@@ -54,13 +59,15 @@ function describe(t:Task) {
     taskCategory='postEdit';
     taskLabel='剪映预装';
     targetNodeId='archive';
-  } else if (t.step===6) taskCategory='ledger';
+  } else if (t.step===6) {
+    taskCategory='ledger';
+    targetNodeId='archive';
+  }
   return {taskCategory,taskLabel,targetNodeId};
 }
 
 export class AutopilotManager {
   private states = new Map<string,AutopilotState>();
-  private capabilities = new Map<string,AutopilotCapabilityCheck>();
   private queued = new Map<string,Map<string,MissionControlTaskItem>>();
   private preparing = new Map<string,symbol>();
   private ticks = new Set<string>();
@@ -78,11 +85,36 @@ export class AutopilotManager {
     const state:AutopilotState = readAutopilotState(id) ?? {projectId:id,batchId:null,seasonId:'',status:'idle',
       config:null,updatedAt:now(),batchSpentCreditsCents:0,episodes:[],reservations:{}};
     this.states.set(id,state);
+    let changed=false;
+    if (state.status==='running' || state.status==='paused') {
+      // recoverRuns 在订阅前把运行中的任务标为 interrupted，只核对本批每步最后一次执行。
+      for (const w of state.episodes as Work[]) {
+        if (w.retryStep) {
+          markPending(w,w.retryStep);
+          delete w.retryStep;
+          changed=true;
+        }
+        const latest=new Map<number,AgentRunRecord>();
+        for (const r of this.runner.records.values()) {
+          if (r.projectId!==id || r.batchId!==state.batchId || r.episodeKey!==w.episodeKey ||
+              r.taskKind!=='general' || r.mode!=='cli' || r.source!=='autopilot') continue;
+          const previous=latest.get(r.step);
+          if (!previous || r.startedAt>previous.startedAt) latest.set(r.step,r);
+        }
+        for (const r of latest.values()) {
+          if (r.status==='interrupted' || r.status==='failed' || r.status==='cancelled') {
+            markPending(w,r.step);
+            changed=true;
+          }
+        }
+      }
+    }
     if (state.status==='running') {
       state.status='paused';
       state.pauseReason='服务已重启，请核对中断任务后续跑';
-      this.save(state);
+      changed=true;
     }
+    if (changed) this.save(state);
     return state;
   }
 
@@ -110,10 +142,8 @@ export class AutopilotManager {
     if (!hasHappywanScript) warnings.push('缺少工具/HappyWan视频生成客户端.py');
     if (!hasHappywanKey) warnings.push('未配置 HappyWan 密钥');
     if (!hasJianyingBuilder) warnings.push('缺少工具/剪映草稿构建工具.py');
-    const result={ready:!warnings.length,hasTextRunner,hasImageRunner,hasPostEditRunner,
+    return {ready:!warnings.length,hasTextRunner,hasImageRunner,hasPostEditRunner,
       hasHappywanScript,hasHappywanKey,hasJianyingBuilder,warnings};
-    this.capabilities.set(id,result);
-    return result;
   }
 
   private syncLimits() {
@@ -209,7 +239,7 @@ export class AutopilotManager {
     this.invalidate(s,w);
     w.status='queued';
     w.lastError=w.waitingReason=undefined;
-    w.retryAfter=w.retryStep=undefined;
+    w.retryAfter=undefined;
     w.retryMap={};
     w.updatedAt=now();
     this.save(s);
@@ -231,7 +261,8 @@ export class AutopilotManager {
 
   private videoRecord(id:string,w:Work,taskNo:string) {
     return [...this.runner.records.values()].find(r=>r.projectId===id && r.episodeKey===w.episodeKey &&
-      r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && (r.remoteTaskId || r.source==='autopilot'));
+      r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && (r.remoteTaskId || r.source==='autopilot' ||
+        r.status==='running' || r.status==='interrupted' || r.status==='failed'));
   }
 
   private live(s:AutopilotState,w:Work) {
@@ -268,15 +299,16 @@ export class AutopilotManager {
     const s=this.states.get(r.projectId);
     if (s && r.batchId && s.batchId===r.batchId && r.source==='autopilot') {
       const w:Work|undefined=s.episodes.find(v=>v.episodeKey===r.episodeKey);
-      if (w && (runnable(w) || r.taskKind==='video_gen')) {
+      if (w && (runnable(w) || w.status==='paused_error' || w.status==='paused_budget' || r.taskKind==='video_gen')) {
+        if (r.taskKind==='general' && r.mode==='cli') {
+          if (r.status==='completed') w.pendingRetrySteps=w.pendingRetrySteps?.filter(step=>step!==r.step);
+          else markPending(w,r.step);
+        }
         if (r.taskKind==='video_gen') this.reconcileVideo(s,w,r);
-        else if (r.status!=='completed') {
+        else if (runnable(w) && r.status!=='completed') {
           const reason=r.errorMessage ?? '任务中断';
           if (r.readonlyAuditViolation?.length || r.status==='cancelled') this.block(s,w,reason);
-          else {
-            if (r.taskKind==='general') w.retryStep=r.step;
-            this.failure(s,w,taskKey(r),reason);
-          }
+          else this.failure(s,w,taskKey(r),reason);
         }
         this.save(s);
       }
@@ -328,10 +360,25 @@ export class AutopilotManager {
     const queue=new Map<string,MissionControlTaskItem>();
     this.queued.set(id,queue);
     for (const w of s.episodes.slice() as Work[]) {
-      if (!runnable(w)) continue;
+      const paused=w.status==='paused_budget' || w.status==='paused_error';
+      if (!runnable(w) && !paused) continue;
       const ep=episodes.find(e=>e.detail.episodeKey===w.episodeKey);
       if (!ep) { this.block(s,w,'找不到本集目录'); continue; }
       const active=this.runner.active().filter(r=>r.projectId===id && r.episodeKey===w.episodeKey);
+      const needsRetry=(step:number)=>w.pendingRetrySteps?.includes(step);
+      const running=(t:Task)=>active.some(r=>taskKey(r)===taskKey(t));
+      const checkLedger=()=>{
+        w.ledgerDone=!!ep.state.step6Committed && !!ep.files[1].sha256 &&
+          ep.state.ledgerScriptSha256===ep.files[1].sha256 && Number(ep.ledger.已完成集数)>=w.episodeNumber &&
+          !running({step:6}) && !needsRetry(6) && !w.pendingRetrySteps?.some(step=>step<=3);
+        if (!w.ledgerDone || config.mode!=='until_episode' || w.episodeNumber>=config.targetEpisodeNumber ||
+            s.episodes.some(e=>e.episodeNumber===w.episodeNumber+1)) return;
+        const next=episodes.find(e=>e.detail.seasonId===w.seasonId && e.detail.episodeNumber===w.episodeNumber+1);
+        requireInput(next || !ep.detail.nextEpisodeId,'季内集号不连续，无法自动创建下一集');
+        const created=next?.detail ?? createEpisode(id,w.seasonId,false,undefined,true);
+        s.episodes.push(work(created));
+        this.scheduleTick(id);
+      };
       const wait=(t:Task,reason:string)=>{
         const key=w.episodeKey+':'+taskKey(t);
         queue.set(key,{id:key,projectId:id,seasonId:w.seasonId,episodeId:w.episodeId,episodeKey:w.episodeKey,
@@ -339,6 +386,11 @@ export class AutopilotManager {
           queuedAt:previous?.get(key)?.queuedAt ?? now(),waitingReason:reason});
         w.waitingReason=reason;
       };
+      if (paused) {
+        try { checkLedger(); }
+        catch (error) { this.block(s,w,String(error)); }
+        continue;
+      }
       if (!this.live(s,w)) { w.waitingReason='等待手动任务完成'; continue; }
       if (w.retryAfter && w.retryAfter>Date.now()) {
         setTimeout(()=>{if (this.live(s,w)) this.scheduleTick(id);},w.retryAfter-Date.now()).unref();
@@ -349,21 +401,19 @@ export class AutopilotManager {
       w.status='running';
       w.title=ep.detail.title;
       w.updatedAt=now();
-      const running=(t:Task)=>active.some(r=>taskKey(r)===taskKey(t));
       const dispatch=(t:Task)=>{
         if (!this.live(s,w) || running(t)) return;
         w.currentStageLabel=describe(t).taskLabel;
         try {
           const run=this.runner.start({...t,mode:'cli',source:'autopilot',batchId:s.batchId!,projectId:id,
             seasonId:w.seasonId,episodeId:w.episodeId,skipAutoImageGen:t.step===4 && !t.taskKind,
-            postEditMode:config.postEditMode});
+            postEditMode:config.postEditMode},undefined,!t.taskKind && needsRetry(t.step));
           if (t.taskKind==='post_edit') w.postStartedAt=run.startedAt;
-          if (!t.taskKind && w.retryStep===t.step) w.retryStep=undefined;
           active.push(run);
           return run;
         } catch (error) {
           if (busy(error)) return wait(t,'等待并发槽位或共享资源');
-          if (!t.taskKind) w.retryStep=t.step;
+          if (!t.taskKind) markPending(w,t.step);
           this.failure(s,w,taskKey(t),String(error));
         }
       };
@@ -371,8 +421,7 @@ export class AutopilotManager {
         const {files,state,detail}=ep;
         const steps=detail.steps;
         if (active.some(r=>r.taskKind==='general' && r.step<=3)) continue;
-        if (w.retryStep && w.retryStep<=3) { dispatch({step:w.retryStep}); continue; }
-        if (!files[0].content.trim()) { dispatch({step:1}); continue; }
+        if (needsRetry(1) || !files[0].content.trim()) { dispatch({step:1}); continue; }
         if (steps[0].status!=='completed' || steps[0].stale) {
           state.step1Approved=true;
           state.step1AutoApprovedBatchId=s.batchId!;
@@ -380,9 +429,9 @@ export class AutopilotManager {
           recordStep(ep,1);
         }
         if (detail.circuitBreakerTripped) { this.block(s,w,'质检返修已熔断'); continue; }
-        if (steps[1].status!=='completed' || steps[1].stale) { dispatch({step:2}); continue; }
+        if (needsRetry(2) || steps[1].status!=='completed' || steps[1].stale) { dispatch({step:2}); continue; }
         const verdict=qaConclusion(files[2].content);
-        if (!verdict || steps[2].stale || (verdict==='FAIL' && w.qaScriptHash && w.qaScriptHash!==files[1].sha256 &&
+        if (needsRetry(3) || !verdict || steps[2].stale || (verdict==='FAIL' && w.qaScriptHash && w.qaScriptHash!==files[1].sha256 &&
             !state.baselines?.[3])) {
           dispatch({step:3});
           continue;
@@ -398,19 +447,10 @@ export class AutopilotManager {
           continue;
         }
 
-        w.ledgerDone=!!state.step6Committed && state.ledgerScriptSha256===files[1].sha256 &&
-          Number(ep.ledger.已完成集数)>=w.episodeNumber && !running({step:6});
-        if (!w.ledgerDone || w.retryStep===6) dispatch({step:6});
-        else if (config.mode==='until_episode' && w.episodeNumber<config.targetEpisodeNumber &&
-            !s.episodes.some(e=>e.episodeNumber===w.episodeNumber+1)) {
-          const next=episodes.find(e=>e.detail.seasonId===w.seasonId && e.detail.episodeNumber===w.episodeNumber+1);
-          requireInput(next || !detail.nextEpisodeId,'季内集号不连续，无法自动创建下一集');
-          const created=next?.detail ?? createEpisode(id,w.seasonId,false,undefined,true);
-          s.episodes.push(work(created));
-          this.scheduleTick(id);
-        }
+        checkLedger();
+        if (!w.ledgerDone) dispatch({step:6});
         if (!this.live(s,w) || running({step:4})) continue;
-        if (w.retryStep===4 || steps[3].status!=='completed' || steps[3].stale) { dispatch({step:4}); continue; }
+        if (needsRetry(4) || steps[3].status!=='completed' || steps[3].stale) { dispatch({step:4}); continue; }
         const board=validateEpisode(ep,'storyboard') as StoryboardValidationReport;
         const missing=new Set(board.shots.flatMap(shot=>shot.resolvedAssets.filter(a=>!a.existsOnDisk).map(a=>a.ref)));
         for (const targetAssetRef of missing) {
@@ -421,7 +461,7 @@ export class AutopilotManager {
           else dispatch(image);
         }
         if (running({step:5})) continue;
-        if (w.retryStep===5 || !files[4].content.trim() || steps[4].stale) { dispatch({step:5}); continue; }
+        if (needsRetry(5) || !files[4].content.trim() || steps[4].stale) { dispatch({step:5}); continue; }
 
         const report=validateEpisode(ep,'happywan') as HappyWanValidationReport;
         const tasks=report.tasks.filter(t=>!t.isSkip);
@@ -614,7 +654,7 @@ export class AutopilotManager {
 
   getSnapshot(id:string):MissionControlSnapshot {
     const s=this.load(id);
-    const capabilities=this.capabilities.get(id) ?? this.checkCapabilities(id);
+    const capabilities=this.checkCapabilities(id);
     const tasks=this.items(s);
     const activeTasks=tasks.filter(t=>t.status==='running');
     const queuedTasks=[...this.queued.get(id)?.values() ?? []].filter(t=>

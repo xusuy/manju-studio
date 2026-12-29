@@ -565,9 +565,17 @@ export const EpisodeStudioPage: React.FC = () => {
             runningRecord = await api.getAgentRun(ep.activeRunId).catch(() => null);
           }
           if (reqId !== loadReqIdRef.current) return;
+          const trimmedDeepNode = deepNode?.trim() || '';
+          const isPlaceholderDeepNode = trimmedDeepNode === EMPTY_SHOT_NODE_ID;
+          const resolvedFromRun =
+            isPlaceholderDeepNode && runningRecord
+              ? resolveDefaultFocusNodeId(ep, sb?.shots ?? [], hw?.tasks ?? [], runningRecord)
+              : null;
           const focusId =
-            deepNode?.trim() ||
-            resolveDefaultFocusNodeId(ep, sb?.shots ?? [], hw?.tasks ?? [], runningRecord);
+            resolvedFromRun && resolvedFromRun !== EMPTY_SHOT_NODE_ID
+              ? resolvedFromRun
+              : trimmedDeepNode ||
+                resolveDefaultFocusNodeId(ep, sb?.shots ?? [], hw?.tasks ?? [], runningRecord);
           setSelectedNodeId(focusId);
           setInspectorTab(deepRunId ? 'ai' : 'node');
           setInspectorOpen(true);

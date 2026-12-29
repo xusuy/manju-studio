@@ -745,6 +745,7 @@ export interface AutopilotEpisodeState {
   postEditDone: boolean;
   qaAttempts: number;
   retryMap: Record<string, number>;
+  pendingRetrySteps?: number[];
   lastError?: string;
   updatedAt: string;
 }

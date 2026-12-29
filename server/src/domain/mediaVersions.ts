@@ -57,7 +57,8 @@ export function checkFormat(bytes:Buffer,name:string) {
 function stored(t:Target):MediaVersionManifest|undefined {
   if (!fs.existsSync(t.manifest)) return;
   const m:MediaVersionManifest = JSON.parse(fs.readFileSync(t.manifest,'utf8'));
-  requireInput(m?.targetKey===t.key && Array.isArray(m.versions) && m.versions.some(v=>v.versionId===m.activeVersionId),'版本清单损坏');
+  requireInput(m?.targetKey===t.key && Array.isArray(m.versions) && m.versions.length &&
+    ((t.taskNo && m.activeVersionId===null) || m.versions.some(v=>v.versionId===m.activeVersionId)),'版本清单损坏');
   for (const v of m.versions) {
     checkSegment(v.mainFileName);
     requireInput(/^v\d{3,}_\d{8}_\d{6}_[a-f0-9]{4}\.(png|jpe?g|webp|mp4)$/i.test(v.fileName) &&
@@ -145,7 +146,8 @@ function publish(t:Target,m:MediaVersionManifest,v:MediaVersionItem,bytes:Buffer
     for (const entry of m.versions) entry.isActive=entry===v;
     writes.push([main,bytes]);
   } else {
-    requireInput(m.activeVersionId,'候选版本需要已有的生效版本');
+    // 其他集可能已有较新的共享母带，本集首次归档也允许只保留候选底片。
+    requireInput(m.activeVersionId || t.taskNo,'候选版本需要已有的生效版本');
   }
   writes.push([t.folder+'/manifest.json',JSON.stringify(m,null,2)]);
   if (log && activate) {

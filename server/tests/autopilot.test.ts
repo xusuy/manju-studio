@@ -301,6 +301,18 @@ it('缺视频素材和全局内容门禁失败均不可估价，提示词同目�
   expect(quote).not.toHaveBeenCalled();
 });
 
+function mockRemoteVideo() {
+  const proc=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()});
+  vi.mocked(spawn).mockImplementationOnce(()=>{
+    queueMicrotask(()=>{
+      proc.stdout.write(JSON.stringify({task:{status:'succeeded',content:{url:'https://example.invalid/video'}}}));
+      proc.emit('close',0);
+    });
+    return proc as unknown as ReturnType<typeof spawn>;
+  });
+  return vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(mp4));
+}
+
 it('旧云端任务仅归档候选，重复恢复不查询、不下载、不改主文件和日志',async()=>{
   ready();
   const target=media.mediaTarget(id,clips+'任务01_新_720p.mp4');
@@ -310,15 +322,7 @@ it('旧云端任务仅归档候选，重复恢复不查询、不下载、不改�
     mode:'cli',taskKind:'video_gen',nonSandboxedCli:true,status:'interrupted',happywanTaskNo:'01',remoteTaskId:'old',
     startedAt:new Date(Date.now()-60000).toISOString()};
   hw.saveHappywanJob(record,{resolution:'480p',shotLabel:'镜01'});
-  const proc=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()});
-  vi.mocked(spawn).mockImplementationOnce(()=>{
-    queueMicrotask(()=>{
-      proc.stdout.write(JSON.stringify({task:{status:'succeeded',content:{url:'https://example.invalid/video'}}}));
-      proc.emit('close',0);
-    });
-    return proc as unknown as ReturnType<typeof spawn>;
-  });
-  const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(mp4));
+  const fetch=mockRemoteVideo();
   const first=await hw.recoverHappywanJob(ep(),record.runId,runner.records);
   const again=await hw.recoverHappywanJob(ep(),record.runId,runner.records);
   expect(first.manifest?.activeVersionId).toBe(current.activeVersionId);
@@ -504,3 +508,196 @@ it('进度推送仅用内存，事件防抖并在断流时取消心跳',async()=
   expect(res.write).toHaveBeenCalledTimes(2);
 });
 
+
+it.each(['running','interrupted','failed'] as const)('手动收费任务 %s 无远端编号也须先核对',async status=>{
+  ready();
+  const {quote,submit}=videos();
+  runner.records.set('manual',{runId:'manual',projectId:id,seasonId,episodeId,episodeKey,step:5,stageCode:'4B',
+    source:'manual',mode:'cli',taskKind:'video_gen',nonSandboxedCli:true,status,happywanTaskNo:'01',
+    startedAt:new Date().toISOString()});
+  const s=start();
+  await tick();
+  expect(s.episodes[0]).toMatchObject({status:'paused_error',lastError:expect.stringContaining('核对')});
+  manager.retryEpisode(id,episodeKey);
+  await tick();
+  expect(quote).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  expect(s.reservations).toEqual({});
+});
+
+it('其他任务和手动演练失败不拦截本条估价',async()=>{
+  ready();
+  const {quote}=videos();
+  const r:AgentRunRecord={runId:'dry',projectId:id,seasonId,episodeId,episodeKey,step:5,stageCode:'4B',source:'manual',
+    taskKind:'video_gen',mode:'dry-run',nonSandboxedCli:false,status:'failed',happywanTaskNo:'01',startedAt:new Date().toISOString()};
+  runner.records.set(r.runId,r);
+  runner.records.set('other',{...r,runId:'other',mode:'cli',happywanTaskNo:'02'});
+  start();
+  await tick();
+  expect(quote).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [2,'节拍表'],[3,'剧本'],[4,'剧本'],[4,'质检报告'],[5,'剧本'],[5,'分镜表'],[3,'规格']
+] as const)('Step %i 登记前拒绝执行期间变更的%s',async(step,upstream)=>{
+  ready();
+  const r=run({step,skipAutoImageGen:true});
+  if (upstream==='规格') store.saveState(id,episodeKey,{...ep().state,rhythmMode:'ensemble'});
+  else output(upstream,'已替换上游');
+  fs.appendFileSync(file(ep().files[step-1].relPath),'\n新产物');
+  finish(r);
+  await tick(1);
+  expect(runner.records.get(r.runId)).toMatchObject({status:'failed',
+    errorMessage:expect.stringContaining('上游文件或规格在任务执行期间已变更，已拒绝登记旧产物')});
+  expect(store.readState(id)[episodeKey].baselines?.[step]).toBeUndefined();
+});
+
+it('较新共享音色阻止恢复旧定音，首条候选可重读且不触发抽音',async()=>{
+  ready();
+  const wav='共享资产库/04_角色音色母带/音色_甲.wav';
+  write(wav,'新母带');
+  const startedAt=new Date(fs.statSync(file(wav)).mtimeMs-60000).toISOString();
+  const record:AgentRunRecord={runId:'voice-old',projectId:id,seasonId,episodeId,episodeKey,step:5,stageCode:'4B',
+    mode:'cli',taskKind:'video_gen',nonSandboxedCli:true,status:'interrupted',happywanTaskNo:'91',
+    remoteTaskId:'old-voice',startedAt};
+  hw.saveHappywanJob(record,{resolution:'480p',shotLabel:'音色定音·甲'});
+  const fetch=mockRemoteVideo();
+  vi.mocked(spawnSync).mockClear();
+  const result=await hw.recoverHappywanJob(ep(),record.runId,runner.records);
+  expect(result.manifest).toMatchObject({activeVersionId:null,versions:[{isActive:false,meta:{task_id:'old-voice'}}]});
+  expect(fs.readFileSync(file(result.manifest!.versions[0].relPath))).toEqual(mp4);
+  const again=await hw.recoverHappywanJob(ep(),record.runId,runner.records);
+  expect(again.manifest?.versions).toHaveLength(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(spawnSync).mock.calls.some(([cmd])=>cmd==='ffmpeg')).toBe(false);
+  expect(fs.readFileSync(file(wav),'utf8')).toBe('新母带');
+  expect(ep().detail.videoClips).toHaveLength(0);
+  expect(fs.existsSync(file(clips+'HappyWan任务记录.json'))).toBe(false);
+});
+
+it('只读违规后重试不能拍板残留节拍，重新验收通过才清除待重试标记',async()=>{
+  const s=start();
+  await tick();
+  output('节拍表','违规残留');
+  finish(runner.active()[0],{exitCode:0,readonlyAuditViolation:['规则库/只读.md']});
+  await tick();
+  expect(store.readAutopilotState(id)?.episodes[0]).toMatchObject({status:'paused_error',pendingRetrySteps:[1]});
+  manager.retryEpisode(id,episodeKey);
+  await tick();
+  expect(runner.active().map(r=>r.step)).toEqual([1]);
+  finish(runner.active()[0]);
+  await tick();
+  expect(s.episodes[0].pendingRetrySteps).toEqual([1]);
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  await tick(1600);
+  output('节拍表','重新执行通过');
+  finish(runner.active()[0]);
+  await tick();
+  expect(store.readAutopilotState(id)?.episodes[0].pendingRetrySteps).toEqual([]);
+  expect(store.readState(id)[episodeKey].step1Approved).toBe(true);
+  expect(runner.active().map(r=>r.step)).toEqual([2]);
+});
+
+it('重启识别中断时残留的 PASS 报告，续跑必须再次执行独立质检',async()=>{
+  ready();
+  output('质检报告','');
+  start();
+  await tick();
+  expect(runner.active()[0].step).toBe(3);
+  output('质检报告',pass);
+  vi.clearAllTimers();
+  runner=new Runner();
+  manager=new AutopilotManager(runner,[id]);
+  expect(store.readAutopilotState(id)?.episodes[0].pendingRetrySteps).toEqual([3]);
+  const s=manager.resume(id);
+  await tick();
+  expect(runner.active().map(r=>r.step)).toEqual([3]);
+  expect(s.episodes[0].pendingRetrySteps).toEqual([3]);
+  output('质检报告',pass+'\n重新核对');
+  finish(runner.active()[0]);
+  await tick(1);
+  expect(store.readAutopilotState(id)?.episodes[0].pendingRetrySteps).toEqual([]);
+});
+
+it('并行失败的步骤跨暂停与重启分别保留，完成一项不清除另一项',async()=>{
+  ready('',false);
+  output('分镜表','');
+  start();
+  await tick();
+  const [ledger,story]=runner.active();
+  output('分镜表',board);
+  finish(story,{exitCode:0,readonlyAuditViolation:['规则库/只读.md']});
+  finish(ledger,{exitCode:1,readonlyAuditViolation:[]});
+  await tick();
+  vi.clearAllTimers();
+  runner=new Runner();
+  manager=new AutopilotManager(runner,[id]);
+  const s=manager.resume(id);
+  manager.retryEpisode(id,episodeKey);
+  await tick();
+  expect(s.episodes[0].pendingRetrySteps?.slice().sort()).toEqual([4,6]);
+  expect(runner.active().map(r=>r.step)).toEqual([6,4]);
+  write(scanner.ledgerPath,'{"已完成集数":1}');
+  finish(runner.active()[0]);
+  await tick();
+  expect(store.readAutopilotState(id)?.episodes[0].pendingRetrySteps).toEqual([4]);
+});
+
+it.each(['paused_budget','paused_error'])('本集先进入 %s，随后账本通过仍只解锁下一集一次',async status=>{
+  ready(status==='paused_budget' ? task('01') : task('01','缺图.png'),false);
+  const {submit}=videos();
+  const s=start({mode:'until_episode',targetEpisodeNumber:2,maxEpisodeCredits:1});
+  await tick();
+  expect(s.episodes[0].status).toBe(status);
+  expect(s.episodes).toHaveLength(1);
+  const ledger=runner.active()[0];
+  expect(ledger.step).toBe(6);
+  write(scanner.ledgerPath,'{"已完成集数":1}');
+  finish(ledger);
+  await tick(120);
+  manager.scheduleTick(id);
+  await tick();
+  expect(s.episodes[0]).toMatchObject({status,ledgerDone:true});
+  expect(s.episodes.map(w=>w.episodeNumber)).toEqual([1,2]);
+  expect(scanner.scanProject(id).episodes).toHaveLength(2);
+  expect(runner.active().map(r=>[r.episodeId,r.step])).toEqual([['第02集',1]]);
+  expect(submit).not.toHaveBeenCalled();
+},10000);
+
+it('刷新快照立即反映执行器启用状态，账本的活动和历史深链均指向归档',()=>{
+  ready();
+  vi.mocked(store.getProfiles).mockReturnValueOnce([]);
+  expect(manager.getSnapshot(id).capabilities.ready).toBe(false);
+  run({step:6});
+  const next=manager.getSnapshot(id);
+  expect(next.capabilities.ready).toBe(true);
+  expect(next.activeTasks[0]).toMatchObject({taskCategory:'ledger',targetNodeId:'archive'});
+  expect(manager.getHistory(id).items[0].targetNodeId).toBe('archive');
+});
+
+it('运行时更换剧本规格优先报告上游变化，不能误报旧剧本不合格',async()=>{
+  ready();
+  const r=run({step:2,source:'autopilot'});
+  store.saveState(id,episodeKey,{...ep().state,scriptSpec:120});
+  output('剧本',script+'\n△ 仍按原规格');
+  finish(r);
+  await tick(1);
+  expect(runner.records.get(r.runId)?.errorMessage).toContain('上游文件或规格在任务执行期间已变更，已拒绝登记旧产物');
+  expect(store.readState(id)[episodeKey].baselines?.[2]).toBeUndefined();
+});
+
+it('已通过初验但排队等待登记时剧本又变更，锁内仍拒绝登记质检结果',async()=>{
+  ready();
+  const {withProjectLock}=await import('../src/domain/projectWriteLock.js');
+  const r=run({step:3});
+  output('质检报告',pass+'\n本轮验收');
+  await withProjectLock(id,async()=>{
+    finish(r);
+    await tick(1);
+    expect(runner.records.get(r.runId)?.status).toBe('running');
+    output('剧本',script+'\n△ 等待登记时改稿');
+  });
+  await tick(1);
+  expect(runner.records.get(r.runId)?.errorMessage).toContain('上游文件或规格在任务执行期间已变更，已拒绝登记旧产物');
+  expect(store.readState(id)[episodeKey].baselines?.[3]).toBeUndefined();
+});

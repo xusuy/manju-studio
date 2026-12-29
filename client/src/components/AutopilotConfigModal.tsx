@@ -77,6 +77,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
   const [concurrency, setConcurrency] = useState<AutopilotConcurrencyConfig>(DEFAULT_CONCURRENCY);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [latestCapabilities, setLatestCapabilities] = useState<AutopilotCapabilityCheck | null>(null);
 
   useEffect(() => {
     if (!open || !season) return;
@@ -90,7 +91,25 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     }
     setFormError(null);
     setSubmitting(false);
+    setLatestCapabilities(null);
   }, [open, season, latestEpisode, knownSeasonTarget]);
+
+  // Refresh latest environment capabilities whenever the modal opens
+  useEffect(() => {
+    if (!open || !project?.projectId) return;
+    let cancelled = false;
+    void api
+      .getAutopilotSnapshot(project.projectId)
+      .then((snap) => {
+        if (!cancelled) setLatestCapabilities(snap.capabilities);
+      })
+      .catch(() => {
+        // fallback to parent prop capabilities
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, project?.projectId]);
 
   const selectedStartEp = useMemo(
     () => episodes.find((e) => e.episodeId === startEpisodeId) ?? latestEpisode,
@@ -99,7 +118,8 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
 
   if (!open || !project || !season) return null;
 
-  const capsReady = capabilities ? capabilities.ready : true;
+  const activeCapabilities = latestCapabilities ?? capabilities;
+  const capsReady = activeCapabilities ? activeCapabilities.ready : true;
   const startEpNum = selectedStartEp?.episodeNumber ?? 1;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -135,7 +155,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         setFormError('单集积分上限需为正数，或勾选“不限”。');
         return;
       }
-      epLimit = Math.round(v);
+      epLimit = Math.round(v * 100) / 100;
     }
 
     let batchLimit: number | null = null;
@@ -145,7 +165,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         setFormError('整批总积分上限需为正数，或勾选“不限”。');
         return;
       }
-      batchLimit = Math.round(v);
+      batchLimit = Math.round(v * 100) / 100;
     }
 
     setSubmitting(true);
@@ -219,17 +239,17 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         {/* Body */}
         <form onSubmit={handleSubmit} className="max-h-[calc(90vh-140px)] space-y-5 overflow-y-auto px-6 py-5 scrollbar-thin">
           {/* Capabilities Pre-check */}
-          {capabilities && (
+          {activeCapabilities && (
             <div
               className={cn(
                 'rounded-xl border px-4 py-3 text-xs',
-                capabilities.ready
+                activeCapabilities.ready
                   ? 'border-emerald-400/30 bg-emerald-500/[0.07] text-emerald-200'
                   : 'border-rose-400/45 bg-rose-500/[0.1] text-rose-100'
               )}
             >
               <div className="flex items-center gap-2 font-semibold">
-                {capabilities.ready ? (
+                {activeCapabilities.ready ? (
                   <>
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                     <span>本机环境与执行器预检通过</span>
@@ -243,12 +263,12 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
                 {[
-                  { label: '文字编导', ok: capabilities.hasTextRunner },
-                  { label: '资产补图', ok: capabilities.hasImageRunner },
-                  { label: '剪映预装', ok: capabilities.hasPostEditRunner },
-                  { label: '生片脚本', ok: capabilities.hasHappywanScript },
-                  { label: '生片密钥', ok: capabilities.hasHappywanKey },
-                  { label: '草稿工具', ok: capabilities.hasJianyingBuilder },
+                  { label: '文字编导', ok: activeCapabilities.hasTextRunner },
+                  { label: '资产补图', ok: activeCapabilities.hasImageRunner },
+                  { label: '剪映预装', ok: activeCapabilities.hasPostEditRunner },
+                  { label: '生片脚本', ok: activeCapabilities.hasHappywanScript },
+                  { label: '生片密钥', ok: activeCapabilities.hasHappywanKey },
+                  { label: '草稿工具', ok: activeCapabilities.hasJianyingBuilder },
                 ].map((item) => (
                   <span
                     key={item.label}
@@ -263,9 +283,9 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                   </span>
                 ))}
               </div>
-              {capabilities.warnings.length > 0 && (
+              {activeCapabilities.warnings.length > 0 && (
                 <ul className="mt-2.5 list-disc space-y-1 pl-4 text-rose-100/90">
-                  {capabilities.warnings.map((w, idx) => (
+                  {activeCapabilities.warnings.map((w, idx) => (
                     <li key={idx}>{w}</li>
                   ))}
                 </ul>
@@ -452,8 +472,8 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                 </div>
                 <input
                   type="number"
-                  min={1}
-                  step={100}
+                  min={0.01}
+                  step="any"
                   disabled={unlimitedEpisodeCredits}
                   value={maxEpisodeCredits}
                   onChange={(e) => setMaxEpisodeCredits(e.target.value)}
@@ -475,8 +495,8 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                 </div>
                 <input
                   type="number"
-                  min={1}
-                  step={500}
+                  min={0.01}
+                  step="any"
                   disabled={unlimitedBatchCredits}
                   value={maxBatchCredits}
                   onChange={(e) => setMaxBatchCredits(e.target.value)}
