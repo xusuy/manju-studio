@@ -68,9 +68,27 @@ function stored(t:Target):MediaVersionManifest|undefined {
   return m;
 }
 
+const versionSummaryCache = new Map<string, { mtimeMs: number; size: number; versionCount: number; activeVersionNo: number }>();
+
 export function versionSummary(id:string,rel:string) {
-  const m = stored(mediaTarget(id,rel));
-  return {versionCount:m?.versions.length ?? 1,activeVersionNo:m?.versions.find(v=>v.isActive)?.versionNo ?? 1};
+  const t = mediaTarget(id,rel);
+  const st = fs.statSync(t.manifest, { throwIfNoEntry: false });
+  if (!st?.isFile()) {
+    versionSummaryCache.delete(t.manifest);
+    return {versionCount:1,activeVersionNo:1};
+  }
+  const cached = versionSummaryCache.get(t.manifest);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return {versionCount:cached.versionCount,activeVersionNo:cached.activeVersionNo};
+  }
+  const m = stored(t);
+  const summary = {versionCount:m?.versions.length ?? 1,activeVersionNo:m?.versions.find(v=>v.isActive)?.versionNo ?? 1};
+  if (versionSummaryCache.size >= 600) {
+    const first = versionSummaryCache.keys().next().value;
+    if (first !== undefined) versionSummaryCache.delete(first);
+  }
+  versionSummaryCache.set(t.manifest, { mtimeMs: st.mtimeMs, size: st.size, ...summary });
+  return summary;
 }
 
 function taskFiles(t:Target) {

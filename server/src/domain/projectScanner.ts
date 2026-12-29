@@ -5,7 +5,7 @@ import { ALLOWED_MEDIA_EXTS, MAX_QA_RETRIES, PIPELINE_STAGES, type AgentRunRecor
   type ProjectAssetsPayload, type ProjectDetail, type ScreenOrientation, type SeasonBlueprint, type SeasonSummary } from '@manju/shared';
 import { WORKSPACE_ROOT } from '../config.js';
 import { found } from '../errors.js';
-import { projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
+import { checkSegment, projectRoot, registerProjects, resolveSafeProjectPath, sensitive } from '../security/pathGuard.js';
 import { readState } from './runtimeStore.js';
 import { listPickups } from './pickupStore.js';
 import { buildSteps, circuitBlocked, episodeScriptConfig, expand, type Episode } from './pipelineState.js';
@@ -105,21 +105,43 @@ export function readLedger(root:string) {
 
 function media(id:string, dir:string, category:MediaAssetCategory):MediaAssetItem[] {
   const root = projectRoot(id);
+  const dirAbs = resolveSafeProjectPath(root, dir);
+  const dirStat = fs.statSync(dirAbs, { throwIfNoEntry: false });
+  if (!dirStat?.isDirectory()) return [];
+  const entries = fs.readdirSync(dirAbs, { withFileTypes: true }).filter(f => !f.isSymbolicLink() && !sensitive(f.name));
+  // Check once per directory which versioned keys exist under .versions/ to avoid redundant manifest lookups
+  let versionKeys: Set<string> | null = null;
+  const hasVersionsDir = entries.some(e => e.isDirectory() && e.name.toLowerCase() === '.versions');
+  if (hasVersionsDir) {
+    const vAbs = path.join(dirAbs, '.versions');
+    try {
+      versionKeys = new Set(fs.readdirSync(vAbs, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name));
+    } catch {
+      versionKeys = null;
+    }
+  }
   const result:MediaAssetItem[] = [];
-  for (const entry of list(root,dir)) {
+  for (const entry of entries) {
     const name = entry.name;
     if (name.toLowerCase()==='.versions') continue;
     const ext = path.extname(name).toLowerCase();
     const relPath = dir+'/'+name;
     if (entry.isDirectory() && category === 'evidence') result.push(...media(id,relPath,category));
     if (!entry.isFile() || !ALLOWED_MEDIA_EXTS.some(e=>e===ext) || (category === 'video_clip' && ext !== '.mp4')) continue;
+    checkSegment(name);
     const actual = category === 'character_front' && name.includes('三视图') ? 'character_sheet'
       : category === 'prop' && name.startsWith('道具UI_') ? 'ui_board' : category;
-    const {size,mtimeMs} = fs.statSync(resolveSafeProjectPath(root,relPath));
+    const {size,mtimeMs} = fs.statSync(path.join(dirAbs, name));
     const url = mediaUrl(id,relPath)+'?v='+mtimeMs;
     const versioned = category==='video_clip' || (category!=='voice' && category!=='sfx' && category!=='evidence' && ['.png','.jpg','.jpeg','.webp'].includes(ext));
+    let vMeta: { versionCount?: number; activeVersionNo?: number } = {};
+    if (versioned) {
+      const taskNo = category === 'video_clip' ? /^任务(\d{2})_/.exec(name)?.[1] : undefined;
+      const vKey = taskNo ? '任务'+taskNo : name;
+      vMeta = versionKeys?.has(vKey) ? versionSummary(id, relPath) : { versionCount: 1, activeVersionNo: 1 };
+    }
     result.push({id:relPath,name,relPath,category:actual,ext,size,url,posterUrl:ext==='.mp4' ? url+'&poster=1' : undefined,
-      ...versioned ? versionSummary(id,relPath) : {}});
+      ...vMeta});
   }
   return result;
 }
@@ -449,6 +471,76 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
   return {detail,episodes,assets};
 }
 
-export function getEpisode(id:string, season:string, episode:string, active?:AgentRunRecord[]) {
-  return found(scanProject(id,active).episodes.find(e=>e.detail.seasonId===season && e.detail.episodeId===episode));
+export function scanProjectRules(projectId:string) {
+  const root = projectRoot(projectId);
+  const dirAbs = resolveSafeProjectPath(root, '规则库');
+  if (!fs.statSync(dirAbs, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return fs.readdirSync(dirAbs, { withFileTypes: true })
+    .filter(f => !f.isSymbolicLink() && !sensitive(f.name) && f.isFile() && f.name.endsWith('.md'))
+    .map(({name}) => {
+      checkSegment(name);
+      return { name, relPath: '规则库/' + name, size: fs.statSync(path.join(dirAbs, name)).size, readOnly: true as const };
+    });
+}
+
+export function scanProjectAssets(projectId:string, seasonId?:string):ProjectAssetsPayload {
+  const root = projectRoot(projectId);
+  const shared = sharedDirs.map((dir,i)=>media(projectId,'共享资产库/'+dir,(['character_front','prop','scene_shared','voice','sfx'] as const)[i]));
+  const [characters,propsAndUi,scenes,voices,sfx] = shared;
+  const evidences = media(projectId,'确权证物库','evidence');
+  const seasonDirsFound = list(root,'分季生产').filter(d=>d.isDirectory() && /^第(\d+)季(?:_(.+))?$/.test(d.name));
+  if (seasonId) found(seasonDirsFound.find(d=>d.name===seasonId));
+  const targetSeasons = seasonId ? seasonDirsFound.filter(d=>d.name===seasonId) : seasonDirsFound;
+  const seasonAssets:MediaAssetItem[] = [];
+  for (const dir of targetSeasons) {
+    const seasonDir = '分季生产/'+dir.name;
+    seasonAssets.push(...seasonDirs.flatMap((d,i)=>media(projectId,seasonDir+'/本季专属资产/'+d,(['scene_season','guest','season_prop'] as const)[i])));
+  }
+  return {characters,propsAndUi,scenes,voices,sfx,evidences,seasonAssets};
+}
+
+export function getEpisode(id:string, seasonId:string, episodeId:string, active:AgentRunRecord[] = []):Episode {
+  const root = projectRoot(id);
+  const m = found(/^第(\d+)季(?:_(.+))?$/.exec(seasonId) ?? undefined);
+  if (!/^第\d+集$/.test(episodeId)) found(undefined);
+  const seasonNumber = +m[1];
+  const seasonTitle = m[2] ?? seasonId;
+  const seasonDir = '分季生产/'+seasonId;
+  const epDirs = list(root, seasonDir+'/分集产出')
+    .filter(d=>d.isDirectory() && /^第\d+集$/.test(d.name))
+    .sort((a,b)=>a.name.localeCompare(b.name,'zh',{numeric:true}));
+  const idx = epDirs.findIndex(d=>d.name===episodeId);
+  if (idx < 0) found(undefined);
+  const ledger = readLedger(root).parsed;
+  const progress = readFile(root,'PROGRESS.md').content;
+  const states = readState(id);
+  const shared = sharedDirs.map((dir,i)=>media(id,'共享资产库/'+dir,(['character_front','prop','scene_shared','voice','sfx'] as const)[i]));
+  const local = seasonDirs.flatMap((d,i)=>media(id,seasonDir+'/本季专属资产/'+d,(['scene_season','guest','season_prop'] as const)[i]));
+  const evidences = media(id,'确权证物库','evidence');
+  const projectName = String(ledger.项目名称 ?? id);
+  const seasonProgress = progress.split(/(?=^#{1,6}\s)/m).filter(section=>{
+    const number = parseSeasonNumber(section.match(/^#{1,6}\s+(.+)/)?.[1] ?? '');
+    return number === undefined || number === seasonNumber;
+  }).join('');
+  const episodeNumber = Number(episodeId.slice(1,-1));
+  const episodeKey = 'S'+pad(seasonNumber)+'E'+pad(episodeNumber);
+  const episodeDir = seasonDir+'/分集产出/'+episodeId;
+  const state = states[episodeKey] ?? {};
+  const {spec:scriptSpec,rhythmMode} = episodeScriptConfig(state, episodeNumber);
+  const files = PIPELINE_STAGES.map(s=>readFile(root,expand(s.outputTemplate!,{episodeDir,seasonDir})));
+  const videoClips = videos(id,episodeDir+'/视频底片');
+  const pickups = listPickups(id,root,episodeDir);
+  const postEdit = scanPostEdit(id,root,episodeDir,episodeId,videoClips,files[4]?.content ?? '');
+  const run = active.find(r=>r.projectId===id && r.episodeKey===episodeKey);
+  const title = resolveEpisodeTitle(seasonProgress,episodeId,episodeNumber,files);
+  const detail:EpisodeDetail = {projectId:id,projectName,seasonId,seasonNumber,seasonTitle,episodeId,episodeNumber,
+    episodeKey,title,rhythmMode,scriptSpec,steps:[],qaRejectCount:state.qaRejectCount ?? 0,maxQaRetries:MAX_QA_RETRIES,
+    circuitBreakerTripped:circuitBlocked(state),videoClips,pickups,postEdit,progressDiscrepancies:discrepancies(progress,episodeNumber,videoClips),
+    projectSharedEvidences:evidences,episodeArchiveDone:!!state.step7Archived,activeRunId:run?.runId,
+    nextEpisodeId:epDirs[idx+1]?.name,canCreateNextEpisode:false};
+  const ep:Episode = {root,seasonDir,episodeDir,ledger,state,files,assets:[...shared.flat(),...local],detail};
+  detail.steps = buildSteps(ep,run?.step);
+  detail.canCreateNextEpisode = !detail.nextEpisodeId && detail.steps[5].status === 'completed';
+  if (!detail.canCreateNextEpisode) detail.nextEpisodeBlockReason = detail.nextEpisodeId ? '下一集已存在' : '请先确认账本与进度回写';
+  return ep;
 }

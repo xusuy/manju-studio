@@ -21,12 +21,29 @@ function environment() {
   return {...env,PYTHONIOENCODING:'utf-8'};
 }
 
-function executable(type:TrustedRunnerType):string|undefined {
+const EXEC_CACHE_TTL_MS = 60_000;
+const execCache = new Map<TrustedRunnerType, { resolved: string | undefined; ts: number }>();
+
+export function clearExecutableCache() {
+  execCache.clear();
+}
+
+function executable(type:TrustedRunnerType, bypassCache = false):string|undefined {
   if (!TRUSTED_RUNNER_TYPES.includes(type)) throw new ApiError(400,'UNSUPPORTED_RUNNER','不支持的执行器');
+  const now = Date.now();
+  if (!bypassCache) {
+    const cached = execCache.get(type);
+    if (cached && now - cached.ts < EXEC_CACHE_TTL_MS) return cached.resolved;
+  }
   try {
-    return locateExecutable(type);
+    const resolved = locateExecutable(type);
+    execCache.set(type, { resolved, ts: now });
+    return resolved;
   } catch (err) {
-    if (err instanceof Error && 'code' in err && (err.code==='EPERM' || err.code==='ENOENT' || err.code==='EACCES')) return undefined;
+    if (err instanceof Error && 'code' in err && (err.code==='EPERM' || err.code==='ENOENT' || err.code==='EACCES')) {
+      execCache.set(type, { resolved: undefined, ts: now });
+      return undefined;
+    }
     throw err;
   }
 }
@@ -130,7 +147,7 @@ function command(file:string,args:string[]) {
 }
 
 export function probe(runnerType:TrustedRunnerType):AgentProbeResult {
-  const resolvedPath = executable(runnerType);
+  const resolvedPath = executable(runnerType, true);
   const profileId = runnerType;
   if (!resolvedPath) return {profileId,runnerType,available:false,error:'未找到执行器'};
   const cmd = command(resolvedPath,['--version']);

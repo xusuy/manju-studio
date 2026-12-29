@@ -52,18 +52,28 @@ media.get<{projectId:string;0:string}>('/:projectId/*',(req,res,next)=>{
   const stat = fs.statSync(file,{throwIfNoEntry:false});
   if (!stat?.isFile()) throw new ApiError(404,'NOT_FOUND','媒体不存在');
   const {size} = stat;
+  const hasVersionParam = typeof req.query.v === 'string' && req.query.v.length > 0;
+  const cacheHeader = hasVersionParam ? 'public, max-age=31536000, immutable' : 'private, max-age=60';
   if (req.method==='GET' && req.query.poster==='1' && path.extname(file).toLowerCase()==='.mp4') {
     const raw = req.query.offset ?? '0';
     requireInput(typeof raw==='string' && raw.trim() && Number.isFinite(Number(raw)) && Number(raw)>=0,'抽帧偏移量不合法');
     const offset = Math.round(Math.min(600,Number(raw))*10)/10;
     const key = sha256([req.params.projectId,req.params[0],stat.mtimeMs,size,offset].join(':'));
+    const etag = `W/"poster-${key.slice(0,24)}"`;
+    res.set({'Cache-Control':cacheHeader,'ETag':etag});
+    if (req.headers['if-none-match'] === etag) { res.status(304).end(); return; }
     const cache = path.join(posters,key+'.jpg');
     if (fs.existsSync(cache)) return res.type('jpg').send(fs.readFileSync(cache));
     if (!inFlight.has(key)) inFlight.set(key,extract(file,offset,cache).finally(()=>inFlight.delete(key)));
     inFlight.get(key)!.then(bytes=>res.type('jpg').send(bytes)).catch(next);
     return;
   }
-  res.type(file).set('Accept-Ranges','bytes');
+  const etag = `W/"${size}-${Math.trunc(stat.mtimeMs)}"`;
+  res.type(file).set({'Accept-Ranges':'bytes','Cache-Control':cacheHeader,'ETag':etag});
+  if (req.headers.range === undefined && req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
   let start = 0, end = size-1;
   if (req.headers.range !== undefined) {
     const m = /^bytes=(\d*)-(\d*)$/i.exec(req.headers.range);

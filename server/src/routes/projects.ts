@@ -6,7 +6,7 @@ import { projectRoot, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { ApiError, requireInput } from '../errors.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { readFile } from '../domain/files.js';
-import { discoverProjects, ledgerPath, readLedger, scanProject } from '../domain/projectScanner.js';
+import { discoverProjects, ledgerPath, readLedger, scanProject, scanProjectAssets, scanProjectRules } from '../domain/projectScanner.js';
 import { createProject } from '../domain/projectScaffolder.js';
 import { recordStep } from '../domain/pipelineState.js';
 import type { Runner } from '../agents/runner.js';
@@ -25,9 +25,9 @@ export function projectRoutes(runner:Runner) {
   router.get('/:projectId/assets',(req,res)=>{
     const {seasonId} = req.query;
     requireInput(seasonId === undefined || typeof seasonId === 'string');
-    res.json({ok:true,data:scanProject(req.params.projectId).assets(seasonId)});
+    res.json({ok:true,data:scanProjectAssets(req.params.projectId,seasonId)});
   });
-  router.get('/:projectId/rules',(req,res)=>res.json({ok:true,data:scanProject(req.params.projectId).detail.rules}));
+  router.get('/:projectId/rules',(req,res)=>res.json({ok:true,data:scanProjectRules(req.params.projectId)}));
   router.get('/:projectId/ledger',(req,res)=>res.json({ok:true,data:readLedger(projectRoot(req.params.projectId))}));
   router.get('/:projectId/file',(req,res)=>{
     requireInput(typeof req.query.path === 'string');
