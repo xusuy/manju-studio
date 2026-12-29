@@ -84,9 +84,13 @@ export function getProfiles(): AgentProfile[] {
       : p);
   }
   const hasDsh = result.some(p => p.runnerType === 'dsh' || p.id === 'ai-dsh-workbuddy');
+  const freshDsh = fresh.find(p => p.id === 'ai-dsh-workbuddy');
   if (hasAuto && !hasDsh) {
-    const freshDsh = fresh.find(p => p.id === 'ai-dsh-workbuddy');
     if (freshDsh) result = [...result, freshDsh];
+  } else if (freshDsh?.resolvedPath) {
+    result = result.map(p => (p.id === 'ai-dsh-workbuddy' && p.autoConfigured && p.resolvedPath !== freshDsh.resolvedPath)
+      ? { ...p, resolvedPath: freshDsh.resolvedPath }
+      : p);
   }
   return result;
 }

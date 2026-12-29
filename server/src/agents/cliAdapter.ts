@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -30,12 +31,65 @@ function executable(type:TrustedRunnerType):string|undefined {
   }
 }
 
+function dshAcpDir(cmdPath:string):string|undefined {
+  try {
+    const real = fs.realpathSync(cmdPath);
+    const dir = path.dirname(real);
+    const acpApp = path.join(dir,'node_modules','@deepseek-ai','dsh','node_modules','@deepseek-ai','dsh-acp-app');
+    if (fs.statSync(acpApp,{throwIfNoEntry:false})?.isDirectory()) return dir;
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+function locateDshWithAcp(wherePaths:string[]):string|undefined {
+  const candidates:string[] = [];
+  // 1. 优先复用本机 agent-cast 已验证通过的 dsh 路径
+  try {
+    const castCfg = path.join(os.homedir(),'.config','agent-cast','config.json');
+    if (fs.statSync(castCfg,{throwIfNoEntry:false})?.isFile()) {
+      const parsed = JSON.parse(fs.readFileSync(castCfg,'utf8')) as {members?:{dsh?:{cmd?:string[]}}};
+      const cmd0 = parsed?.members?.dsh?.cmd?.[0];
+      if (typeof cmd0 === 'string' && path.isAbsolute(cmd0)) candidates.push(cmd0);
+    }
+  } catch { /* ignore */ }
+  // 2. PATH 命中的候选
+  candidates.push(...wherePaths);
+  // 3. Windows nvm 多版本目录扫描（高版本优先）
+  if (windows) {
+    const nvmRoot = process.env.NVM_HOME || path.join(os.homedir(),'AppData','Roaming','nvm');
+    if (fs.statSync(nvmRoot,{throwIfNoEntry:false})?.isDirectory()) {
+      const dirs = fs.readdirSync(nvmRoot,{withFileTypes:true})
+        .filter(e=>e.isDirectory() && /^v\d+/i.test(e.name))
+        .map(e=>e.name)
+        .sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
+      for (const ver of dirs) {
+        const p = path.join(nvmRoot,ver,'dsh.cmd');
+        if (fs.statSync(p,{throwIfNoEntry:false})?.isFile()) candidates.push(p);
+      }
+    }
+  }
+  const seen = new Set<string>();
+  for (const cand of candidates) {
+    const key = cand.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const normalized = /\.ps1$/i.test(cand) && fs.statSync(cand.slice(0,-4)+'.cmd',{throwIfNoEntry:false})?.isFile()
+      ? cand.slice(0,-4)+'.cmd' : cand;
+    if (fs.statSync(normalized,{throwIfNoEntry:false})?.isFile() && dshAcpDir(normalized)) return normalized;
+  }
+  return undefined;
+}
+
 function locateExecutable(type:TrustedRunnerType) {
   const result = spawnSync(windows ? system('where.exe') : 'which',[type],{shell:false,encoding:'utf8',env:environment(),windowsHide:true});
   if (result.error) throw result.error;
   const paths = result.stdout.split(/\r?\n/).filter(p=>path.isAbsolute(p) &&
     path.parse(p).name.toLowerCase() === type && (!windows || /\.(exe|cmd|bat|ps1)$/i.test(p)) &&
     fs.statSync(p,{throwIfNoEntry:false})?.isFile());
+  if (type === 'dsh') {
+    const acpReady = locateDshWithAcp(paths);
+    if (acpReady) return acpReady;
+  }
   const first = paths[0];
   if (first && /\.ps1$/i.test(first)) {
     const cmd = first.slice(0,-4)+'.cmd';
@@ -125,9 +179,22 @@ export interface CliResult {
   readonlyAuditViolation:string[];
   error?:string;
 }
+function dshDirectCommand(resolvedPath:string,args:string[]) {
+  if (windows && /\.(cmd|bat)$/i.test(resolvedPath)) {
+    const dir = dshAcpDir(resolvedPath) ?? path.dirname(resolvedPath);
+    const binJs = path.join(dir,'node_modules','@deepseek-ai','dsh','lib','bin.js');
+    if (fs.statSync(binJs,{throwIfNoEntry:false})?.isFile()) {
+      const siblingNode = path.join(dir,'node.exe');
+      const nodeExe = fs.statSync(siblingNode,{throwIfNoEntry:false})?.isFile() ? siblingNode : process.execPath;
+      return {file:nodeExe,args:[binJs,...args],verbatim:false};
+    }
+  }
+  return command(resolvedPath,args);
+}
+
 function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:string,
   output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void) {
-  const cmd = command(checked.resolvedPath!,args);
+  const cmd = dshDirectCommand(checked.resolvedPath!,args);
   const before = snapshot(ep.root);
   const child = spawn(cmd.file,cmd.args,{cwd:ep.root,env:environment(),shell:false,windowsHide:true,
     windowsVerbatimArguments:cmd.verbatim,detached:!windows});
