@@ -973,11 +973,11 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         className={cn(
           'group relative flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl border px-3.5 py-2 text-left transition duration-150',
           isTaskRunning
-            ? 'border-[#38BDF8]/40 bg-gradient-to-r from-[#0B1B2E]/95 via-[#0B101C]/92 to-[#090C14]/90 shadow-[0_6px_22px_-12px_rgba(56,189,248,0.65),inset_0_1px_0_rgba(125,211,252,0.12)] hover:border-[#38BDF8]/70'
+            ? 'border-[#38BDF8]/40 bg-gradient-to-r from-[#0B1B2E]/95 via-[#0B101C]/95 to-[#090C14]/90 shadow-[0_6px_22px_-12px_rgba(56,189,248,0.65),inset_0_1px_0_rgba(125,211,252,0.12)] hover:border-[#38BDF8]/70'
             : isFail
-            ? 'border-rose-400/30 bg-gradient-to-r from-rose-500/[0.11] via-[#140B11]/92 to-[#0B0C12]/90 hover:border-rose-400/55'
+            ? 'border-rose-400/30 bg-gradient-to-r from-rose-500/[0.11] via-[#140B11]/95 to-[#0B0C12]/90 hover:border-rose-400/55'
             : isInterrupted || isBudget
-            ? 'border-amber-400/30 bg-gradient-to-r from-amber-500/[0.1] via-[#14100B]/92 to-[#0B0C12]/90 hover:border-amber-400/55'
+            ? 'border-amber-400/30 bg-gradient-to-r from-amber-500/[0.1] via-[#14100B]/95 to-[#0B0C12]/90 hover:border-amber-400/55'
             : muted
             ? 'border-white/[0.04] bg-[#0B0D14]/65 hover:border-white/[0.14] hover:bg-[#111521]/90'
             : 'border-white/[0.07] bg-[#0C0F17]/85 hover:border-[#E2B354]/40 hover:bg-[#121623]/95'
@@ -1037,7 +1037,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             className={cn(
               'inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
               isTaskRunning
-                ? 'border-[#38BDF8]/40 bg-[#38BDF8]/16 text-[#E0F2FE]'
+                ? 'border-[#38BDF8]/40 bg-[#38BDF8]/20 text-[#E0F2FE]'
                 : 'border-white/[0.09] bg-white/[0.05] text-zinc-100 group-hover:border-[#E2B354]/35 group-hover:text-white'
             )}
           >
@@ -1125,7 +1125,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     e.stopPropagation();
                     void handleRecoverInterrupted(item);
                   }}
-                  className="inline-flex items-center gap-1 bg-[#E2B354]/14 px-2 py-1 font-sans text-[11px] font-medium text-[#FFF0C2] transition hover:bg-[#E2B354]/28 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 bg-[#E2B354]/15 px-2 py-1 font-sans text-[11px] font-medium text-[#FFF0C2] transition hover:bg-[#E2B354]/30 disabled:opacity-50"
                 >
                   <RotateCcw className="h-3 w-3" />
                   {item.remoteTaskId ? '续查' : '恢复'}
@@ -1183,7 +1183,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   return (
     <div
       className={cn(
-        'relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#070910]/92 shadow-[0_28px_72px_-24px_rgba(0,0,0,0.96),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl',
+        'relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#070910]/95 shadow-[0_28px_72px_-24px_rgba(0,0,0,0.96),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl',
         className
       )}
     >
@@ -1214,7 +1214,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 'flex h-6 w-6 items-center justify-center rounded-lg border',
                 isRunning
                   ? 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#7DD3FC]'
-                  : 'border-[#E2B354]/35 bg-[#E2B354]/12 text-[#F6DFA2]'
+                  : 'border-[#E2B354]/35 bg-[#E2B354]/15 text-[#F6DFA2]'
               )}
             >
               <Radio className="h-3.5 w-3.5 shrink-0" />
@@ -1348,7 +1348,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handlePause()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/14 px-3 text-xs font-medium text-amber-100 transition hover:bg-amber-500/24 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
               >
                 <Pause className="h-3 w-3" />
                 暂停
@@ -1357,7 +1357,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleStop()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/12 px-3 text-xs font-medium text-rose-100 transition hover:bg-rose-500/22 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 text-xs font-medium text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-50"
               >
                 <Square className="h-3 w-3" />
                 停止
@@ -1369,7 +1369,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleResume()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/65 bg-gradient-to-b from-[#E2B354]/28 to-[#E2B354]/16 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_20px_-8px_rgba(226,179,84,0.85)] transition hover:border-[#E2B354] hover:from-[#E2B354]/36 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/65 bg-gradient-to-b from-[#E2B354]/30 to-[#E2B354]/15 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_20px_-8px_rgba(226,179,84,0.85)] transition hover:border-[#E2B354] hover:from-[#E2B354]/40 disabled:opacity-50"
               >
                 <Play className="h-3 w-3 fill-current" />
                 一键续跑
@@ -1378,7 +1378,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleStop()}
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-zinc-200 transition hover:border-rose-400/45 hover:bg-rose-500/12 hover:text-rose-100 disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-zinc-200 transition hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-100 disabled:opacity-50"
               >
                 停止
               </button>
@@ -1387,7 +1387,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <button
               type="button"
               onClick={onOpenConfig}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/60 bg-gradient-to-b from-[#E2B354]/24 to-[#E2B354]/12 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_22px_-8px_rgba(226,179,84,0.8)] transition hover:border-[#E2B354]/90 hover:from-[#E2B354]/32 active:scale-[0.98]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/60 bg-gradient-to-b from-[#E2B354]/25 to-[#E2B354]/15 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_22px_-8px_rgba(226,179,84,0.8)] transition hover:border-[#E2B354]/90 hover:from-[#E2B354]/35 active:scale-[0.98]"
             >
               <Play className="h-3 w-3 fill-current text-[#E2B354]" />
               启动自动流水线
@@ -1400,7 +1400,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       {(pausedEpisodes.length > 0 || (autopilot?.status === 'paused' && autopilot.pauseReason)) && (
         <div
           ref={alertsDockRef}
-          className="relative z-30 border-b border-amber-400/20 bg-gradient-to-r from-[#1A120A]/94 via-[#130E0A]/92 to-[#0C0C12]/92"
+          className="relative z-30 border-b border-amber-400/20 bg-gradient-to-r from-[#1A120A]/95 via-[#130E0A]/95 to-[#0C0C12]/95"
         >
           {pausedEpisodes.length === 1 ? (
             (() => {
@@ -1464,7 +1464,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                   onClick={() => setAlertsExpanded((v) => !v)}
                   className="group flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-rose-400/45 bg-rose-500/18 px-2 py-0.5 text-[11px] font-semibold text-rose-100">
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-rose-400/45 bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-100">
                     <AlertTriangle className="h-3 w-3 shrink-0 text-rose-300" />
                     <span>{pausedEpisodes.length} 集异常待处理</span>
                   </span>
@@ -1502,7 +1502,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     className={cn(
                       'inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-medium transition',
                       alertsExpanded
-                        ? 'border-[#E2B354]/55 bg-[#E2B354]/18 text-[#FFF2CC]'
+                        ? 'border-[#E2B354]/55 bg-[#E2B354]/20 text-[#FFF2CC]'
                         : 'border-white/[0.14] bg-black/55 text-zinc-200 hover:border-white/30 hover:text-white'
                     )}
                   >
@@ -1517,9 +1517,9 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 </div>
               </div>
 
-              {/* Floating Obsidian Overlay Drawer (zero layout shift / zero height stolen from scroll list) */}
+              {/* Floating Obsidian Overlay Drawer (100% solid obsidian surface, zero bleed-through or layout shift) */}
               {alertsExpanded && (
-                <div className="animate-cinema-in absolute inset-x-3 top-full z-40 mt-1 max-h-[220px] overflow-y-auto rounded-xl border border-amber-400/35 bg-[#0A0C14]/98 shadow-[0_24px_64px_rgba(0,0,0,0.94)] backdrop-blur-2xl scrollbar-thin sm:inset-x-4">
+                <div className="animate-cinema-in absolute inset-x-3 top-full z-40 mt-1 max-h-[220px] overflow-y-auto rounded-xl border border-amber-400/40 bg-[#0B0D14] shadow-[0_24px_64px_rgba(0,0,0,0.96),0_0_0_1px_rgba(255,255,255,0.06)] scrollbar-thin sm:inset-x-4">
                   <div className="divide-y divide-white/[0.08]">
                     {pausedEpisodes.map((ep) => {
                       const isBudgetPause = ep.status === 'paused_budget';
@@ -1764,12 +1764,12 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     className={cn(
                       'group relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition duration-200',
                       epIsRunning
-                        ? 'border-[#38BDF8]/45 bg-gradient-to-r from-[#0B1A2D]/95 via-[#0B111E]/92 to-[#090B11]/92 shadow-[0_10px_28px_-14px_rgba(56,189,248,0.6),inset_0_1px_0_rgba(125,211,252,0.14)] hover:border-[#38BDF8]/70'
+                        ? 'border-[#38BDF8]/45 bg-gradient-to-r from-[#0B1A2D]/95 via-[#0B111E]/95 to-[#090B11]/95 shadow-[0_10px_28px_-14px_rgba(56,189,248,0.6),inset_0_1px_0_rgba(125,211,252,0.14)] hover:border-[#38BDF8]/70'
                         : statusTone === 'paused'
-                        ? 'border-rose-400/35 bg-gradient-to-r from-rose-500/[0.1] via-[#130C12]/92 to-[#0A0C12]/92 shadow-[inset_0_1px_0_rgba(251,113,133,0.1)] hover:border-rose-400/60'
+                        ? 'border-rose-400/35 bg-gradient-to-r from-rose-500/[0.1] via-[#130C12]/95 to-[#0A0C12]/95 shadow-[inset_0_1px_0_rgba(251,113,133,0.1)] hover:border-rose-400/60'
                         : row.allDone
                         ? 'border-emerald-400/20 bg-gradient-to-r from-emerald-500/[0.06] via-[#0B1016]/90 to-[#090B11]/90 shadow-[inset_0_1px_0_rgba(52,211,153,0.08)] hover:border-emerald-400/40'
-                        : 'border-white/[0.08] bg-[#0B0E16]/88 hover:border-[#E2B354]/45 hover:bg-[#101420]/95'
+                        : 'border-white/[0.08] bg-[#0B0E16]/90 hover:border-[#E2B354]/45 hover:bg-[#101420]/95'
                     )}
                   >
                     {/* Left Vertical Telemetry Rail for ALL states */}
@@ -1811,11 +1811,11 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                           className={cn(
                             'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
                             epIsRunning
-                              ? 'border-[#38BDF8]/45 bg-[#38BDF8]/18 text-[#E0F2FE] shadow-[0_0_14px_-6px_rgba(56,189,248,0.85)]'
+                              ? 'border-[#38BDF8]/45 bg-[#38BDF8]/20 text-[#E0F2FE] shadow-[0_0_14px_-6px_rgba(56,189,248,0.85)]'
                               : statusTone === 'paused'
                               ? 'border-rose-400/40 bg-rose-500/15 text-rose-200'
                               : row.allDone
-                              ? 'border-emerald-400/30 bg-emerald-500/14 text-emerald-200'
+                              ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200'
                               : 'border-white/[0.1] bg-white/[0.06] text-zinc-100'
                           )}
                         >
@@ -1867,9 +1867,9 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                                 className={cn(
                                   'relative inline-flex shrink-0 items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[11px] font-medium transition duration-150 hover:brightness-125',
                                   st.state === 'running'
-                                    ? 'border-[#38BDF8]/75 bg-gradient-to-r from-[#38BDF8]/28 via-[#0EA5E9]/22 to-[#38BDF8]/14 text-white shadow-[0_0_16px_-4px_rgba(56,189,248,0.85)] ring-1 ring-[#38BDF8]/30'
+                                    ? 'border-[#38BDF8]/75 bg-gradient-to-r from-[#38BDF8]/30 via-[#0EA5E9]/20 to-[#38BDF8]/15 text-white shadow-[0_0_16px_-4px_rgba(56,189,248,0.85)] ring-1 ring-[#38BDF8]/30'
                                     : st.state === 'done'
-                                    ? 'border-emerald-400/22 bg-gradient-to-b from-emerald-400/[0.11] to-emerald-950/[0.24] text-emerald-100/95 shadow-[inset_0_1px_0_rgba(167,243,208,0.12)] hover:border-emerald-400/45'
+                                    ? 'border-emerald-400/25 bg-gradient-to-b from-emerald-400/[0.11] to-emerald-950/[0.24] text-emerald-100/95 shadow-[inset_0_1px_0_rgba(167,243,208,0.12)] hover:border-emerald-400/45'
                                     : st.state === 'warn'
                                     ? 'border-amber-400/45 bg-gradient-to-b from-amber-500/[0.16] to-amber-950/[0.25] text-amber-100 shadow-[inset_0_1px_0_rgba(253,230,138,0.12)] hover:border-amber-400/70'
                                     : 'border-white/[0.1] bg-[#0B0E17]/90 text-zinc-400 hover:border-white/[0.2] hover:text-zinc-200'
@@ -1994,14 +1994,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                                 e.stopPropagation();
                                 void handleRetryEpisode(autoEp);
                               }}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/18 px-2 py-0.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
                             >
                               <RotateCcw className="h-2.5 w-2.5" />
                               重试
                             </button>
                           </div>
                         ) : statusTone === 'done' ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/28 bg-emerald-500/[0.12] px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/[0.12] px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
                             <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                             <span>{cleanStatusText}</span>
                           </span>
@@ -2044,7 +2044,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     'rounded-md px-2.5 py-0.5 text-[11px] font-medium transition',
                     filterStatus === val
                       ? val === 'failed'
-                        ? 'bg-rose-500/22 text-rose-100 ring-1 ring-rose-400/45'
+                        ? 'bg-rose-500/25 text-rose-100 ring-1 ring-rose-400/45'
                         : val === 'completed'
                         ? 'bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/40'
                         : 'bg-[#E2B354]/20 text-[#FFF2CC] ring-1 ring-[#E2B354]/45'
@@ -2064,7 +2064,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition',
                   filterEpisodeKey
-                    ? 'border-[#E2B354]/50 bg-[#E2B354]/14 text-[#FFF2CC]'
+                    ? 'border-[#E2B354]/50 bg-[#E2B354]/15 text-[#FFF2CC]'
                     : 'border-white/[0.11] bg-black/55 text-zinc-200 hover:border-white/25 hover:text-white'
                 )}
               >
@@ -2081,7 +2081,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 />
               </button>
               {epDropdownOpen && (
-                <div className="absolute left-0 top-full z-40 mt-1.5 max-h-56 w-36 overflow-y-auto rounded-xl border border-white/[0.14] bg-[#0B0E17]/98 p-1 shadow-[0_18px_42px_rgba(0,0,0,0.85)] backdrop-blur-xl scrollbar-thin">
+                <div className="absolute left-0 top-full z-40 mt-1.5 max-h-56 w-36 overflow-y-auto rounded-xl border border-white/[0.15] bg-[#0B0D14] p-1 shadow-[0_18px_42px_rgba(0,0,0,0.92)] scrollbar-thin">
                   <button
                     type="button"
                     onClick={() => {
@@ -2091,7 +2091,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     className={cn(
                       'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition',
                       !filterEpisodeKey
-                        ? 'bg-[#E2B354]/18 font-medium text-[#FFF2CC]'
+                        ? 'bg-[#E2B354]/20 font-medium text-[#FFF2CC]'
                         : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
                     )}
                   >
@@ -2111,7 +2111,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                         className={cn(
                           'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono text-xs tabular-nums transition',
                           active
-                            ? 'bg-[#E2B354]/18 font-semibold text-[#FFF2CC]'
+                            ? 'bg-[#E2B354]/20 font-semibold text-[#FFF2CC]'
                             : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
                         )}
                       >
