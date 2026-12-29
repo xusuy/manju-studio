@@ -35,7 +35,7 @@ import type {
 } from '@manju/shared';
 import { api } from '../api/client';
 import { useToast } from './Toast';
-import { cn, formatDurationMs, pad2 } from '../utils/format';
+import { cn, formatDurationMs, formatProgressDetail, pad2 } from '../utils/format';
 import { usePrefersReducedMotion } from '../utils/motion';
 import { episodeRoute } from '../utils/routes';
 
@@ -854,7 +854,9 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       const overallPercent = allDone
         ? 100
         : Math.min(98, Math.max(6, Math.round(((doneCount + activePctAvg) / stages.length) * 100)));
-      const primaryActiveDetail = epActive[0]?.detail;
+      const primaryActiveDetail = epActive[0]?.detail
+        ? formatProgressDetail(epActive[0].detail, epActive[0].taskCategory)
+        : undefined;
       const stagePercentMap = new Map<string, number>();
       for (const t of epActive) {
         if (t.percent == null) continue;
@@ -969,7 +971,11 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             navigateToTask(item);
           }
         }}
-        title={item.errorMessage || item.detail || `${item.episodeId} · ${item.taskLabel}`}
+        title={
+          item.errorMessage ||
+          (item.detail ? formatProgressDetail(item.detail, item.taskCategory) : '') ||
+          `${item.episodeId} · ${item.taskLabel}`
+        }
         className={cn(
           'group relative flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl border px-3.5 py-2 text-left transition duration-150',
           isTaskRunning
@@ -1079,7 +1085,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 {pct}%
               </span>
               <span className="min-w-0 flex-1 truncate text-xs text-zinc-300">
-                {item.detail || '执行中'}
+                {formatProgressDetail(item.detail, item.taskCategory)}
               </span>
             </div>
           ) : isQueued ? (

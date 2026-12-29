@@ -162,3 +162,35 @@ export function formatLedgerValue(val: unknown): string {
     return String(val);
   }
 }
+
+export function formatProgressDetail(
+  detail?: string,
+  kind?: 'text' | 'image' | 'video' | 'postEdit' | 'ledger' | 'general' | 'image_gen' | 'video_gen' | 'post_edit'
+): string {
+  const raw = (detail ?? '').trim();
+  const isImage = kind === 'image' || kind === 'image_gen';
+  const isVideo = kind === 'video' || kind === 'video_gen';
+  const isPost = kind === 'postEdit' || kind === 'post_edit';
+  if (!raw) {
+    if (isVideo) return '云端渲染视频中…';
+    if (isImage) return '正在绘制视觉资产…';
+    if (isPost) return '正在预装剪映工程…';
+    return '执行中';
+  }
+  if (/^status\s*=\s*queued$/i.test(raw)) return '云端排队等待算力中…';
+  if (/^status\s*=\s*(?:running|processing|in_progress|submitted)$/i.test(raw)) {
+    return isImage ? '云端正在绘制图像…' : '云端正在渲染视频画面…';
+  }
+  if (/^status\s*=\s*(?:succeeded|completed)$/i.test(raw)) {
+    return isImage ? '图像绘制完成，正在保存…' : '云端渲染完成，正在下载成片…';
+  }
+  if (/^status\s*=\s*(?:failed|cancelled)$/i.test(raw)) return '云端任务异常，正在获取原因…';
+  if (/^\[SUBMIT\]/i.test(raw)) return isImage ? '正在提交图像生成请求…' : '正在提交视频生成请求…';
+  if (/^task_id\s*=/i.test(raw)) return '已接入云端渲染队列…';
+  if (raw === '已下载') return '成片已下载，正在归档版本…';
+  return raw
+    .replace(/（status\s*=\s*queued）/gi, '（排队中）')
+    .replace(/（status\s*=\s*(?:running|processing|in_progress|submitted)）/gi, isImage ? '（绘制中）' : '（渲染中）')
+    .replace(/状态：(?:running|processing|in_progress|submitted)/gi, isImage ? '状态：绘制中' : '状态：渲染中')
+    .replace(/状态：queued/gi, '状态：排队中');
+}

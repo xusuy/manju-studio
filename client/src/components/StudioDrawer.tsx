@@ -38,6 +38,7 @@ import {
   formatDurationMs,
   formatElapsedClock,
   formatLedgerValue,
+  formatProgressDetail,
   formatTimeAgo,
 } from '../utils/format';
 import type { LightboxMedia } from './MediaLightbox';
@@ -541,7 +542,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
       : '');
 
   const displayDetail =
-    latestProgress?.detail ||
+    (latestProgress?.detail ? formatProgressDetail(latestProgress.detail, taskKind) : '') ||
     (streaming ? '实时进度与阶段信息将随执行自动更新' : '');
 
   const activeTimelineIndex = phaseToTimelineIndex(latestProgress?.phase ?? null, isCompleted);
@@ -559,7 +560,7 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
         return (
           <div key={idx} className="text-[#EDD08A]">
             [进度 {Math.round(ev.data.percent)}%] {ev.data.headline}
-            {ev.data.detail ? ` — ${ev.data.detail}` : ''}
+            {ev.data.detail ? ` — ${formatProgressDetail(ev.data.detail, taskKind)}` : ''}
           </div>
         );
       case 'mount':
