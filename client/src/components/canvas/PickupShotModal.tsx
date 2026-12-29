@@ -26,6 +26,9 @@ export interface PickupShotRangeOption {
   startSec: number;
   endSec: number;
   durationSec: number;
+  assetRefs?: string[];
+  audioCue?: string;
+  actionPrompt?: string;
 }
 
 export interface PickupParentAssetOption {
@@ -280,6 +283,45 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     };
   }, [open, pickup, projectId, seasonId, episodeId, onChanged, pushToast]);
 
+  // Compute exact smart preset assets for the currently selected shot(s) (matching backend buildSlimPromptMarkdown)
+  const shotPresetAssetNames = useMemo<string[]>(() => {
+    const selectedShotObjs = selectedShots
+      .map((sn) => shotRanges.find((s) => s.shotNo === sn))
+      .filter((s): s is PickupShotRangeOption => Boolean(s));
+    if (selectedShotObjs.length === 0) {
+      return parentAssets.map((a) => a.fileName);
+    }
+    const refCodes = new Set(
+      selectedShotObjs.flatMap((s) =>
+        (s.assetRefs ?? []).filter((r) => !r.startsWith('道具UI_'))
+      )
+    );
+    let presetImgs = availableImages;
+    if (refCodes.size > 0) {
+      const filteredImg = availableImages.filter((a) =>
+        [...refCodes].some((code) => a.fileName.startsWith(`${code}_`))
+      );
+      if (filteredImg.length > 0) presetImgs = filteredImg;
+    }
+
+    const combinedCue = selectedShotObjs
+      .map((s) => `${s.audioCue ?? ''} ${s.actionPrompt ?? ''}`)
+      .join('\n');
+    const isExplicitSilent = /无对白|全场沉默|闭口沉默|仅音效|纯动作/.test(combinedCue);
+    const hasDialogue =
+      !isExplicitSilent &&
+      selectedShotObjs.some((s) => /[「“][^」”]+[」”]/.test(s.audioCue ?? ''));
+    let presetAuds: PickupParentAssetOption[] = [];
+    if (hasDialogue) {
+      const filteredAud = availableAudios.filter((a) => {
+        const charName = a.fileName.replace(/^音色_|\.\w+$/g, '');
+        return combinedCue.includes(a.fileName) || (charName && combinedCue.includes(charName));
+      });
+      presetAuds = filteredAud.length > 0 ? filteredAud : availableAudios;
+    }
+    return [...presetImgs.map((a) => a.fileName), ...presetAuds.map((a) => a.fileName)];
+  }, [selectedShots, shotRanges, parentAssets, availableImages, availableAudios]);
+
   const effectiveSelectedAssetNames = useMemo<string[]>(() => {
     if (selectedAssetNames !== null) return selectedAssetNames;
     if (pickup) {
@@ -287,13 +329,19 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         .filter((a) => !a.fileName.endsWith('_prev.png'))
         .map((a) => a.fileName);
     }
-    return parentAssets.map((a) => a.fileName);
-  }, [selectedAssetNames, pickup, parentAssets]);
+    return shotPresetAssetNames;
+  }, [selectedAssetNames, pickup, shotPresetAssetNames]);
 
   const effectiveSelectedSet = useMemo(
     () => new Set(effectiveSelectedAssetNames),
     [effectiveSelectedAssetNames]
   );
+
+  const isMatchingShotPreset = useMemo(() => {
+    const cur = [...new Set(effectiveSelectedAssetNames)].sort().join('|');
+    const pre = [...new Set(shotPresetAssetNames)].sort().join('|');
+    return cur === pre;
+  }, [effectiveSelectedAssetNames, shotPresetAssetNames]);
 
   const pickupBaseAssetNames = useMemo(
     () =>
@@ -420,6 +468,11 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     const base = selectedAssetNames ?? effectiveSelectedAssetNames;
     const keptImages = base.filter((name) => availableImages.some((a) => a.fileName === name));
     setSelectedAssetNames([...keptImages, ...nextAudios]);
+    setAssetsManuallyEdited(true);
+  };
+
+  const applyShotPreset = () => {
+    setSelectedAssetNames(shotPresetAssetNames);
     setAssetsManuallyEdited(true);
   };
 
@@ -985,13 +1038,29 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                     <Layers className="h-3.5 w-3.5 text-sky-300" />
                     <span>参考图与参考声音（可自由勾选 / 取消）</span>
                   </div>
-                  <span className="font-mono text-xs text-zinc-400">
-                    已选 {availableImages.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
-                    {availableImages.length} 图 ·{' '}
-                    {availableAudios.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
-                    {availableAudios.length} 音
-                    {!pickup && !assetsManuallyEdited ? '（未手动调整时将按镜号自动瘦身）' : ''}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-zinc-400">
+                      已选 {availableImages.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
+                      {availableImages.length} 图 ·{' '}
+                      {availableAudios.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
+                      {availableAudios.length} 音
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isRunning}
+                      onClick={applyShotPreset}
+                      title="按当前选中镜号的分镜资产与台词自动匹配所需参考图和音色"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition disabled:opacity-40',
+                        isMatchingShotPreset
+                          ? 'border-teal-400/55 bg-teal-500/20 text-teal-100'
+                          : 'border-[#e2b354]/45 bg-[#e2b354]/15 text-[#f6dfa2] hover:bg-[#e2b354]/25'
+                      )}
+                    >
+                      {isMatchingShotPreset && <Check className="h-3 w-3" />}
+                      使用本镜预设
+                    </button>
+                  </div>
                 </div>
 
                 {availableImages.length > 0 && (

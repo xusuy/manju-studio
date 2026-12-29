@@ -225,7 +225,15 @@ interface NodeInspectorDrawerProps {
     taskNo: string;
     parentVideoUrl: string;
     parentDurationSec: number;
-    shotRanges: Array<{ shotNo: string; startSec: number; endSec: number; durationSec: number }>;
+    shotRanges: Array<{
+      shotNo: string;
+      startSec: number;
+      endSec: number;
+      durationSec: number;
+      assetRefs?: string[];
+      audioCue?: string;
+      actionPrompt?: string;
+    }>;
     parentAssets?: Array<{ slot: string; fileName: string; kind: 'image' | 'audio'; url?: string }>;
     initialShotNo?: string;
     initialShotNos?: string[];
@@ -2504,7 +2512,15 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
               />
               {/* Clickable shot duration segment bar (seeks videoRef) + Local Pickup Shot CTA */}
               {(() => {
-                const segs: Array<{ sn: string; startSec: number; endSec: number; dur: number }> = [];
+                const segs: Array<{
+                  sn: string;
+                  startSec: number;
+                  endSec: number;
+                  dur: number;
+                  assetRefs?: string[];
+                  audioCue?: string;
+                  actionPrompt?: string;
+                }> = [];
                 let acc = 0;
                 for (const sn of assignedShots) {
                   const matched = shots.find((s) => normalizeShotNo(s.shotNo) === normalizeShotNo(sn));
@@ -2517,6 +2533,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                     startSec,
                     endSec,
                     dur: Math.round(dur * 10) / 10,
+                    assetRefs: matched?.assetRefs,
+                    audioCue: matched?.audioCue,
+                    actionPrompt: matched?.actionPrompt,
                   });
                 }
                 const fmtSec = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
@@ -2531,6 +2550,9 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                   startSec: s.startSec,
                   endSec: s.endSec,
                   durationSec: s.dur,
+                  assetRefs: s.assetRefs,
+                  audioCue: s.audioCue,
+                  actionPrompt: s.actionPrompt,
                 }));
                 const focusedSeg =
                   segs.find((s) => s.sn === focusedPickupShot) ?? segs[0] ?? null;
