@@ -2,20 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mediaTarget, commitGeneratedVersion } from '../domain/mediaVersions.js';
-import { readFile } from '../domain/files.js';
+import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
-import { confirmHappywanTask, runHappywanTask, saveHappywanJob } from './happywanRunner.js';
+import { confirmHappywanTask, runHappywanTask, saveHappywanJob, voiceLabel } from './happywanRunner.js';
 import { randomUUID } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
 import type { Response } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
-  type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type GeneratedAssetItem,
+  type AgentProgressPayload, type AutopilotConcurrencyConfig, type AutopilotSlotKey, type AutopilotSlotsState,
+  type HappyWanValidationReport, type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type GeneratedAssetItem,
   type StartAgentRunReq, type StoryboardValidationReport } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode, seasonDirs, sharedDirs } from '../domain/projectScanner.js';
 import { assembleMount } from '../domain/mountAssembler.js';
 import { getProfiles, recoverRuns, saveRun } from '../domain/runtimeStore.js';
-import { episodeScriptConfig, recordStep, validateEpisode } from '../domain/pipelineState.js';
+import { episodeScriptConfig, qaConclusion, recordStep, validateEpisode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { requireIsolatedSession, runCli, type CliResult } from './cliAdapter.js';
 import { dryRun } from './dryRunAdapter.js';
@@ -64,7 +65,43 @@ class EventStream {
   }
 }
 
+export const maxConcurrency:AutopilotConcurrencyConfig = {text:2,image:2,video:4,postEdit:1,ledger:1};
+export type RunnerChange = {kind:'started'|'progress'|'finished';record:AgentRunRecord;progress?:AgentProgressPayload};
+
 export class Runner {
+  readonly latestProgress = new Map<string,AgentProgressPayload>();
+  private listeners = new Set<(event:RunnerChange)=>void>();
+  private limits = {...maxConcurrency};
+  private slots = new Map<string,AutopilotSlotKey[]>();
+
+  onChange(listener:(event:RunnerChange)=>void) {
+    this.listeners.add(listener);
+    return ()=>this.listeners.delete(listener);
+  }
+  private notify(event:RunnerChange) {
+    for (const listener of this.listeners) listener(event);
+  }
+  setConcurrencyLimits(limits:Partial<AutopilotConcurrencyConfig>) {
+    for (const key of Object.keys(maxConcurrency) as AutopilotSlotKey[]) {
+      const n = limits[key];
+      if (n===undefined) continue;
+      requireInput(Number.isInteger(n) && n>0 && n<=maxConcurrency[key],'并发数超出安全上限');
+      this.limits[key]=n;
+    }
+  }
+  getSlots() {
+    const slots = {} as AutopilotSlotsState;
+    for (const key of Object.keys(this.limits) as AutopilotSlotKey[]) {
+      slots[key]={max:this.limits[key],used:[...this.slots.values()].filter(keys=>keys.includes(key)).length};
+    }
+    return slots;
+  }
+  private checkCapacity(keys:AutopilotSlotKey[],targets:string[]) {
+    const slots = this.getSlots();
+    if (keys.some(k=>slots[k].used>=slots[k].max) || targets.some(k=>this.activeTargets.has(k)))
+      throw new ApiError(409,'RUN_ALREADY_ACTIVE','并发槽位或目标资源占用中');
+  }
+
   readonly records = recoverRuns();
   readonly streams = new Map<string,EventStream>();
   private activeTargets = new Set<string>();
@@ -78,10 +115,16 @@ export class Runner {
     return {runId:id,status:this.records.get(id)!.status};
   }
 
-  start(input:StartAgentRunReq) {
+  start(input:StartAgentRunReq,estimatedCreditsCents?:number) {
     const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general',postEditMode='full'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
-    const {targetAssetRelPath,happywanTaskNo} = input;
+    const {targetAssetRelPath,happywanTaskNo,targetAssetRef,source='manual',batchId,skipAutoImageGen} = input;
+    const image = taskKind==='image_gen';
+    requireInput(source==='manual' || source==='autopilot');
+    requireInput(batchId===undefined || typeof batchId==='string');
+    requireInput(skipAutoImageGen===undefined || typeof skipAutoImageGen==='boolean');
+    requireInput(targetAssetRef===undefined || (image && !targetAssetRelPath && typeof targetAssetRef==='string' &&
+      /^(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?$/.test(targetAssetRef)),'资产编号不合法');
     const video = taskKind==='video_gen';
     const postEdit = taskKind==='post_edit';
     const ledgerSync = !video && !postEdit && taskKind==='general' && step===6;
@@ -96,57 +139,67 @@ export class Runner {
     const ep = getEpisode(projectId,seasonId,episodeId);
     const {episodeKey,steps,circuitBreakerTripped} = ep.detail;
     const epActive = this.active().filter(r=>r.projectId===projectId && r.episodeKey===episodeKey);
-    const isParallelWithLedger = (r: { taskKind?: AgentTaskKind; step: number }) =>
-      r.taskKind === 'video_gen' || r.taskKind === 'image_gen' || ((!r.taskKind || r.taskKind === 'general') && (r.step === 4 || r.step === 5));
-    const currentAllowsParallelLedger = video || taskKind === 'image_gen' || (taskKind === 'general' && (step === 4 || step === 5));
-    const activeVideoTasks = epActive.filter(r=>r.taskKind==='video_gen').map(r=>r.happywanTaskNo).filter((n): n is string => Boolean(n));
-    if (video) {
-      if (epActive.some(r=>{
-        if (r.taskKind==='video_gen') return false;
-        if (r.taskKind==='general' && r.step===6) return false;
-        if (r.taskKind==='general' && r.step===5 && r.happywanTaskNo && r.happywanTaskNo!==happywanTaskNo) return false;
-        return true;
-      }))
-        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集主流程任务运行中，请等待完成后再生成视频');
-      if (epActive.filter(r=>r.taskKind==='video_gen').length >= 5)
-        throw new ApiError(409,'RUN_ALREADY_ACTIVE','当前已有 5 个视频任务并行生成中，请等待任一完成后再提交');
-    } else if (ledgerSync) {
-      if (epActive.some(r=>!isParallelWithLedger(r)))
-        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
-    } else if (promptCompile) {
-      const blocking = epActive.filter(r=>!(r.taskKind==='general' && r.step===6) && r.taskKind!=='video_gen');
-      if (blocking.length)
-        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
-      if (activeVideoTasks.length) {
-        if (!promptTargetTaskNo)
-          throw new ApiError(409,'RUN_ALREADY_ACTIVE',`任务 ${activeVideoTasks.join('、')} 正在生成视频，当前仅支持单任务重编其他未生片任务`);
-        if (activeVideoTasks.includes(promptTargetTaskNo))
-          throw new ApiError(409,'RUN_ALREADY_ACTIVE',`任务 ${promptTargetTaskNo} 正在生成视频，请等待出片后再重编该任务提示词`);
-      }
-    } else if (currentAllowsParallelLedger) {
-      if (epActive.some(r=>!(r.taskKind==='general' && r.step===6)))
-        throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
-    } else if (epActive.length) {
-      throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有任务运行中');
-    }
+    const activeVideoTasks = epActive.filter(r=>r.taskKind==='video_gen').map(r=>r.happywanTaskNo!);
+    const blocked = epActive.some(r=>{
+      const general = r.taskKind==='general';
+      if (ledgerSync) return general && r.step!==4 && r.step!==5;
+      if (general && r.step===6) return !(image || video || postEdit || step===4 || promptCompile);
+      if (video) return !(r.taskKind==='video_gen' || r.taskKind==='image_gen' ||
+        (general && r.step===5 && r.happywanTaskNo && r.happywanTaskNo!==happywanTaskNo));
+      if (promptCompile) return !(r.taskKind==='image_gen' ||
+        (r.taskKind==='video_gen' && promptTargetTaskNo && r.happywanTaskNo!==promptTargetTaskNo));
+      if (image) return !(r.taskKind==='video_gen' || (general && r.step===5) ||
+        (r.taskKind==='image_gen' && targetAssetRef && r.targetAssetRef && targetAssetRef!==r.targetAssetRef));
+      return true;
+    });
+    if (blocked) throw new ApiError(409,'RUN_ALREADY_ACTIVE','本集已有互斥任务运行中');
     if (!postEdit && step===2 && steps[0].status!=='completed') throw new ApiError(409,'BEAT_APPROVAL_REQUIRED','请先拍板节拍表');
     if (!postEdit && (step===2 || step===3) && circuitBreakerTripped) throw new ApiError(409,'CIRCUIT_BREAKER_TRIPPED','质检已熔断');
     if (postEdit) {
       if (!ep.detail.videoClips.length) throw new ApiError(409,'STEP_GATE_BLOCKED','请先在 04B 生成至少一条视频底片后再预装剪映草稿');
+      if (source==='autopilot') {
+        const report = validateEpisode(ep,'happywan') as HappyWanValidationReport;
+        const main = report.tasks.filter(t=>!t.isSkip && !voiceLabel(ep,t.taskNo));
+        requireInput(main.length && main.every(t=>t.videoRelPath),'正片底片尚未齐备');
+      }
     } else if (steps[step-1].status==='locked') {
       throw new ApiError(409,'STEP_GATE_BLOCKED','请先完成上一步');
     }
     const asset = targetAssetRelPath ? mediaTarget(projectId,targetAssetRelPath) : undefined;
     requireInput(!asset || asset.image,'重绘只支持图片资产');
-    const resource = asset ? 'asset:'+projectId+':'+asset.rel.toLowerCase() :
-      video ? 'video:'+projectId+':'+episodeKey+':'+happywanTaskNo : undefined;
-    if (resource && this.activeTargets.has(resource)) throw new ApiError(409,'RUN_ALREADY_ACTIVE','该资产已有任务运行中');
+    const targets:string[] = [];
+    const assetKey = (ref:string)=>{
+      const local=asset?.rel.startsWith('分季生产/') || ep.assets.some(a=>a.relPath.startsWith(ep.seasonDir+'/') &&
+        a.name.replace(/^S\d+_/,'').startsWith(ref+'_'));
+      const scope = local || ref.startsWith('客串') ? seasonId : 'shared';
+      return 'assetRef:'+projectId+':'+scope+':'+ref.toLowerCase();
+    };
+    if (asset) {
+      targets.push('asset:'+projectId+':'+asset.rel.toLowerCase());
+      const ref = /^(?:S\d+_)?((?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?)_/.exec(asset.name)?.[1];
+      if (ref) targets.push(assetKey(ref));
+    }
+    if (ledgerSync) targets.push('ledger:'+projectId);
+    if (postEdit) targets.push('post_edit:global');
+    if (video && happywanTaskNo) {
+      targets.push('video:'+projectId+':'+episodeKey+':'+happywanTaskNo);
+      const label = voiceLabel(ep,happywanTaskNo);
+      if (label) {
+        const character = parseVoiceSeedCharacter(label);
+        requireInput(character,'定音任务缺少角色名');
+        targets.push('voice:'+projectId+':'+character);
+      }
+    }
     const profile = mode==='cli' && !video ? selectProfile(taskKind,profileId) : undefined;
     if (asset && profile) requireInput(profile.runnerType==='codex' && !profile.argsTemplate.some(a=>a.includes('{{outputFile}}')),
       '单资产重绘需要不含步骤输出文件的 Codex 执行器');
+    const keys:AutopilotSlotKey[] = [video ? 'video' : profile?.runnerType==='codex' ||
+      (!profile && (image || postEdit)) ? 'image' : 'text'];
+    if (ledgerSync) keys.push('ledger');
+    if (postEdit) keys.push('postEdit');
+    this.checkCapacity(keys,targets);
     const job = video ? confirmHappywanTask(ep,input) : undefined;
     if (profile && !postEdit && stage.requiresIsolatedSession) requireIsolatedSession(profile);
-    const image = taskKind==='image_gen';
     const engineLabel = video ? 'HappyWan' : postEdit ? (profile ? 'AI 后期剪辑引擎' : 'AI 后期剪辑引擎（演练预览）') :
       profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
       image ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
@@ -206,6 +259,7 @@ export class Runner {
             const frontName = matches.find(a => a.category === 'character_front' || a.name.includes('正面定妆'))?.name ?? '';
             return `${ref}（${sList.join('、')}）——已有正面定妆图「${frontName}」，缺少配套 16:9「三视图与特写.png」，请直接以该正面定妆图为垫图补齐三视图与特写`;
           }
+          if (!hasFront && hasSheet) return ref+'（'+sList.join('、')+'）已有三视图，仅补齐正面定妆图';
           if (!hasFront && !hasSheet) {
             return `${ref}（${sList.join('、')}）——主要角色缺全套，必须两步连出：① 先生成纯白底全身「正面定妆.png」，② 紧接着以刚生成的正面定妆图为垫图立刻生成 16:9「三视图与特写.png」`;
           }
@@ -246,6 +300,7 @@ export class Runner {
       const generated: GeneratedAssetItem[] = [];
       for (const item of afterEp.assets) {
         if (!imageExts.has(item.ext.toLowerCase())) continue;
+        if (targetAssetRef && !item.name.replace(/^S\d+_/,'').startsWith(targetAssetRef+'_')) continue;
         const st = fs.statSync(resolveSafeProjectPath(afterEp.root, item.relPath), { throwIfNoEntry: false });
         if (!st?.isFile()) continue;
         const prev = beforeSnap.get(item.relPath);
@@ -279,6 +334,12 @@ export class Runner {
     const missingMapInitial = image && !asset
       ? collectMissingStoryboardAssets(validateEpisode(ep, 'storyboard') as StoryboardValidationReport)
       : new Map<string, string[]>();
+    if (targetAssetRef) {
+      requireInput(missingMapInitial.has(targetAssetRef),'该编号不属于本集缺失资产');
+      for (const ref of missingMapInitial.keys()) if (ref!==targetAssetRef) missingMapInitial.delete(ref);
+    }
+    targets.push(...[...missingMapInitial.keys()].map(assetKey));
+    this.checkCapacity(keys,targets);
     const parallelVideoGuardNote = promptCompile && promptTargetTaskNo && activeVideoTasks.length
       ? `并行生片保护铁律：当前任务 ${activeVideoTasks.join('、')} 正在云端生成视频，本次只允许原地修订「任务 ${promptTargetTaskNo}」区块正文，严禁删改、合并或重排其他任何任务的编号与内容。`
       : undefined;
@@ -308,11 +369,16 @@ export class Runner {
       ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,parallelVideoGuardNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
-    const record:AgentRunRecord = {...meta,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : promptTargetTaskNo,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
+    const record:AgentRunRecord = {...meta,source,batchId,skipAutoImageGen,targetAssetRef,estimatedCreditsCents,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : promptTargetTaskNo,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
     const stream = new EventStream();
     const abort = new AbortController();
+    const emitProgress = (data:AgentProgressPayload)=>{
+      this.latestProgress.set(runId,data);
+      stream.emit({type:'progress',data});
+      this.notify({kind:'progress',record,progress:data});
+    };
     const progress = (phase:AgentProgressPhase,percent:number,headline:string,detail:string)=>
-      stream.emit({type:'progress',data:{phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()}});
+      emitProgress({phase,percent,headline,detail,engineLabel,ts:new Date().toISOString()});
     const specText = spec === 70 ? '65–70 秒' : `${spec} 秒`;
     const target = job ? '视频任务 '+happywanTaskNo : postEdit ? (postEditMode === 'rough_only' ? '预装剪映粗剪骨架草稿' : '预装剪映完整多轨草稿与导剪操作单') : asset ? asset.rel : image ? '补齐角色定妆、三视图、道具和场景母图' : step === 1 ? `${specText} · 节拍策划` : `${specText} · ${RHYTHM_MODE_CONFIG[rhythmMode].label}`;
     const headline = `AI 正在${video ? '生成视频' : postEdit ? '预装剪映专业版多轨草稿' : image ? '绘制视觉资产母图' : stepActions[step-1]}…`;
@@ -337,13 +403,13 @@ export class Runner {
         progress('generating',percent,headline,latestLine);
       }
     };
-    stream.emit({type:'meta',data:meta});
-    stream.emit({type:'mount',data:plan});
-    progress('mounting',12,'正在装载最小上下文',`已读取 ${plan.files.length} 份核心文件（约 ${plan.totalEstimatedTokens} tokens），规则库只读锁已生效`);
-    progress('prompting',24,'正在编排 AI 创作指令',`${seasonId} ${episodeId} · 第 ${step} 步 ${plan.title} · ${target}`);
-    stream.emit({type:'prompt',data:{content:prompt,truncated:false}});
     if (mode==='cli') saveRun(record);
     const execute = async ():Promise<CliResult|void>=>{
+      stream.emit({type:'meta',data:meta});
+      stream.emit({type:'mount',data:plan});
+      progress('mounting',12,'正在装载最小上下文',`已读取 ${plan.files.length} 份核心文件（约 ${plan.totalEstimatedTokens} tokens），规则库只读锁已生效`);
+      progress('prompting',24,'正在编排 AI 创作指令',`${seasonId} ${episodeId} · 第 ${step} 步 ${plan.title} · ${target}`);
+      stream.emit({type:'prompt',data:{content:prompt,truncated:false}});
       progress('generating',percent,headline,target);
       if (job) {
         await runHappywanTask(ep,job,record,abort.signal,message=>{
@@ -356,12 +422,6 @@ export class Runner {
       if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
       const beforeImages = image ? snapshotImageAssets(ep) : undefined;
-      const ledgerRelPaths = ledgerSync
-        ? ['状态库/06_实时状态账本.json', `${ep.seasonDir}/07_本季单元点子池与暗线排期.md`, 'PROGRESS.md']
-        : undefined;
-      const beforeLedgerHashes = ledgerRelPaths
-        ? Object.fromEntries(ledgerRelPaths.map((rel) => [rel, readFile(ep.root, rel).sha256]))
-        : undefined;
       if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
       const cli = runCli(ep,step,runId,profile,prompt,output,validating);
       const details = postEdit
@@ -379,7 +439,10 @@ export class Runner {
       const result = await cli.done.finally(()=>clearInterval(timer));
       record.exitCode = result.exitCode;
       record.readonlyAuditViolation = result.readonlyAuditViolation;
-      if (result.readonlyAuditViolation.length) output('stderr','只读文件发生变更：'+result.readonlyAuditViolation.join('、'));
+      if (result.readonlyAuditViolation.length) {
+        result.error='只读文件发生变更：'+result.readonlyAuditViolation.join('、');
+        output('stderr',result.error);
+      }
       const stderrSummary = stderrTail.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0,220);
       if (!abort.signal.aborted && !result.error && /no output produced|auto-denied/i.test(stderrTail)) {
         result.error = 'AI 执行器权限受限未产出内容：'+stderrSummary;
@@ -402,12 +465,15 @@ export class Runner {
         const afterEp = getEpisode(projectId,seasonId,episodeId);
         const { generated, afterBoard } = collectDiffGeneratedAssets(afterEp, beforeImages, asset?.rel);
         record.generatedAssets = generated;
+        if (targetAssetRef && (!generated.length || !afterBoard || collectMissingStoryboardAssets(afterBoard).has(targetAssetRef)))
+          result.error='未补齐指定资产：'+targetAssetRef;
         if (afterBoard) stream.emit({type:'validation',data:{kind:'storyboard',report:afterBoard}});
       }
       if (postEdit && mode==='cli' && !abort.signal.aborted && !result.error && result.exitCode===0) {
         const planPath = resolveSafeProjectPath(ep.root, postEditPlanRel);
         const builderPath = resolveSafeProjectPath(ep.root, '工具/剪映草稿构建工具.py');
         const cuePath = resolveSafeProjectPath(ep.root, postEditCueRel);
+        if (source==='autopilot') requireInput(fs.existsSync(planPath) && fs.existsSync(builderPath),'缺少剪映编排单或构建工具');
         if (fs.existsSync(planPath) && fs.existsSync(builderPath)) {
           progress('validating',94,'正在向剪映专业版草稿箱注册多轨工程','宿主机执行剪映草稿构建工具（直接覆盖同名最新草稿）');
           const built = spawnSync('python',[builderPath,'build',planPath,'--mode',postEditMode],{
@@ -426,41 +492,29 @@ export class Runner {
           try {
             const parsed = JSON.parse(fs.readFileSync(cuePath, 'utf8').replace(/^\uFEFF/, ''));
             if (!parsed?.draftName) result.error = '导剪操作单缺少 draftName 字段';
+            else if (source==='autopilot' && !(Date.parse(parsed.generatedAt)>Date.parse(startedAt)))
+              result.error='未生成新的导剪操作单';
           } catch {
             result.error = '导剪操作单 JSON 格式无效';
           }
         }
       }
       if (ledgerSync && mode==='cli' && !abort.signal.aborted && !result.error && result.exitCode===0) {
-        const ledgerAbs = resolveSafeProjectPath(ep.root, '状态库/06_实时状态账本.json');
-        let parsedLedger: Record<string, unknown> | null = null;
-        try {
-          const raw = fs.readFileSync(ledgerAbs, 'utf8').replace(/^\uFEFF/, '');
-          const obj = JSON.parse(raw);
-          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('账本根节点必须为 JSON 对象');
-          if ('角色状态账本' in obj && !Array.isArray(obj.角色状态账本)) throw new Error('角色状态账本必须为数组');
-          parsedLedger = obj as Record<string, unknown>;
-        } catch (err) {
-          result.error = '账本 JSON 校验未通过：' + (err instanceof Error ? err.message : String(err));
-        }
-        if (!result.error && ledgerRelPaths && beforeLedgerHashes) {
-          const anyChanged = ledgerRelPaths.some((rel) => readFile(ep.root, rel).sha256 !== beforeLedgerHashes[rel]);
-          const doneCount = Number(parsedLedger?.已完成集数 ?? 0);
-          if (!anyChanged && doneCount < ep.detail.episodeNumber) {
-            result.error = 'AI 已结束但未检测到三文件账本更新' + (stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
-          } else {
-            await withProjectLock(projectId, () => {
-              const locked = getEpisode(projectId, seasonId, episodeId);
-              locked.state.step6Committed = true;
-              (locked.state.history ??= []).push({
-                at: new Date().toISOString(),
-                action: 'auto-commit-ledger',
-                note: 'AI 自动回写定稿账本并自动确认完成',
-              });
-              recordStep(locked, 6);
-            });
-          }
-        }
+        await withProjectLock(projectId,()=>{
+          const locked = getEpisode(projectId,seasonId,episodeId);
+          const ledger = locked.ledger;
+          requireInput(ledger && typeof ledger==='object' && !Array.isArray(ledger) &&
+            (!('角色状态账本' in ledger) || Array.isArray(ledger.角色状态账本)),'账本 JSON 结构不合法');
+          const count = ledger.已完成集数;
+          requireInput((typeof count==='number' || typeof count==='string') && Number.isSafeInteger(Number(count)) &&
+            Number(count)>=locked.detail.episodeNumber,'账本已完成集数不足');
+          requireInput(locked.files[1].sha256 && locked.files[1].sha256===ep.files[1].sha256,'定稿剧本已变化或缺失');
+          locked.state.step6Committed=true;
+          locked.state.ledgerScriptSha256=locked.files[1].sha256;
+          (locked.state.history ??= []).push({at:new Date().toISOString(),action:'auto-commit-ledger',
+            note:'AI 自动回写定稿账本并自动确认完成',batchId});
+          recordStep(locked,6);
+        });
       }
       if (!image && !postEdit && !abort.signal.aborted && step>=1 && step<=5 && !result.error && result.exitCode===0) {
         const current = getEpisode(projectId,seasonId,episodeId);
@@ -468,25 +522,31 @@ export class Runner {
         if (!written.exists || !written.content.trim()) {
           result.error = `AI 已结束但未生成目标文件（${plan.outputRelPath}）`+(stderrSummary ? `：${stderrSummary}` : '，请展开详细输出查看原因');
         } else {
-          if (step>=2 && written.sha256 !== ep.files[step-1].sha256) {
-            await withProjectLock(projectId,()=>{
-              const locked = getEpisode(projectId,seasonId,episodeId);
-              if (locked.files[step-1].sha256 !== ep.files[step-1].sha256) recordStep(locked,step);
-            });
+          const automatic = source==='autopilot';
+          if (automatic && step>=2) {
+            if (step===2 || step===4) requireInput(current.detail.steps[step-1].status==='completed','产物校验未通过');
+            if (step===3) requireInput(qaConclusion(written.content),'缺少唯一质检结论');
+            if (ep.detail.steps[step-1].stale)
+              requireInput(written.mtimeMs!==ep.files[step-1].mtimeMs || written.sha256!==ep.files[step-1].sha256,'未更新过期产物');
           }
           const kind = step===4 ? 'storyboard' : step===5 ? 'happywan' : step===2 || step===3 ? 'script' : undefined;
           const report = kind ? validateEpisode(current,kind) : undefined;
           if (kind && report) stream.emit({type:'validation',data:{kind,report}});
+          if (automatic && step===5) {
+            const wan=report as HappyWanValidationReport;
+            requireInput(wan.taskCount>0 && !wan.gates.some(g=>g.status==='fail'),'视频提示词内容门禁未通过');
+          }
 
           // Step 4 自动闭环：分镜拆解完成后，后端直接检测缺失资产图并自动调用视觉生图引擎补齐（无需人工点击、不受刷新切页影响）
-          if (step === 4 && mode === 'cli' && report && !abort.signal.aborted) {
+          if (step === 4 && !skipAutoImageGen && mode === 'cli' && report && !abort.signal.aborted) {
             const sbReport = report as StoryboardValidationReport;
             const missingMap = collectMissingStoryboardAssets(sbReport);
             if (missingMap.size > 0) {
               let imageProfile: ReturnType<typeof selectProfile> | undefined;
               try {
                 imageProfile = selectProfile('image_gen');
-              } catch {
+              } catch (error) {
+                if (!(error instanceof ApiError && error.code==='UNSUPPORTED_RUNNER')) throw error;
                 output('stderr', `检测到 ${missingMap.size} 项缺失资产图，但未检测到已启用的视觉生图引擎，已跳过自动补图。\n`);
               }
               if (imageProfile && !abort.signal.aborted) {
@@ -499,7 +559,7 @@ export class Runner {
                 const imgPrompt = buildImageGenPrompt(current, imgPlan, missingMap);
                 let imgPercent = 64;
                 const imgProgress = (phase: AgentProgressPhase, pct: number, hl: string, dt: string) =>
-                  stream.emit({type:'progress',data:{phase,percent:pct,headline:hl,detail:dt,engineLabel:imgEngineLabel,ts:new Date().toISOString()}});
+                  emitProgress({phase,percent:pct,headline:hl,detail:dt,engineLabel:imgEngineLabel,ts:new Date().toISOString()});
 
                 output('stdout', `\n[自动补图] 检测到 ${missingKeys.length} 项缺失资产（${previewRefs}），后端自动调用 ${imgEngineLabel} 补齐…\n`);
                 imgProgress('generating', imgPercent, imgHeadline, `缺失资产：${previewRefs}`);
@@ -524,6 +584,13 @@ export class Runner {
                   imgProgress('validating', 94, '正在核验自动补齐的资产图', '校验归档路径、分镜引用与只读文件完整性');
                 };
 
+                const imgTargets = missingKeys.map(assetKey);
+                this.slots.delete(runId);
+                const imgKeys:AutopilotSlotKey[]=[imageProfile.runnerType==='agy' ? 'text' : 'image'];
+                this.checkCapacity(imgKeys,imgTargets);
+                this.slots.set(runId,imgKeys);
+                targets.push(...imgTargets);
+                imgTargets.forEach(key=>this.activeTargets.add(key));
                 const imgCli = runCli(current, 4, `${runId}_img`, imageProfile, imgPrompt, imgOutput, imgValidating);
                 const imgDetails = ['正在核对缺失资产编号与美术锚点…','正在调用视觉引擎绘制缺失资产图…','正在按规范命名归档至资产库…'];
                 let imgTick = 0;
@@ -552,6 +619,13 @@ export class Runner {
               }
             }
           }
+          if (step>=2 && !result.error && !abort.signal.aborted && (automatic || written.sha256!==ep.files[step-1].sha256)) {
+            await withProjectLock(projectId,()=>{
+              const locked=getEpisode(projectId,seasonId,episodeId);
+              requireInput(locked.files[step-1].sha256===written.sha256,'验收期间目标文件已变化');
+              recordStep(locked,step);
+            });
+          }
         }
       }
       return result;
@@ -564,7 +638,7 @@ export class Runner {
         if (abort.signal.aborted) status='cancelled';
         else if (result && (result.error || result.exitCode!==0)) throw new Error(result.error ?? '退出码 '+result.exitCode);
       } catch (err) {
-        status='failed';
+        status=abort.signal.aborted ? 'cancelled' : 'failed';
         record.errorMessage = job && err instanceof SyntaxError ? 'HappyWan 任务记录格式错误' : String(err);
         stream.emit({type:'error',data:{code:'INTERNAL_ERROR',message:record.errorMessage}});
       }
@@ -572,7 +646,8 @@ export class Runner {
       record.endedAt = new Date().toISOString();
       const durationMs = record.durationMs = Date.now()-Date.parse(startedAt);
       this.running.delete(runId);
-      if (resource) this.activeTargets.delete(resource);
+      this.slots.delete(runId);
+      targets.forEach(key=>this.activeTargets.delete(key));
       if (mode==='cli') {
         saveRun(record);
         if (job) saveHappywanJob(record,job.result);
@@ -580,12 +655,17 @@ export class Runner {
       progress('finalizing',100,status==='completed' ? 'AI 生成已完成' : status==='cancelled' ? 'AI 生成已取消' : 'AI 生成失败',
         record.errorMessage ?? `${episodeId} · ${plan.title}`);
       stream.emit({type:'done',data:{status,durationMs,exitCode:record.exitCode,readonlyAuditViolation:record.readonlyAuditViolation,generatedAssets:record.generatedAssets}});
+      this.latestProgress.delete(runId);
+      this.notify({kind:'finished',record});
     };
     this.records.set(runId,record);
     this.streams.set(runId,stream);
-    if (resource) this.activeTargets.add(resource);
-    const done = finish();
-    this.running.set(runId,{stop:()=>{stopChild?.();abort.abort();},done});
+    targets.forEach(key=>this.activeTargets.add(key));
+    this.slots.set(runId,keys);
+    const current={stop:()=>{stopChild?.();abort.abort();},done:Promise.resolve()};
+    this.running.set(runId,current);
+    this.notify({kind:'started',record});
+    current.done=finish();
     return {...record};
   }
 }

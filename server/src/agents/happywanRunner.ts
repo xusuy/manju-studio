@@ -4,13 +4,13 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AgentRunRecord, HappyWanEstimateResult, HappyWanRecoverResult, HappyWanValidationReport, StartAgentRunReq } from '@manju/shared';
+import type { AgentRunRecord, HappyWanEstimateResult, HappyWanRecoverResult, HappyWanValidationReport, HappyWanTaskItem, StartAgentRunReq } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
 import { ApiError, found, requireInput } from '../errors.js';
 import { checkSegment, resolveSafeProjectPath } from '../security/pathGuard.js';
 import { list, sha256 } from '../domain/files.js';
 import { taskHeadings } from '../validators/happywanValidator.js';
-import { commitGeneratedVersion, mediaTarget } from '../domain/mediaVersions.js';
+import { archivedHappywanVersion, readVersions, commitGeneratedVersion, mediaTarget } from '../domain/mediaVersions.js';
 import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
@@ -19,7 +19,7 @@ import { saveRun } from '../domain/runtimeStore.js';
 type Resolution = HappyWanEstimateResult['resolution'];
 const confirmations = new Map<string,{binding:string;expires:number;seed:number;resolution:Resolution;promptSha256:string}>();
 
-function keyConfigured(root:string) {
+export function keyConfigured(root:string) {
   const configured = /^(?!(?:sk-)?(?:your[_-]|placeholder|example|x+$)|请|替换|填入|<)[^\s"'#]+$/i;
   if (configured.test(process.env.METASO_API_KEY?.trim() ?? '')) return true;
   const file = path.join(root,'.env');
@@ -29,7 +29,7 @@ function keyConfigured(root:string) {
     configured.test(line.slice(line.indexOf('=')+1).split('#')[0].trim().replace(/^["']|["']$/g,'')));
 }
 
-function collectProjectAssets(ep:Episode) {
+export function collectProjectAssets(ep:Episode) {
   const roots:string[] = [ep.seasonDir+'/本季专属资产','共享资产库'];
   for (const s of list(ep.root,'分季生产')) {
     if (!s.isDirectory()) continue;
@@ -45,20 +45,42 @@ function collectProjectAssets(ep:Episode) {
       else if (entry.isFile() && !index.has(entry.name)) index.set(entry.name,rel);
     }
   }
+  const promptDir = path.posix.dirname(ep.files[4].relPath);
+  for (const entry of list(ep.root,promptDir)) {
+    if (entry.isFile()) index.set(entry.name,promptDir+'/'+entry.name);
+  }
   for (const r of roots) walk(r);
   return index;
 }
 
-function taskMediaRefs(content:string,taskNo:string) {
-  const headings = taskHeadings(content);
-  for (const [i,m] of headings.entries()) {
-    if (m[1]!==taskNo) continue;
-    const block = content.slice(m.index,headings[i+1]?.index).split(/^## /m)[0];
-    const setup = block.split('```')[0].replace(/[`*]/g,'');
-    return [...setup.matchAll(/^\s*[-*]\s*@(?:图片|音频|视频)\d+\s*[：:]\s*([^\r\n（(]+?\.\w+)/gmi)]
-      .map(hit=>hit[1].trim());
+export function taskAssets(ep:Episode,task:HappyWanTaskItem,index:Map<string,string>) {
+  const content=ep.files[4].content;
+  const headings=taskHeadings(content);
+  const i=headings.findIndex(h=>h[1]===task.taskNo);
+  const setup=content.slice(headings[i].index,headings[i+1]?.index).split(/^## |```/m)[0].replace(/[`*]/g,'');
+  const bindings=[...setup.matchAll(/^\s*-?\s*(@(?:图片|音频|视频)\d+)\s*[：:]\s*([^\r\n（(]+?\.\w+)(?=\s|（|\(|$)/gmi)];
+  const refs=[...new Set([...task.assets.map(a=>a.fileName),...bindings.map(m=>m[2].trim())])];
+  const missing=refs.filter(name=>!index.has(name));
+  for (const slot of new Set(task.promptText.match(/@(?:图片|音频|视频)\d+/g))) {
+    if (!bindings.some(m=>m[1]===slot)) missing.push(slot+' 未绑定文件');
   }
-  return [];
+  const names = [...index.keys()];
+  for (const name of refs) {
+    const ref = /^(?:S\d+_)?(角色\d+[A-Z]?)_/.exec(name)?.[1];
+    if (!ref) continue;
+    const matches = names.filter(n=>n.replace(/^S\d+_/,'').startsWith(ref+'_') && /\.(png|jpe?g|webp)$/i.test(n));
+    for (const view of ['正面定妆','三视图']) {
+      const exists=matches.some(n=>n.includes(view) || (view==='正面定妆' &&
+        ep.assets.some(a=>a.name===n && a.category==='character_front')));
+      if (!exists) missing.push(ref+' 缺少'+view);
+    }
+  }
+  return {refs,missing};
+}
+
+export function voiceLabel(ep:Episode,taskNo:string) {
+  const heading = taskHeadings(ep.files[4].content).find(m=>m[1]===taskNo)?.[2] ?? '';
+  return /音色定音|首次开声定音/.test(heading) ? heading.trim() : undefined;
 }
 
 function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(0,2147483647)) {
@@ -78,7 +100,7 @@ function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(
   }
   const {projectId,seasonId,episodeId} = ep.detail;
   const assetIndex = collectProjectAssets(ep);
-  const refs = [...new Set([...task.assets.map(a=>a.fileName),...taskMediaRefs(ep.files[4].content,taskNo)])];
+  const {refs,missing} = taskAssets(ep,task,assetIndex);
   const assets = refs.map(name=>{
     const rel = assetIndex.get(name);
     return rel ? [name,rel,sha256(fs.readFileSync(resolveSafeProjectPath(ep.root,rel)))] : [name,null];
@@ -86,8 +108,8 @@ function prepare(ep:Episode,taskNo:string,resolution?:Resolution,seed=randomInt(
   const assetFingerprint = sha256(JSON.stringify(assets));
   const binding = sha256(JSON.stringify([projectId,seasonId,episodeId,taskNo,res,seed,ep.files[4].sha256,assetFingerprint]));
   const args = [resolveSafeProjectPath(ep.root,ep.files[4].relPath),'--tasks',taskNo,'--resolution',res];
-  const result:HappyWanEstimateResult = {taskNo,shotLabel:task.shots,resolution:res,durationSec:task.durationSec,seed,
-    missingAssets:refs.filter(name=>!assetIndex.has(name)),ready:false,scriptExists,
+  const result:HappyWanEstimateResult = {taskNo,shotLabel:voiceLabel(ep,taskNo) ?? task.shots,resolution:res,durationSec:task.durationSec,seed,
+    missingAssets:missing,ready:false,scriptExists,
     apiKeyConfigured:keyConfigured(ep.root),summary:'未找到 HappyWan 客户端，可手动上传视频'};
   return {script,args,binding,result};
 }
@@ -124,7 +146,7 @@ async function preflight(ep:Episode,job:Prepared,signal?:AbortSignal) {
     const size = line.match(/(\d+(?:\.\d+)?)\s*Mi?B\b/i);
     if (size) result.payloadSizeMb=Math.max(result.payloadSizeMb ?? 0,Number(size[1]));
     if (/缺失|缺少|找不到|不存在|未找到|missing/i.test(line) && !/缺失\s*[:：]?\s*0|missing\s*[:=]?\s*0/i.test(line)) {
-      const file = line.match(/[^/\\\s:："']+\.(?:png|jpe?g|webp|wav|mp3|m4a)/i)?.[0] ?? '未解析的参考素材';
+      const file = line.match(/[^/\\\s:："']+\.(?:png|jpe?g|webp|wav|mp3|m4a|mp4|mov|webm)/i)?.[0] ?? '未解析的参考素材';
       if (!result.missingAssets.includes(file)) result.missingAssets.push(file);
     }
   },signal);
@@ -158,6 +180,11 @@ export async function estimateHappywanTask(ep:Episode,taskNo:string,resolution?:
   return result;
 }
 
+export async function prepareAutoHappywanJob(ep:Episode,taskNo:string,resolution?:Resolution,fixedSeed?:number) {
+  const result = await estimateHappywanTask(ep,taskNo,resolution,fixedSeed);
+  return {...result,ready:result.ready && !!result.confirmToken,promptSha256:ep.files[4].sha256};
+}
+
 export function confirmHappywanTask(ep:Episode,input:StartAgentRunReq) {
   const {happywanTaskNo,happywanResolution,happywanSeed,confirmToken} = input;
   requireInput(typeof happywanTaskNo==='string');
@@ -170,7 +197,7 @@ export function confirmHappywanTask(ep:Episode,input:StartAgentRunReq) {
   }
   const job = prepare(ep,happywanTaskNo,happywanResolution===undefined ? entry?.resolution : happywanResolution,
     happywanSeed===undefined ? entry?.seed : happywanSeed);
-  if (entry && (entry.binding!==job.binding || !job.result.apiKeyConfigured || !job.result.scriptExists)) throw conflict;
+  if (entry && (entry.binding!==job.binding || job.result.missingAssets.length || !job.result.apiKeyConfigured || !job.result.scriptExists)) throw conflict;
   requireInput(job.result.scriptExists,'未找到 HappyWan 客户端');
   return job;
 }
@@ -229,8 +256,18 @@ async function queryRemoteStatus(ep:Episode,remoteTaskId:string,signal?:AbortSig
     usage:task.usage && typeof task.usage==='object' ? task.usage as Record<string,unknown> : undefined};
 }
 
+function archiveRemote(ep:Episode,name:string,bytes:Buffer,startedAt:string,meta:Record<string,unknown>,
+  resolution:string,seed?:number,durationSec?:number) {
+  const t = mediaTarget(ep.detail.projectId,ep.episodeDir+'/视频底片/'+name);
+  const existing = typeof meta.task_id==='string' && archivedHappywanVersion(t,meta.task_id);
+  if (existing) return existing;
+  const active = readVersions(t).versions.find(v=>v.isActive);
+  const activate = !active || Date.parse(String(active.meta?.startedAt ?? active.createdAt)) <= Date.parse(startedAt);
+  return commitGeneratedVersion(t,bytes,{source:'happywan',activate,seed,resolution,durationSec,meta:{...meta,startedAt,output_file:name}});
+}
+
 async function downloadAndCommitRemote(ep:Episode,params:{
-  taskNo:string;remoteTaskId:string;resolution:string;shotLabel?:string;seed?:number;downloadUrl:string;
+  taskNo:string;remoteTaskId:string;startedAt:string;resolution:string;shotLabel?:string;seed?:number;downloadUrl:string;
   durationSec?:number;usage?:Record<string,unknown>;
 },signal?:AbortSignal) {
   const resp = await fetch(params.downloadUrl,{signal});
@@ -241,11 +278,20 @@ async function downloadAndCommitRemote(ep:Episode,params:{
   return withProjectLock(ep.detail.projectId,()=>{
     const t = mediaTarget(ep.detail.projectId,ep.episodeDir+'/视频底片/'+name);
     requireInput(t.taskNo===params.taskNo);
-    return commitGeneratedVersion(t,bytes,{source:'happywan',seed:params.seed,resolution:params.resolution,
-      durationSec:params.durationSec,
-      meta:{task_id:params.remoteTaskId,shot_label:params.shotLabel,resolution:params.resolution,
-        duration:params.durationSec,seed:params.seed,status:'succeeded',output_file:name,usage:params.usage}});
+    return archiveRemote(ep,name,bytes,params.startedAt,{task_id:params.remoteTaskId,shot_label:params.shotLabel,
+      resolution:params.resolution,duration:params.durationSec,seed:params.seed,status:'succeeded',usage:params.usage},
+      params.resolution,params.seed,params.durationSec);
   });
+}
+
+function verifyVoice(ep:Episode,label?:string) {
+  if (!label || !/音色定音|首次开声定音/.test(label)) return;
+  const character=parseVoiceSeedCharacter(label);
+  requireInput(character,'定音任务缺少角色名');
+  const rel='共享资产库/04_角色音色母带/音色_'+character+'.wav';
+  requireInput(fs.statSync(resolveSafeProjectPath(ep.root,rel),{throwIfNoEntry:false})?.isFile(),
+    '音色定音抽音失败，缺少目标 WAV');
+  return '已自动抽音归档：'+rel;
 }
 
 export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<string,AgentRunRecord>):Promise<HappyWanRecoverResult> {
@@ -255,24 +301,24 @@ export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<st
   const job = JSON.parse(fs.readFileSync(jobFile,'utf8')) as AgentRunRecord & {resolution?:string;seed?:number;shotLabel?:string};
   requireInput(job.seasonId===ep.detail.seasonId && job.episodeId===ep.detail.episodeId &&
     typeof job.remoteTaskId==='string' && typeof job.happywanTaskNo==='string','该记录缺少可恢复的云端任务号');
-  const remote = await queryRemoteStatus(ep,job.remoteTaskId);
+  const target = mediaTarget(ep.detail.projectId,ep.episodeDir+'/视频底片/任务'+job.happywanTaskNo+'_恢复.mp4');
+  const archived = archivedHappywanVersion(target,job.remoteTaskId);
+  const remote:RemoteStatus = archived ? {status:'succeeded'} : await queryRemoteStatus(ep,job.remoteTaskId);
   if (remote.status==='succeeded') {
-    requireInput(remote.downloadUrl,'云端任务已完成但未返回下载地址');
+    requireInput(archived || remote.downloadUrl,'云端任务已完成但未返回下载地址');
     const res = remote.resolution ?? job.resolution ?? '720p';
-    const manifest = await downloadAndCommitRemote(ep,{
-      taskNo:job.happywanTaskNo,remoteTaskId:job.remoteTaskId,resolution:res,shotLabel:job.shotLabel,
-      seed:job.seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
+    const manifest = archived ?? await downloadAndCommitRemote(ep,{
+      taskNo:job.happywanTaskNo,remoteTaskId:job.remoteTaskId,startedAt:job.startedAt,resolution:res,shotLabel:job.shotLabel,
+      seed:job.seed,downloadUrl:remote.downloadUrl!,durationSec:remote.durationSec,usage:remote.usage
     });
+    const active = manifest.versions.some(v=>v.isActive && v.meta?.task_id===job.remoteTaskId);
+    const voice=active && verifyVoice(ep,job.shotLabel);
     const updated:AgentRunRecord = {...job,status:'completed',exitCode:0,errorMessage:undefined,endedAt:new Date().toISOString()};
     saveHappywanJob(updated,{resolution:res,seed:job.seed,shotLabel:job.shotLabel});
     saveRun(updated);
     records?.set(runId,updated);
-    const voiceChar = parseVoiceSeedCharacter(job.shotLabel ?? '');
-    const voiceArchiveNote = voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))
-      ? `，并已自动抽音归档至 共享资产库/04_角色音色母带/音色_${voiceChar}.wav`
-      : '';
     return {runId,remoteTaskId:job.remoteTaskId,taskNo:job.happywanTaskNo,remoteStatus:'succeeded',
-      estimatedRemainingSec:0,recovered:true,message:'已从云端拉取成片并归档为当前生效版本'+voiceArchiveNote,manifest};
+      estimatedRemainingSec:0,recovered:true,message:active ? '已归档为当前生效版本'+(voice ? '，'+voice : '') : '已归档为候选版本，保留当前成片',manifest};
   }
   const msg = remote.status==='running' || remote.status==='queued'
     ? `云端仍在渲染中${remote.estimatedRemainingSec ? `（预计还剩约 ${remote.estimatedRemainingSec} 秒）` : ''}，请稍后再点拉取`
@@ -320,12 +366,14 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
       const t = mediaTarget(record.projectId,ep.episodeDir+'/视频底片/'+name);
       requireInput(t.taskNo===taskNo);
       const bytes = fs.readFileSync(resolveSafeProjectPath(dir,name));
-      commitGeneratedVersion(t,bytes,{source:'happywan',seed,resolution,meta:{...meta,output_file:name}});
+      if (typeof meta.task_id==='string') {
+        requireInput(!record.remoteTaskId || record.remoteTaskId===meta.task_id,'云端任务号与输出记录不一致');
+        record.remoteTaskId=meta.task_id;
+      }
+      archiveRemote(ep,name,bytes,record.startedAt,{...meta,task_id:record.remoteTaskId,shot_label:shotLabel},resolution,seed);
     });
-    const voiceChar = parseVoiceSeedCharacter(shotLabel ?? '');
-    if (voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))) {
-      progress(`已自动抽音归档：共享资产库/04_角色音色母带/音色_${voiceChar}.wav`);
-    }
+    const voice=verifyVoice(ep,shotLabel);
+    if (voice) progress(voice);
     return;
   }
   // 若已拿到云端 task_id 但本地轮询因网络抖动意外退出，自动容错续查直到出片并下载
@@ -333,39 +381,36 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
     progress(`本地轮询连接中断，正在自动续查云端任务 ${record.remoteTaskId}…`);
     let consecutiveErrors = 0;
     for (let attempt=0; attempt<90 && !signal.aborted; attempt++) {
+      let remote:RemoteStatus;
       try {
-        const remote = await queryRemoteStatus(ep,record.remoteTaskId,signal);
+        remote = await queryRemoteStatus(ep,record.remoteTaskId,signal);
         consecutiveErrors = 0;
-        if (remote.status==='succeeded' && remote.downloadUrl) {
-          progress('云端渲染完成，正在下载成片并归档…');
-          await downloadAndCommitRemote(ep,{
-            taskNo,remoteTaskId:record.remoteTaskId,resolution:remote.resolution ?? resolution,
-            shotLabel,seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
-          },signal);
-          const voiceChar = parseVoiceSeedCharacter(shotLabel ?? '');
-          if (voiceChar && fs.existsSync(resolveSafeProjectPath(ep.root, `共享资产库/04_角色音色母带/音色_${voiceChar}.wav`))) {
-            progress(`已自动抽音归档：共享资产库/04_角色音色母带/音色_${voiceChar}.wav`);
-          }
-          record.exitCode = 0;
-          saveHappywanJob(record,job.result);
-          return;
-        }
-        if (remote.status==='failed' || remote.status==='cancelled') {
-          throw new Error(`云端任务已终止（${remote.status}）`);
-        }
-        progress(remote.estimatedRemainingSec
-          ? `云端渲染中（预计还剩约 ${remote.estimatedRemainingSec} 秒）…`
-          : `云端渲染中（status=${remote.status}）…`);
       } catch (err) {
         if (signal.aborted) break;
-        if (err instanceof Error && err.message.startsWith('云端任务已终止')) throw err;
-        if (++consecutiveErrors >= 5) {
-          stderr(`云端状态连续 5 次查询失败，保留任务号 ${record.remoteTaskId}，稍后可在历史记录点击「拉取成片」`);
-          throw new Error(`轮询续查中断（已保留云端任务号 ${record.remoteTaskId}，请勿重复提交，稍后点拉取成片）`);
-        }
-        progress(`网络波动，正在第 ${consecutiveErrors} 次自动重试续查…`);
+        if (++consecutiveErrors>=5) throw new Error('轮询续查中断，保留任务号 '+record.remoteTaskId+'，请勿重复提交',{cause:err});
+        progress('网络波动，正在重试续查：'+consecutiveErrors);
+        await delay(8000,undefined,{signal});
+        continue;
       }
-      await delay(8000,undefined,{signal}).catch(()=>{});
+      if (remote.status==='succeeded' && remote.downloadUrl) {
+        progress('云端渲染完成，正在下载成片并归档…');
+        await downloadAndCommitRemote(ep,{
+          taskNo,remoteTaskId:record.remoteTaskId,startedAt:record.startedAt,resolution:remote.resolution ?? resolution,
+          shotLabel,seed,downloadUrl:remote.downloadUrl,durationSec:remote.durationSec,usage:remote.usage
+        },signal);
+        const voice=verifyVoice(ep,shotLabel);
+        if (voice) progress(voice);
+        record.exitCode = 0;
+        saveHappywanJob(record,job.result);
+        return;
+      }
+      if (remote.status==='failed' || remote.status==='cancelled') {
+        throw new Error(`云端任务已终止（${remote.status}）`);
+      }
+      progress(remote.estimatedRemainingSec
+        ? `云端渲染中（预计还剩约 ${remote.estimatedRemainingSec} 秒）…`
+        : `云端渲染中（status=${remote.status}）…`);
+      await delay(8000,undefined,{signal});
     }
   }
   if (signal.aborted) stderr('已停止本地轮询，若远端任务已创建（task_id）请以远端状态为准');

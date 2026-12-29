@@ -7,6 +7,8 @@ import { SERVER_HOST, SERVER_PORT, STUDIO_ROOT, WORKSPACE_ROOT } from './config.
 import { ApiError } from './errors.js';
 import { localOriginGuard } from './security/localOriginGuard.js';
 import { discoverProjects, getEpisode } from './domain/projectScanner.js';
+import { AutopilotManager } from './agents/autopilot.js';
+import { autopilotRoutes } from './routes/autopilot.js';
 import { Runner } from './agents/runner.js';
 import { recoverHappywanJob } from './agents/happywanRunner.js';
 import { versions } from './routes/versions.js';
@@ -16,7 +18,7 @@ import { workflowRoutes } from './routes/workflow.js';
 import { pickupRoutes } from './routes/pickups.js';
 import { agentRoutes } from './routes/agents.js';
 
-function startHappywanAutoRecovery(runner:Runner) {
+function startHappywanAutoRecovery(runner:Runner,manager:AutopilotManager) {
   const MAX_AGE_MS = 6 * 60 * 60 * 1000;
   let round = 0;
   const sweep = async () => {
@@ -30,11 +32,13 @@ function startHappywanAutoRecovery(runner:Runner) {
       try {
         const ep = getEpisode(rec.projectId, rec.seasonId, rec.episodeId);
         const res = await recoverHappywanJob(ep, rec.runId, runner.records);
+        if (res.recovered) manager.recovered(runner.records.get(rec.runId)!);
         if (!res.recovered && (res.remoteStatus === 'running' || res.remoteStatus === 'queued')) {
           stillPending = true;
         }
-      } catch {
-        // ignore transient network error and retry on next round
+      } catch (error) {
+        stillPending=true;
+        console.warn('云端任务恢复失败',rec.runId,error instanceof Error ? error.name : '未知错误');
       }
     }
     if (stillPending && ++round < 40) {
@@ -45,13 +49,14 @@ function startHappywanAutoRecovery(runner:Runner) {
 }
 
 export function createApp(options?:{autoRecoverHappywan?:boolean}) {
-  discoverProjects();
+  const projects=discoverProjects();
   const runner = new Runner();
-  if (options?.autoRecoverHappywan) startHappywanAutoRecovery(runner);
+  const manager=new AutopilotManager(runner,projects);
+  if (options?.autoRecoverHappywan) startHappywanAutoRecovery(runner,manager);
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
-  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(),versions);
+  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(),versions,autopilotRoutes(manager));
   app.use('/api/media',media);
   app.use('/api/agents',agentRoutes(runner));
   app.use('/api',()=>{throw new ApiError(404,'NOT_FOUND','接口不存在');});

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentProfile, AgentRunRecord, RhythmMode, ScriptSpec, StepNumber } from '@manju/shared';
+import type { AgentProfile, AgentRunRecord, AutopilotState, RhythmMode, ScriptSpec, StepNumber } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
 import { buildAutoProfiles } from '../agents/cliAdapter.js';
 import { checkSegment, projectRoot } from '../security/pathGuard.js';
@@ -10,12 +10,14 @@ export interface EpisodeState {
   scriptSpec?: ScriptSpec;
   step1Approved?: boolean;
   step6Committed?: boolean;
+  ledgerScriptSha256?: string;
+  step1AutoApprovedBatchId?: string;
   step7Archived?: boolean;
   qaRejectCount?: number;
   rejectedHashes?: string[];
   circuitBreakerOverridden?: boolean;
   baselines?: Partial<Record<StepNumber, Record<string, string>>>;
-  history?: { at: string; action: string; note?: string }[];
+  history?: { at: string; action: string; batchId?: string; note?: string }[];
 }
 
 const projects = path.join(DATA_ROOT, 'projects');
@@ -31,6 +33,21 @@ function stateFile(id: string) {
   projectRoot(id);
   checkSegment(id);
   return path.join(projects, id, 'state.json');
+}
+
+function autopilotFile(id:string) {
+  projectRoot(id);
+  checkSegment(id);
+  return path.join(projects,id,'autopilot.json');
+}
+
+export function readAutopilotState(id:string):AutopilotState | undefined {
+  const file = autopilotFile(id);
+  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file,'utf8'));
+}
+
+export function saveAutopilotState(id:string,state:AutopilotState) {
+  atomicWrite(autopilotFile(id),state);
 }
 
 export function readState(id: string): Record<string, EpisodeState> {

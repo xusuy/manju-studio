@@ -29,12 +29,14 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
       const file = front ?? sheet ?? matches[0];
       const majorChar = isMajorCharacterRef(ref);
       const missingSheet = majorChar && Boolean(file) && !sheet;
-      const existsOnDisk = majorChar ? Boolean(file && sheet) : Boolean(file);
+      const existsOnDisk = majorChar ? Boolean(front && sheet) : Boolean(file);
       const registered = index.has(ref) || (ref.startsWith('客串') && !!file);
       if (!file) {
         issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 缺少文件'});
       } else if (missingSheet) {
         issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 缺少三视图与特写（主要角色必须成对建齐正面定妆+三视图）'});
+      } else if (majorChar && sheet && !front) {
+        issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 已有三视图但缺少正面定妆，请补齐正面定妆图'});
       } else if (!registered) {
         issues.push({severity:'warn', rule:'ASSET',lineNo:i+1, message:shotNo+' '+ref+' 未登记'});
       }

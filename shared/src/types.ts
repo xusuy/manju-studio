@@ -616,7 +616,13 @@ export interface AgentProbeResult {
   error?: string;
 }
 
+export type AgentRunSource = 'manual' | 'autopilot';
+
 export interface StartAgentRunReq {
+  source?: AgentRunSource;
+  batchId?: string;
+  skipAutoImageGen?: boolean;
+  targetAssetRef?: string;
   projectId: string;
   seasonId: string;
   episodeId: string;
@@ -647,6 +653,11 @@ export interface GeneratedAssetItem {
 }
 
 export interface AgentRunRecord {
+  source?: AgentRunSource;
+  batchId?: string;
+  skipAutoImageGen?: boolean;
+  targetAssetRef?: string;
+  estimatedCreditsCents?: number;
   targetAssetRelPath?: string;
   happywanTaskNo?: string;
   remoteTaskId?: string;
@@ -670,6 +681,174 @@ export interface AgentRunRecord {
   exitCode?: number;
   readonlyAuditViolation?: string[];
   errorMessage?: string;
+}
+
+export type AutopilotMode = 'single_episode' | 'until_episode';
+export type AutopilotStatus = 'idle' | 'running' | 'paused' | 'completed' | 'failed';
+export type AutopilotEpisodeStatus =
+  | 'queued'
+  | 'running'
+  | 'paused_error'
+  | 'paused_budget'
+  | 'completed'
+  | 'skipped'
+  | 'cancelled';
+export type AutopilotSlotKey = 'text' | 'image' | 'video' | 'postEdit' | 'ledger';
+export type AutopilotResolutionPolicy = 'from_prompt' | '480p' | '720p';
+
+export interface AutopilotConcurrencyConfig {
+  text: number;     // default 2 (agy)
+  image: number;    // default 2 (codex image_gen)
+  video: number;    // default 4 (HappyWan)
+  postEdit: number; // default 1 (Jianying serial)
+  ledger: number;   // default 1 (Step 6 serial)
+}
+
+export interface AutopilotBatchConfig {
+  mode: AutopilotMode;
+  seasonId: string;
+  startEpisodeNumber: number;
+  targetEpisodeNumber: number;
+  videoResolutionPolicy: AutopilotResolutionPolicy;
+  /** 单集积分上限（正数生效，null 表示用户显式选择不限） */
+  maxEpisodeCredits: number | null;
+  /** 整批积分上限（正数生效，null 表示用户显式选择不限） */
+  maxBatchCredits: number | null;
+  postEditMode: 'full' | 'rough_only';
+  concurrency: AutopilotConcurrencyConfig;
+}
+
+export interface AutopilotBudgetReservation {
+  key: string; // `${episodeKey}:video:${taskNo}`
+  episodeKey: string;
+  taskNo: string;
+  creditsCents: number;
+  status: 'reserved' | 'committed' | 'uncertain' | 'released';
+  runId?: string;
+  remoteTaskId?: string;
+  seed?: number;
+  promptSha256?: string;
+  updatedAt: string;
+}
+
+export interface AutopilotEpisodeState {
+  episodeKey: string;
+  seasonId: string;
+  episodeId: string;
+  episodeNumber: number;
+  title: string;
+  status: AutopilotEpisodeStatus;
+  currentStageLabel: string;
+  waitingReason?: string;
+  spentCreditsCents: number;
+  ledgerDone: boolean;
+  postEditDone: boolean;
+  qaAttempts: number;
+  retryMap: Record<string, number>;
+  lastError?: string;
+  updatedAt: string;
+}
+
+export interface AutopilotSlotSnapshot {
+  used: number;
+  max: number;
+}
+
+export type AutopilotSlotsState = Record<AutopilotSlotKey, AutopilotSlotSnapshot>;
+
+export interface AutopilotState {
+  batchId: string | null;
+  projectId: string;
+  seasonId: string;
+  status: AutopilotStatus;
+  pauseReason?: string;
+  config: AutopilotBatchConfig | null;
+  startedAt?: string;
+  updatedAt: string;
+  batchSpentCreditsCents: number;
+  episodes: AutopilotEpisodeState[];
+  reservations: Record<string, AutopilotBudgetReservation>;
+}
+
+export type MissionControlTaskStatus =
+  | 'running'
+  | 'queued'
+  | 'completed'
+  | 'failed'
+  | 'interrupted'
+  | 'cancelled'
+  | 'paused_error'
+  | 'paused_budget';
+
+export interface MissionControlTaskItem {
+  id: string;
+  runId?: string;
+  projectId: string;
+  seasonId: string;
+  episodeId: string;
+  episodeKey: string;
+  episodeNumber: number;
+  episodeTitle: string;
+  taskCategory: AutopilotSlotKey;
+  taskLabel: string;
+  status: MissionControlTaskStatus;
+  source?: AgentRunSource;
+  queuedAt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  durationMs?: number;
+  percent?: number;
+  detail?: string;
+  waitingReason?: string;
+  errorMessage?: string;
+  targetNodeId: string;
+}
+
+export interface AutopilotCapabilityCheck {
+  ready: boolean;
+  hasTextRunner: boolean;
+  hasImageRunner: boolean;
+  hasPostEditRunner: boolean;
+  hasHappywanScript: boolean;
+  hasHappywanKey: boolean;
+  hasJianyingBuilder: boolean;
+  warnings: string[];
+}
+
+export interface MissionControlSnapshot {
+  projectId: string;
+  serverTime: string;
+  autopilot: AutopilotState;
+  capabilities: AutopilotCapabilityCheck;
+  slots: AutopilotSlotsState;
+  activeTasks: MissionControlTaskItem[];
+  queuedTasks: MissionControlTaskItem[];
+  recentEvents: MissionControlTaskItem[];
+  interruptedRuns: MissionControlTaskItem[];
+  todayStats: {
+    completed: number;
+    failed: number;
+    creditsUsedCents: number;
+  };
+}
+
+export interface AutopilotHistoryPage {
+  items: MissionControlTaskItem[];
+  total: number;
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export interface StartAutopilotReq {
+  seasonId: string;
+  mode: AutopilotMode;
+  startEpisodeId?: string;
+  targetEpisodeNumber?: number;
+  videoResolutionPolicy?: AutopilotResolutionPolicy;
+  maxEpisodeCredits?: number | null;
+  maxBatchCredits?: number | null;
+  postEditMode?: 'full' | 'rough_only';
+  concurrency?: Partial<AutopilotConcurrencyConfig>;
 }
 
 export interface AgentProgressPayload {
