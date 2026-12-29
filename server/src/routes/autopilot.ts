@@ -17,5 +17,11 @@ export function autopilotRoutes(manager:AutopilotManager) {
     res.json({ok:true,data:manager.retryEpisode(req.params.projectId,req.params.episodeKey)}));
   router.post(base+'/episodes/:episodeKey/skip',(req,res)=>
     res.json({ok:true,data:manager.skipEpisode(req.params.projectId,req.params.episodeKey)}));
+  router.post(base+'/runs/:runId/recover',(req,res,next)=>{
+    manager.recoverInterruptedRun(req.params.projectId,req.params.runId)
+      .then(data=>res.json({ok:true,data})).catch(next);
+  });
+  router.post(base+'/runs/:runId/dismiss',(req,res)=>
+    res.json({ok:true,data:manager.dismissInterruptedRun(req.params.projectId,req.params.runId)}));
   return router;
 }

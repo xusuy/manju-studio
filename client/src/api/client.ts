@@ -26,6 +26,7 @@ import type {
   ProjectAssetsPayload,
   ProjectDetail,
   ProjectSummary,
+  RecoverInterruptedRunResult,
   RhythmMode,
   RuleFileItem,
   ScriptSpec,
@@ -645,6 +646,18 @@ export const api = {
   skipAutopilotEpisode: (projectId: string, episodeKey: string) =>
     apiFetch<AutopilotState>(
       `/projects/${enc(projectId)}/autopilot/episodes/${enc(episodeKey)}/skip`,
+      { method: 'POST' }
+    ),
+
+  recoverInterruptedRun: (projectId: string, runId: string) =>
+    apiFetch<RecoverInterruptedRunResult>(
+      `/projects/${enc(projectId)}/autopilot/runs/${enc(runId)}/recover`,
+      { method: 'POST' }
+    ),
+
+  dismissInterruptedRun: (projectId: string, runId: string) =>
+    apiFetch<MissionControlSnapshot>(
+      `/projects/${enc(projectId)}/autopilot/runs/${enc(runId)}/dismiss`,
       { method: 'POST' }
     ),
 };

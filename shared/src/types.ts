@@ -803,6 +803,15 @@ export interface MissionControlTaskItem {
   waitingReason?: string;
   errorMessage?: string;
   targetNodeId: string;
+  remoteTaskId?: string;
+  canAutoRecover?: boolean;
+}
+
+export interface RecoverInterruptedRunResult {
+  action: 'cloud_recovered' | 'cloud_pending' | 'restarted' | 'already_resolved' | 'manual_required';
+  message: string;
+  newRunId?: string;
+  remoteStatus?: string;
 }
 
 export interface AutopilotCapabilityCheck {

@@ -19,12 +19,14 @@ import { pickupRoutes } from './routes/pickups.js';
 import { agentRoutes } from './routes/agents.js';
 
 function startHappywanAutoRecovery(runner:Runner,manager:AutopilotManager) {
-  const MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  const MAX_AGE_MS = 24 * 60 * 60 * 1000;
   let round = 0;
   const sweep = async () => {
-    const candidates = [...runner.records.values()].filter(r =>
+    const all = [...runner.records.values()];
+    const candidates = all.filter(r =>
       r.taskKind === 'video_gen' && r.status === 'interrupted' && r.remoteTaskId &&
-      Date.now() - Date.parse(r.startedAt) < MAX_AGE_MS
+      Date.now() - Date.parse(r.startedAt) < MAX_AGE_MS &&
+      !manager.isSupersededInterrupt(r, all)
     );
     if (!candidates.length) return;
     let stillPending = false;
@@ -52,7 +54,10 @@ export function createApp(options?:{autoRecoverHappywan?:boolean}) {
   const projects=discoverProjects();
   const runner = new Runner();
   const manager=new AutopilotManager(runner,projects);
-  if (options?.autoRecoverHappywan) startHappywanAutoRecovery(runner,manager);
+  if (options?.autoRecoverHappywan) {
+    startHappywanAutoRecovery(runner,manager);
+    manager.autoRecoverRecentInterrupts();
+  }
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));

@@ -398,6 +398,58 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     }
   };
 
+  const handleRecoverInterrupted = async (item: MissionControlTaskItem) => {
+    if (!item.runId) return;
+    setActionBusy(true);
+    try {
+      const res = await api.recoverInterruptedRun(projectId, item.runId);
+      pushToast({
+        tone: res.action === 'manual_required' ? 'warn' : 'success',
+        title:
+          res.action === 'restarted'
+            ? `已恢复第 ${pad2(item.episodeNumber)} 集任务`
+            : res.action === 'cloud_recovered'
+            ? '云端成片已拉回'
+            : res.action === 'cloud_pending'
+            ? '云端仍在生成中'
+            : res.action === 'already_resolved'
+            ? '已自动消警'
+            : '请核对后操作',
+        description: res.message,
+      });
+      await refreshSnapshot();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '恢复中断任务失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDismissInterrupted = async (item: MissionControlTaskItem) => {
+    if (!item.runId) return;
+    setActionBusy(true);
+    try {
+      const next = await api.dismissInterruptedRun(projectId, item.runId);
+      onSnapshotChange?.(next);
+      pushToast({
+        tone: 'info',
+        title: `已忽略第 ${pad2(item.episodeNumber)} 集中断记录`,
+      });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '忽略失败',
+        description: err instanceof Error ? err.message : '请稍后重试',
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const autopilot = snapshot?.autopilot;
   const statusMeta = getPipelineStatusMeta(autopilot?.status);
   const activeTasks = snapshot?.activeTasks ?? [];
@@ -444,7 +496,10 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
 
     const fallback: MissionControlTaskItem[] = [];
     if (primary.length < 6) {
-      pushUnique(recentFallback, fallback);
+      pushUnique(
+        recentFallback.filter((item) => item.status !== 'interrupted'),
+        fallback
+      );
     }
     return { primary, fallback };
   }, [activeTasks, queuedTasks, interruptedRuns, recentEvents, recentFallback]);
@@ -473,14 +528,23 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         : item.durationMs;
     const meta = getTaskStatusMeta(item.status);
 
+    const showInterruptActions = !muted && isInterrupted && Boolean(item.runId);
+
     return (
-      <button
+      <div
         key={item.id}
-        type="button"
+        role="button"
+        tabIndex={0}
         onClick={() => navigateToTask(item)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            navigateToTask(item);
+          }
+        }}
         title={item.errorMessage || item.detail || `${item.episodeId} · ${item.taskLabel}`}
         className={cn(
-          'group relative grid w-full grid-cols-12 items-center gap-3 rounded-lg border px-3 py-2 text-left transition duration-150',
+          'group relative grid w-full cursor-pointer grid-cols-12 items-center gap-3 rounded-lg border px-3 py-2 text-left transition duration-150',
           isTaskRunning
             ? 'border-[#38BDF8]/30 bg-gradient-to-r from-[#38BDF8]/[0.09] via-[#0E131F]/80 to-transparent hover:border-[#E2B354]/50'
             : isFail
@@ -578,7 +642,11 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </span>
           ) : isInterrupted ? (
             <span className="block truncate text-[11px] text-amber-200/85">
-              服务重启前中断 · 点击直达对应节点核对
+              {item.remoteTaskId
+                ? '云端任务号已记录 · 可自动续查拉片'
+                : item.taskCategory === 'video'
+                ? '中断时未回传任务号 · 防重复扣费请核对或忽略'
+                : '服务重启前中断 · 支持立即自动恢复'}
             </span>
           ) : (
             <span className="block truncate text-[11px] text-zinc-500">
@@ -594,18 +662,50 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
           {formatDateTimeShort(item.startedAt || item.queuedAt)}
         </div>
 
-        {/* Col 6: Elapsed & Jump */}
-        <div className="hidden items-center justify-end gap-2 font-mono text-[11px] tabular-nums sm:col-span-2 sm:flex lg:col-span-2">
-          <span className={isTaskRunning ? 'text-[#BAE6FD]' : 'text-zinc-500'}>
-            {isInterrupted
-              ? '—'
-              : elapsed != null && elapsed > 0
-              ? formatDurationMs(elapsed)
-              : '—'}
-          </span>
-          <ArrowUpRight className="h-3.5 w-3.5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+        {/* Col 6: Elapsed & Actions / Jump */}
+        <div className="hidden items-center justify-end gap-1.5 font-mono text-[11px] tabular-nums sm:col-span-2 sm:flex lg:col-span-2">
+          {showInterruptActions ? (
+            <>
+              {item.canAutoRecover && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleRecoverInterrupted(item);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E2B354]/50 bg-[#E2B354]/15 px-2 py-0.5 font-sans text-[11px] font-medium text-[#FFF0C2] transition hover:bg-[#E2B354]/28 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {item.remoteTaskId ? '续查' : '恢复'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleDismissInterrupted(item);
+                }}
+                className="inline-flex items-center rounded-full border border-white/[0.14] bg-white/[0.05] px-2 py-0.5 font-sans text-[11px] text-zinc-300 transition hover:border-white/30 hover:text-white disabled:opacity-50"
+              >
+                忽略
+              </button>
+            </>
+          ) : (
+            <>
+              <span className={isTaskRunning ? 'text-[#BAE6FD]' : 'text-zinc-500'}>
+                {isInterrupted
+                  ? '—'
+                  : elapsed != null && elapsed > 0
+                  ? formatDurationMs(elapsed)
+                  : '—'}
+              </span>
+              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+            </>
+          )}
         </div>
-      </button>
+      </div>
     );
   };
 

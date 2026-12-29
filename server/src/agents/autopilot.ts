@@ -4,16 +4,17 @@ import type { Response } from 'express';
 import { MAX_QA_RETRIES, PIPELINE_STAGES, SSE_HEARTBEAT_MS, type AgentRunRecord, type AutopilotBatchConfig,
   type AutopilotCapabilityCheck, type AutopilotEpisodeState, type AutopilotHistoryPage, type AutopilotSlotKey,
   type AutopilotState, type EpisodeDetail, type HappyWanValidationReport, type MissionControlSnapshot,
-  type MissionControlTaskItem, type StartAgentRunReq, type StartAutopilotReq, type StoryboardValidationReport } from '@manju/shared';
+  type MissionControlTaskItem, type RecoverInterruptedRunResult, type StartAgentRunReq, type StartAutopilotReq,
+  type StoryboardValidationReport } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { projectRoot, resolveSafeProjectPath } from '../security/pathGuard.js';
-import { getProfiles, readAutopilotState, saveAutopilotState } from '../domain/runtimeStore.js';
+import { getProfiles, readAutopilotState, saveAutopilotState, saveRun } from '../domain/runtimeStore.js';
 import { getEpisode, scanProject } from '../domain/projectScanner.js';
 import { createEpisode } from '../domain/projectScaffolder.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { qaConclusion, recordStep, validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
-import { collectProjectAssets, keyConfigured, prepareAutoHappywanJob, taskAssets, voiceLabel } from './happywanRunner.js';
+import { collectProjectAssets, keyConfigured, prepareAutoHappywanJob, recoverHappywanJob, taskAssets, voiceLabel } from './happywanRunner.js';
 import { maxConcurrency, Runner, type RunnerChange } from './runner.js';
 
 type Task = Pick<StartAgentRunReq,'step'|'taskKind'|'targetAssetRef'|'happywanTaskNo'>;
@@ -630,6 +631,107 @@ export class AutopilotManager {
     }
   }
 
+  isSupersededInterrupt(r:AgentRunRecord,all?:AgentRunRecord[]) {
+    if (r.status!=='interrupted') return false;
+    const key=taskKey(r);
+    const list=all ?? [...this.runner.records.values()];
+    return list.some(o=>o.runId!==r.runId && o.projectId===r.projectId && o.episodeKey===r.episodeKey &&
+      taskKey(o)===key && o.startedAt>r.startedAt && (o.status==='completed' || o.status==='running'));
+  }
+
+  dismissInterruptedRun(id:string,runId:string) {
+    const rec=found(this.runner.records.get(runId),'未找到该运行记录');
+    requireInput(rec.projectId===id,'运行记录不属于当前剧目');
+    requireInput(rec.status==='interrupted','仅中断状态的任务可忽略');
+    rec.status='cancelled';
+    rec.endedAt=now();
+    rec.errorMessage='已手动忽略中断记录';
+    saveRun(rec);
+    this.broadcast(id);
+    return this.getSnapshot(id,false);
+  }
+
+  async recoverInterruptedRun(id:string,runId:string):Promise<RecoverInterruptedRunResult> {
+    const rec=found(this.runner.records.get(runId),'未找到该运行记录');
+    requireInput(rec.projectId===id,'运行记录不属于当前剧目');
+    requireInput(rec.status==='interrupted','仅中断状态的任务可恢复');
+    if (this.isSupersededInterrupt(rec)) {
+      rec.status='cancelled';
+      rec.endedAt=now();
+      rec.errorMessage='已有后续完成记录，已自动归档';
+      saveRun(rec);
+      this.broadcast(id);
+      return {action:'already_resolved',message:'该任务后续已重新完成，已自动消警'};
+    }
+    if (rec.taskKind==='video_gen') {
+      if (!rec.remoteTaskId) {
+        return {
+          action:'manual_required',
+          message:'该视频任务中断时尚未拿到云端任务号，为防止重复扣费请进入工作台核对后再决定重提或点击忽略',
+        };
+      }
+      const ep=getEpisode(rec.projectId,rec.seasonId,rec.episodeId);
+      const res=await recoverHappywanJob(ep,rec.runId,this.runner.records);
+      const latest=this.runner.records.get(rec.runId)!;
+      if (res.recovered) {
+        this.recovered(latest);
+        return {action:'cloud_recovered',message:res.message || '已从云端拉回成片并安全归档',remoteStatus:res.remoteStatus};
+      }
+      if (res.remoteStatus==='running' || res.remoteStatus==='queued') {
+        this.broadcast(id);
+        return {action:'cloud_pending',message:'云端仍在渲染中，后台将继续自动跟踪并拉回成片',remoteStatus:res.remoteStatus};
+      }
+      this.broadcast(id);
+      return {action:'cloud_recovered',message:res.message || `云端任务已结束（${res.remoteStatus}）`,remoteStatus:res.remoteStatus};
+    }
+    const next=this.runner.start({
+      projectId:rec.projectId,
+      seasonId:rec.seasonId,
+      episodeId:rec.episodeId,
+      step:rec.step,
+      mode:'cli',
+      taskKind:rec.taskKind,
+      targetAssetRef:rec.targetAssetRef,
+      targetAssetRelPath:rec.targetAssetRelPath,
+      happywanTaskNo:rec.happywanTaskNo,
+      source:rec.source ?? 'manual',
+      batchId:rec.batchId,
+    });
+    rec.status='cancelled';
+    rec.endedAt=now();
+    rec.errorMessage='已自动恢复为新任务 '+next.runId;
+    saveRun(rec);
+    this.broadcast(id);
+    return {action:'restarted',message:'已自动重新启动该中断任务',newRunId:next.runId};
+  }
+
+  autoRecoverRecentInterrupts(maxAgeMs=2*60*60*1000) {
+    let round=0;
+    const sweep=async ()=>{
+      const all=[...this.runner.records.values()];
+      const candidates=all.filter(r=>
+        r.status==='interrupted' &&
+        r.mode==='cli' &&
+        r.taskKind!=='video_gen' &&
+        r.source!=='autopilot' &&
+        Date.now()-Date.parse(r.startedAt)<maxAgeMs &&
+        !this.isSupersededInterrupt(r,all)
+      );
+      if (!candidates.length) return;
+      let retryLater=false;
+      for (const rec of candidates) {
+        try {
+          await this.recoverInterruptedRun(rec.projectId,rec.runId);
+        } catch (err) {
+          if (busy(err)) retryLater=true;
+          else console.warn('自动恢复非付费中断任务跳过',rec.runId,err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (retryLater && ++round<5) setTimeout(()=>void sweep(),15000).unref();
+    };
+    setTimeout(()=>void sweep(),5000).unref();
+  }
+
   private items(s:AutopilotState) {
     return [...this.runner.records.values()].filter(r=>r.projectId===s.projectId).map((r):MissionControlTaskItem=>{
       const progress=this.runner.latestProgress.get(r.runId);
@@ -638,7 +740,9 @@ export class AutopilotManager {
         episodeKey:r.episodeKey,episodeNumber:w?.episodeNumber ?? Number(r.episodeKey.split('E')[1]),
         episodeTitle:w?.title ?? r.episodeId,...describe(r),status:r.status,source:r.source ?? 'manual',
         startedAt:r.startedAt,endedAt:r.endedAt,durationMs:r.durationMs ?? Date.now()-Date.parse(r.startedAt),
-        percent:progress?.percent,detail:progress?.detail,errorMessage:r.errorMessage};
+        percent:progress?.percent,detail:progress?.detail,errorMessage:r.errorMessage,
+        remoteTaskId:r.remoteTaskId,
+        canAutoRecover:r.status==='interrupted' ? (r.taskKind!=='video_gen' || Boolean(r.remoteTaskId)) : undefined};
     }).sort((a,b)=>b.startedAt!.localeCompare(a.startedAt!) || b.id.localeCompare(a.id));
   }
 
@@ -677,12 +781,18 @@ export class AutopilotManager {
         status:paused ? w.status as 'paused_error'|'paused_budget' : 'queued',queuedAt:w.updatedAt,
         waitingReason:w.waitingReason ?? s.pauseReason,errorMessage:w.lastError});
     }
+    const projectRecords=[...this.runner.records.values()].filter(r=>r.projectId===id);
+    const unresolvedInterruptIds=new Set(
+      projectRecords
+        .filter(r=>r.status==='interrupted' && !this.isSupersededInterrupt(r,projectRecords))
+        .map(r=>r.runId)
+    );
     const midnight=new Date().setHours(0,0,0,0);
     const today=tasks.filter(t=>t.endedAt && Date.parse(t.endedAt)>=midnight);
     const done=today.filter(t=>t.status==='completed');
     return {projectId:id,serverTime:now(),autopilot:s,capabilities,slots:this.runner.getSlots(),activeTasks,queuedTasks,
       recentEvents:tasks.filter(t=>t.endedAt && Date.parse(t.endedAt)>=Date.now()-600000),
-      interruptedRuns:tasks.filter(t=>t.status==='interrupted'),todayStats:{completed:done.length,
+      interruptedRuns:tasks.filter(t=>unresolvedInterruptIds.has(t.id)),todayStats:{completed:done.length,
         failed:today.filter(t=>t.status==='failed').length,
         creditsUsedCents:done.reduce((n,t)=>n+(this.runner.records.get(t.id)?.estimatedCreditsCents ?? 0),0)}};
   }
