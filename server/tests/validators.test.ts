@@ -293,3 +293,23 @@ it('G8 多人群像缺少防克隆脸约束时提示 warn，写明面容各异�
   expect(rPass.passed).toBe(true);
   expect(rPass.gates[7].status).toBe('pass');
 });
+
+it('台词含压缩书面公文拗口词时发出 SPOKEN_CLARITY 提醒，改大白话后不报警',()=>{
+  const jargonScript = [
+    '## 二、正文',
+    '### 【第1幕】00:00—01:08',
+    '**`00:00 — 01:08`（68 秒）**',
+    '△ 陈长生抬手示意。',
+    '**陈长生**（平静）：',
+    '“担保签字在册，私戴查封押品，属转移资产。现结，还是连功德箱一块贴封条？”',
+  ].join('\n');
+  const rWarn = validateScript(jargonScript, 70, 'four_beat');
+  expect(rWarn.issues.some((i) => i.rule === 'SPOKEN_CLARITY')).toBe(true);
+
+  const plainScript = jargonScript.replace(
+    '担保签字在册，私戴查封押品，属转移资产。现结，还是连功德箱一块贴封条？',
+    '你签了担保，他偷戴查封的假发。现在还钱，还是连功德箱一块封？'
+  );
+  const rClean = validateScript(plainScript, 70, 'four_beat');
+  expect(rClean.issues.some((i) => i.rule === 'SPOKEN_CLARITY')).toBe(false);
+});

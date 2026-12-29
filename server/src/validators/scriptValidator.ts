@@ -13,6 +13,7 @@ const microPatterns: [string, RegExp][] = [
   ['一寸寸缓转头', /一寸寸(?:缓|慢|缓慢)转头/g],
   ['保温杯/喝茶动作', /(?:端着|捧着|拎着|拿着|拧开|旋紧|拧紧|放下|搁上)[^，。；\n]{0,10}(?:保温杯|茶杯)|(?:喝茶|轻呷|啜了一口|抿了一口|吹热气)[^，。；\n]{0,6}(?:茶|保温杯|水)?/g],
 ];
+const writtenJargon = /签字在册|私戴查封押品|查封押品|属转移资产|依规扣缴|予以查封|依法予以|系非法所得|构成违约|责令限期|(?:^|[，。；！？、])(?:现结|属[\u4e00-\u9fff]{2,}|系[\u4e00-\u9fff]{2,})/;
 const range = /(\d+):(\d+(?:\.\d+)?)\s*[-—–~至]\s*(\d+):(\d+(?:\.\d+)?)/;
 export const countChars = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
 
@@ -101,6 +102,16 @@ export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMod
       if (window) window.spoken = true;
       extractedLines.push({beat:beat?.beat ?? 0, lineNo:i+1, speaker, text, chars});
       maxConsecutiveDialogueLines = Math.max(maxConsecutiveDialogueLines, ++consecutive);
+      const jargon = writtenJargon.exec(text);
+      if (jargon) {
+        issues.push({
+          severity: 'warn',
+          rule: 'SPOKEN_CLARITY',
+          message: `台词含压缩书面/公文拗口词「${jargon[0].replace(/^[，。；！？、]/, '')}」，快读易听糊，建议改为一遍听懂的大白话`,
+          lineNo: i + 1,
+          snippet: text,
+        });
+      }
     }
   }
   if (window && !window.spoken) silent += window.duration;
