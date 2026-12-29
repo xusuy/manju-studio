@@ -186,9 +186,13 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     if (chars > durationSec*10 || (voices.length && !chars) ||
         (shotNos.length <= 1 && /\d+(?:\.\d+)?秒/.test(design) && !/硬切|快切|切镜|合并|多镜|场段|卡点|唱片急停|对轨|路线\s*A/.test(block)))
       fail(7,prefix+'核对台词窗口及精确标秒条件');
+    const blockForLegalText = block.replace(
+      /(?:无|不含|没有|去除|严禁|不带|摘掉|摘下)[^。；，\n（）()]{0,8}(?:「欠」字|「限高」|「天道查封」)/g,
+      ''
+    );
     if (/负面提示词|negative prompt/i.test(prompt) || !/3D|国漫|CG/.test(prompt) ||
-        !/非真人|非2D/.test(prompt) || !/保留|保持/.test(prompt) ||
-        (/合法实体文字|「欠」字|「限高」|「天道查封」/.test(block) && !/保留[^。；\n]*(?:欠|限高|天道查封)/.test(prompt)))
+        !/非真人|非2D/.test(prompt) || !/保留|保持|维持|锁定|锁死|延续/.test(prompt) ||
+        (/合法实体文字|「欠」字|「限高」|「天道查封」/.test(blockForLegalText) && !/保留[^。；\n]*(?:欠|限高|天道查封)/.test(prompt)))
       fail(8,prefix+'检查正向画风、排除与实体文字保护');
   }
   const mainTasks = tasks.filter(t => !t.isSkip && !voiceSeedTaskNos.has(t.taskNo));

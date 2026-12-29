@@ -259,3 +259,17 @@ it('正片任务直接挂载 音色_天道系统广播.wav 随画面直出系统
   expect(report.gates[4].status).toBe('pass');
   expect(report.gates[6].status).toBe('pass');
 });
+
+it('G8 排除成对校验：否定备注「无「限高」字贴」不误报，真实存在「限高」未写保留仍拦截',()=>{
+  const assets = [{id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,ext:'.png'}];
+  const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
+  const cleanTask = '### 任务 01｜对应镜号：[镜01]\n自定义时长 6 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png（外出常服彻底无「限高」字贴与工牌）\n' +
+    '```text\n【概要】\n外出核查。\n【参考素材绑定】\n@图片1 场景\n【整体设定】\n3D国漫次世代CG风格，人物服饰严格锁死，非真人摄影，非2D手绘。无对白字幕与水印。\n【分镜设计】\n陈长生零混响说出：「核实身份。」\n```';
+  const rOk = validateHappywan(cleanTask, assets, lines, [], []);
+  expect(rOk.gates[7].status).toBe('pass');
+
+  const missingProtectTask = '### 任务 01｜对应镜号：[镜01]\n自定义时长 6 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png（贴有「限高」字贴）\n' +
+    '```text\n【概要】\n所内核查。\n【参考素材绑定】\n@图片1 场景\n【整体设定】\n3D国漫次世代CG风格，保持画面干净，非真人摄影，非2D手绘。无对白字幕与水印。\n【分镜设计】\n陈长生零混响说出：「核实身份。」\n```';
+  const rFail = validateHappywan(missingProtectTask, assets, lines, [], []);
+  expect(rFail.gates[7].status).toBe('fail');
+});
