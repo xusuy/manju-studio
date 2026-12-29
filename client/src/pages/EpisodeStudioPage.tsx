@@ -98,6 +98,8 @@ export const EpisodeStudioPage: React.FC = () => {
   const [epMenuSeasonId, setEpMenuSeasonId] = useState<string>('');
   const [epMenuQuery, setEpMenuQuery] = useState('');
   const [epMenuOnlyRunning, setEpMenuOnlyRunning] = useState(false);
+  const [epMenuFocusIdx, setEpMenuFocusIdx] = useState(0);
+  const epSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [projectRunningRuns, setProjectRunningRuns] = useState<AgentRunRecord[]>([]);
   const [mappingPreview, setMappingPreview] = useState<{ taskNo: string; shotNos: string[] } | null>(null);
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
@@ -1643,25 +1645,40 @@ export const EpisodeStudioPage: React.FC = () => {
     [project]
   );
 
-  // Sync switcher active season whenever route season changes or menu opens
+  // Sync switcher active season & auto-focus search input whenever menu opens
   useEffect(() => {
     if (epMenuOpen) {
       setEpMenuSeasonId(seasonId ?? project?.seasons[0]?.seasonId ?? '');
+      setEpMenuFocusIdx(0);
+      const t = window.setTimeout(() => epSearchInputRef.current?.focus(), 30);
+      return () => window.clearTimeout(t);
     } else {
       setEpMenuQuery('');
       setEpMenuOnlyRunning(false);
+      setEpMenuFocusIdx(0);
     }
   }, [epMenuOpen, seasonId, project?.seasons]);
 
-  // Close episode menu on Escape
+  useEffect(() => {
+    setEpMenuFocusIdx(0);
+  }, [epMenuQuery, epMenuSeasonId, epMenuOnlyRunning]);
+
+  // Close episode menu on Escape (if search input has text, clear first)
   useEffect(() => {
     if (!epMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setEpMenuOpen(false);
+      if (e.key === 'Escape') {
+        if (epMenuQuery.trim()) {
+          setEpMenuQuery('');
+          epSearchInputRef.current?.focus();
+        } else {
+          setEpMenuOpen(false);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [epMenuOpen]);
+  }, [epMenuOpen, epMenuQuery]);
 
   // Poll project-wide running tasks so every episode card shows a live spinner
   useEffect(() => {
@@ -1808,27 +1825,110 @@ export const EpisodeStudioPage: React.FC = () => {
                 allSeasons.find((s) => s.seasonId === seasonId) ??
                 allSeasons[0] ??
                 null;
+              const q = epMenuQuery.trim().toLowerCase();
+              const isSearching = q.length > 0;
+              const isCrossSeasonSearch = isSearching && hasMultipleSeasons;
+              const totalRunningCount = allSeasons.reduce(
+                (acc, s) =>
+                  acc +
+                  s.episodes.filter((ep) => (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) > 0)
+                    .length,
+                0
+              );
               const seasonEpisodes = activeMenuSeason?.episodes ?? [];
               const seasonRunningCount = seasonEpisodes.filter(
                 (ep) => (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) > 0
               ).length;
-              const showSearch = seasonEpisodes.length >= 8;
-              const q = epMenuQuery.trim().toLowerCase();
-              const visibleEpisodes = seasonEpisodes.filter((ep) => {
-                if (epMenuOnlyRunning && (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) === 0) {
-                  return false;
+              const filterRunningCount = isCrossSeasonSearch ? totalRunningCount : seasonRunningCount;
+
+              type SwitcherEntry = {
+                seasonId: string;
+                seasonNumber: number;
+                ep: (typeof seasonEpisodes)[number];
+                score: number;
+              };
+
+              const sourceEntries: SwitcherEntry[] = (
+                isCrossSeasonSearch
+                  ? allSeasons.flatMap((s) =>
+                      s.episodes.map((ep) => ({
+                        seasonId: s.seasonId,
+                        seasonNumber: s.seasonNumber,
+                        ep,
+                        score: 0,
+                      }))
+                    )
+                  : activeMenuSeason
+                  ? activeMenuSeason.episodes.map((ep) => ({
+                      seasonId: activeMenuSeason.seasonId,
+                      seasonNumber: activeMenuSeason.seasonNumber,
+                      ep,
+                      score: 0,
+                    }))
+                  : []
+              );
+
+              const numericQuery = /^\d+$/.test(q) ? Number(q) : null;
+              const visibleEntries: SwitcherEntry[] = [];
+              for (const item of sourceEntries) {
+                const epRuns = runningByEpisodeKey.get(item.ep.episodeKey) ?? [];
+                const isRunning = epRuns.length > 0;
+                if (epMenuOnlyRunning && !isRunning) continue;
+                if (!isSearching) {
+                  visibleEntries.push(item);
+                  continue;
                 }
-                if (!q) return true;
-                const numStr = String(ep.episodeNumber);
-                const padStr = pad2(ep.episodeNumber);
-                return (
-                  numStr.includes(q) ||
-                  padStr.includes(q) ||
-                  `第${padStr}集`.includes(q) ||
-                  `第${numStr}集`.includes(q) ||
-                  (ep.title ?? '').toLowerCase().includes(q)
-                );
-              });
+                const numStr = String(item.ep.episodeNumber);
+                const padStr = pad2(item.ep.episodeNumber);
+                const sNumStr = String(item.seasonNumber);
+                const sPadStr = pad2(item.seasonNumber);
+                const titleLower = (item.ep.title ?? '').toLowerCase();
+                const isDone = item.ep.totalSteps > 0 && item.ep.completedSteps >= item.ep.totalSteps;
+                const statusTokens = [
+                  isRunning ? '运行中 运行 生成中' : '',
+                  isDone ? '已完成 完成' : '进行中 未完成',
+                  ...epRuns.map(describeRunBrief),
+                ]
+                  .join(' ')
+                  .toLowerCase();
+                const fullTokens = [
+                  numStr,
+                  padStr,
+                  `第${numStr}集`,
+                  `第${padStr}集`,
+                  `第 ${padStr} 集`,
+                  `e${numStr}`,
+                  `e${padStr}`,
+                  `s${sNumStr}e${numStr}`,
+                  `s${sPadStr}e${padStr}`,
+                  `第${sNumStr}季`,
+                  `第${sPadStr}季`,
+                  titleLower,
+                  statusTokens,
+                ];
+                const exactEpMatch =
+                  (numericQuery !== null && item.ep.episodeNumber === numericQuery) ||
+                  q === `第${numStr}集` ||
+                  q === `第${padStr}集` ||
+                  q === `e${numStr}` ||
+                  q === `e${padStr}` ||
+                  q === `s${sPadStr}e${padStr}`;
+                const matched = exactEpMatch || fullTokens.some((tok) => tok.includes(q));
+                if (!matched) continue;
+                const score = exactEpMatch
+                  ? 3
+                  : titleLower.includes(q)
+                  ? 2
+                  : 1;
+                visibleEntries.push({ ...item, score });
+              }
+              if (isSearching) {
+                visibleEntries.sort((a, b) => b.score - a.score);
+              }
+              const clampedFocusIdx =
+                visibleEntries.length > 0
+                  ? Math.min(epMenuFocusIdx, visibleEntries.length - 1)
+                  : -1;
 
               return (
                 <>
@@ -1843,13 +1943,13 @@ export const EpisodeStudioPage: React.FC = () => {
                       }}
                     />
 
-                    {/* Top Header: Season Tabs / Title + Running Filter */}
+                    {/* Top Header: Season Tabs / Title + Running Filter + Always-On Quick Search */}
                     <div className="space-y-2.5 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         {hasMultipleSeasons ? (
                           <div className="flex flex-wrap items-center gap-1">
                             {allSeasons.map((s) => {
-                              const active = activeMenuSeason?.seasonId === s.seasonId;
+                              const active = !isCrossSeasonSearch && activeMenuSeason?.seasonId === s.seasonId;
                               const hasRunning = s.episodes.some(
                                 (ep) => (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) > 0
                               );
@@ -1884,13 +1984,15 @@ export const EpisodeStudioPage: React.FC = () => {
                                 : '选择剧集'}
                             </span>
                             <span className="shrink-0 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] tabular-nums text-zinc-400">
-                              共 {seasonEpisodes.length} 集
+                              {isSearching
+                                ? `${visibleEntries.length}/${seasonEpisodes.length} 集`
+                                : `共 ${seasonEpisodes.length} 集`}
                             </span>
                           </div>
                         )}
 
                         <div className="flex items-center gap-1.5">
-                          {seasonRunningCount > 0 && (
+                          {filterRunningCount > 0 && (
                             <button
                               type="button"
                               onClick={() => setEpMenuOnlyRunning((v) => !v)}
@@ -1902,57 +2004,88 @@ export const EpisodeStudioPage: React.FC = () => {
                               )}
                             >
                               <Loader2 className="h-3 w-3 animate-spin" />
-                              <span>运行中 {seasonRunningCount}</span>
+                              <span>运行中 {filterRunningCount}</span>
                             </button>
                           )}
                           {hasMultipleSeasons && (
                             <span className="font-mono text-[11px] tabular-nums text-zinc-400">
-                              {seasonEpisodes.length} 集
+                              {isCrossSeasonSearch
+                                ? `全剧匹配 ${visibleEntries.length} 集`
+                                : `${seasonEpisodes.length} 集`}
                             </span>
                           )}
                         </div>
                       </div>
 
-                      {showSearch && (
-                        <div className="relative">
-                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                          <input
-                            type="text"
-                            value={epMenuQuery}
-                            onChange={(e) => setEpMenuQuery(e.target.value)}
-                            placeholder="输入集号或标题快速定位…"
-                            className="w-full rounded-lg border border-white/[0.1] bg-black/40 py-1.5 pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-[#e2b354]/55"
-                          />
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                        <input
+                          ref={epSearchInputRef}
+                          type="text"
+                          value={epMenuQuery}
+                          onChange={(e) => setEpMenuQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              if (visibleEntries.length > 0) {
+                                setEpMenuFocusIdx((idx) => (idx + 1) % visibleEntries.length);
+                              }
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              if (visibleEntries.length > 0) {
+                                setEpMenuFocusIdx(
+                                  (idx) => (idx - 1 + visibleEntries.length) % visibleEntries.length
+                                );
+                              }
+                            } else if (e.key === 'Enter' && clampedFocusIdx >= 0) {
+                              e.preventDefault();
+                              const target = visibleEntries[clampedFocusIdx];
+                              if (target) handleSwitchEpisode(target.seasonId, target.ep.episodeId);
+                            }
+                          }}
+                          placeholder="快速检索：输入集号（如 4）、标题关键词或状态（如 运行中）…"
+                          className="w-full rounded-xl border border-white/[0.12] bg-black/45 py-2 pl-9 pr-20 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-[#e2b354]/60 focus:bg-black/60"
+                        />
+                        <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+                          {isSearching && visibleEntries.length > 0 && (
+                            <span className="hidden rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
+                              回车直达
+                            </span>
+                          )}
                           {epMenuQuery && (
                             <button
                               type="button"
-                              onClick={() => setEpMenuQuery('')}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
+                              onClick={() => {
+                                setEpMenuQuery('');
+                                epSearchInputRef.current?.focus();
+                              }}
+                              className="rounded-md p-0.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-200"
                               aria-label="清空搜索"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
-                      )}
+                      </div>
                     </div>
 
                     {/* Multi-Episode Clean 2-Column Card Grid */}
                     <div className="max-h-[56vh] overflow-y-auto p-2.5 scrollbar-thin">
-                      {visibleEpisodes.length === 0 ? (
+                      {visibleEntries.length === 0 ? (
                         <div className="py-8 text-center text-xs text-zinc-400">
-                          {epMenuOnlyRunning ? '当前季暂无运行中的任务' : '未找到匹配的剧集'}
+                          {epMenuOnlyRunning ? '当前范围内暂无运行中的任务' : '未找到匹配的剧集'}
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {visibleEpisodes.map((ep) => {
-                            const sId = activeMenuSeason!.seasonId;
+                          {visibleEntries.map((item, idx) => {
+                            const { seasonId: sId, seasonNumber: sNum, ep } = item;
                             const epNumLabel = `第 ${pad2(ep.episodeNumber)} 集`;
                             const cleanTitle =
                               ep.title && ep.title !== ep.episodeId && ep.title !== epNumLabel
                                 ? ep.title
                                 : '未命名剧集';
                             const isCurrent = sId === seasonId && ep.episodeId === episodeId;
+                            const isKeyboardActive = isSearching && idx === clampedFocusIdx;
                             const epRuns = runningByEpisodeKey.get(ep.episodeKey) ?? [];
                             const isRunning = epRuns.length > 0;
                             const isDone = ep.totalSteps > 0 && ep.completedSteps >= ep.totalSteps;
@@ -1969,6 +2102,9 @@ export const EpisodeStudioPage: React.FC = () => {
                                 key={`${sId}-${ep.episodeId}`}
                                 type="button"
                                 title={runSummary}
+                                onMouseEnter={() => {
+                                  if (isSearching) setEpMenuFocusIdx(idx);
+                                }}
                                 onClick={() => handleSwitchEpisode(sId, ep.episodeId)}
                                 className={cn(
                                   'group relative flex flex-col gap-1.5 overflow-hidden rounded-xl border px-3 py-2.5 text-left transition duration-150',
@@ -1976,20 +2112,29 @@ export const EpisodeStudioPage: React.FC = () => {
                                     ? 'border-[#e2b354]/55 bg-[#e2b354]/[0.12] shadow-[0_8px_24px_-14px_rgba(226,179,84,0.65)]'
                                     : isRunning
                                     ? 'border-[#e2b354]/35 bg-[#e2b354]/[0.05] hover:border-[#e2b354]/55 hover:bg-[#e2b354]/[0.1]'
-                                    : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.06]'
+                                    : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.06]',
+                                  isKeyboardActive &&
+                                    'ring-1 ring-[#e2b354]/70 border-[#e2b354]/60 bg-[#e2b354]/[0.1]'
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span
-                                    className={cn(
-                                      'inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
-                                      isCurrent
-                                        ? 'bg-[#e2b354]/25 text-[#fff0c2]'
-                                        : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white'
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    {isCrossSeasonSearch && (
+                                      <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[10px] tabular-nums text-zinc-400">
+                                        第{pad2(sNum)}季
+                                      </span>
                                     )}
-                                  >
-                                    {epNumLabel}
-                                  </span>
+                                    <span
+                                      className={cn(
+                                        'inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                                        isCurrent
+                                          ? 'bg-[#e2b354]/25 text-[#fff0c2]'
+                                          : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white'
+                                      )}
+                                    >
+                                      {epNumLabel}
+                                    </span>
+                                  </div>
 
                                   {isRunning ? (
                                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/45 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#f6dfa2]">
