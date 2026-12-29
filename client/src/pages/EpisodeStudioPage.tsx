@@ -9,10 +9,13 @@ import {
   Clapperboard,
   FileCheck2,
   GitBranch,
+  Loader2,
   Lock,
   PanelRight,
   Plus,
+  Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type {
   AgentProgressPayload,
@@ -92,6 +95,10 @@ export const EpisodeStudioPage: React.FC = () => {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('node');
   const [epMenuOpen, setEpMenuOpen] = useState(false);
+  const [epMenuSeasonId, setEpMenuSeasonId] = useState<string>('');
+  const [epMenuQuery, setEpMenuQuery] = useState('');
+  const [epMenuOnlyRunning, setEpMenuOnlyRunning] = useState(false);
+  const [projectRunningRuns, setProjectRunningRuns] = useState<AgentRunRecord[]>([]);
   const [mappingPreview, setMappingPreview] = useState<{ taskNo: string; shotNos: string[] } | null>(null);
   const [mediaRefreshKey, setMediaRefreshKey] = useState(0);
 
@@ -1636,6 +1643,87 @@ export const EpisodeStudioPage: React.FC = () => {
     [project]
   );
 
+  // Sync switcher active season whenever route season changes or menu opens
+  useEffect(() => {
+    if (epMenuOpen) {
+      setEpMenuSeasonId(seasonId ?? project?.seasons[0]?.seasonId ?? '');
+    } else {
+      setEpMenuQuery('');
+      setEpMenuOnlyRunning(false);
+    }
+  }, [epMenuOpen, seasonId, project?.seasons]);
+
+  // Close episode menu on Escape
+  useEffect(() => {
+    if (!epMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEpMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [epMenuOpen]);
+
+  // Poll project-wide running tasks so every episode card shows a live spinner
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    const fetchRunning = async () => {
+      try {
+        const list = await api.listAgentRuns({ projectId });
+        if (cancelled) return;
+        setProjectRunningRuns(list.filter((r) => r.status === 'running'));
+      } catch {
+        // ignore transient poll error
+      }
+    };
+    void fetchRunning();
+    const intervalMs = epMenuOpen ? 2500 : 6000;
+    const timer = window.setInterval(() => void fetchRunning(), intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [projectId, epMenuOpen, liveRunsMap]);
+
+  const runningByEpisodeKey = useMemo(() => {
+    const map = new Map<string, AgentRunRecord[]>();
+    const seen = new Set<string>();
+    const add = (r: AgentRunRecord) => {
+      if (r.status !== 'running' || !r.episodeKey || seen.has(r.runId)) return;
+      seen.add(r.runId);
+      const arr = map.get(r.episodeKey) ?? [];
+      arr.push(r);
+      map.set(r.episodeKey, arr);
+    };
+    for (const entry of Object.values(liveRunsMap)) add(entry.run);
+    for (const r of projectRunningRuns) add(r);
+    return map;
+  }, [liveRunsMap, projectRunningRuns]);
+
+  const currentEpRuns = episode?.episodeKey ? runningByEpisodeKey.get(episode.episodeKey) ?? [] : [];
+  const otherRunningEpCount = useMemo(() => {
+    let count = 0;
+    for (const [k, list] of runningByEpisodeKey.entries()) {
+      if (list.length > 0 && k !== episode?.episodeKey) count++;
+    }
+    return count;
+  }, [runningByEpisodeKey, episode?.episodeKey]);
+
+  const describeRunBrief = (r: AgentRunRecord): string => {
+    if (r.taskKind === 'video_gen') return r.happywanTaskNo ? `任务${r.happywanTaskNo}视频生成` : '视频生成';
+    if (r.taskKind === 'post_edit') return '剪映草稿预装';
+    if (r.taskKind === 'image_gen') return '视觉资产补图';
+    const stepLabels: Record<number, string> = {
+      1: '节拍策划',
+      2: '剧本撰写',
+      3: '独立质检',
+      4: '分镜拆解',
+      5: '提示词编译',
+      6: '账本回写',
+    };
+    return stepLabels[r.step] ?? 'AI 执行中';
+  };
+
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-[#060608] text-zinc-100">
       <div className="film-grain" />
@@ -1669,13 +1757,41 @@ export const EpisodeStudioPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setEpMenuOpen((v) => !v)}
-              title={currentEpisodeLabel}
-              className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-white/[0.14] bg-[#0e1017]/90 px-3 py-1 font-medium text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-[#e2b354]/45 hover:bg-white/[0.09] xl:max-w-[300px]"
+              title={
+                currentEpRuns.length > 0
+                  ? `${currentEpisodeLabel}（正在运行：${currentEpRuns.map(describeRunBrief).join('、')}）`
+                  : currentEpisodeLabel
+              }
+              className={cn(
+                'inline-flex max-w-[280px] items-center gap-1.5 rounded-full border px-3 py-1 font-medium text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition xl:max-w-[340px]',
+                epMenuOpen
+                  ? 'border-[#e2b354]/60 bg-[#e2b354]/12'
+                  : currentEpRuns.length > 0
+                  ? 'border-[#e2b354]/45 bg-[#12131c]/95 hover:border-[#e2b354]/65'
+                  : 'border-white/[0.14] bg-[#0e1017]/90 hover:border-[#e2b354]/45 hover:bg-white/[0.09]'
+              )}
             >
+              {currentEpRuns.length > 0 && (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#e2b354]" />
+              )}
               <span className="truncate font-mono text-xs tabular-nums">
                 {currentEpisodeLabel}
               </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+              {otherRunningEpCount > 0 && (
+                <span
+                  title={`另有 ${otherRunningEpCount} 集正在后台执行任务，点击选集查看`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#38bdf8]/35 bg-[#38bdf8]/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#7dd3fc]"
+                >
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  {otherRunningEpCount}
+                </span>
+              )}
+              <ChevronDown
+                className={cn(
+                  'h-3.5 w-3.5 shrink-0 text-zinc-300 transition-transform duration-200',
+                  epMenuOpen && 'rotate-180 text-[#e2b354]'
+                )}
+              />
             </button>
 
             {hasAnyDirty && (
@@ -1685,101 +1801,298 @@ export const EpisodeStudioPage: React.FC = () => {
               />
             )}
 
-            {epMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
-                <div className="animate-cinema-in absolute left-0 top-10 z-50 w-80 overflow-hidden rounded-xl border border-white/15 bg-[#13151c] shadow-2xl shadow-black/80">
-                  <div className="max-h-[65vh] overflow-y-auto p-1.5 scrollbar-thin">
-                    {(project?.seasons ?? []).map((season) => (
-                      <div key={season.seasonId} className={cn(hasMultipleSeasons && 'mb-1.5 last:mb-0')}>
-                        {hasMultipleSeasons && (
-                          <div className="px-3 pb-1 pt-1.5 font-mono text-xs text-zinc-400">
-                            第 {pad2(season.seasonNumber)} 季 · {season.title}
+            {epMenuOpen && (() => {
+              const allSeasons = project?.seasons ?? [];
+              const activeMenuSeason =
+                allSeasons.find((s) => s.seasonId === epMenuSeasonId) ??
+                allSeasons.find((s) => s.seasonId === seasonId) ??
+                allSeasons[0] ??
+                null;
+              const seasonEpisodes = activeMenuSeason?.episodes ?? [];
+              const seasonRunningCount = seasonEpisodes.filter(
+                (ep) => (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) > 0
+              ).length;
+              const showSearch = seasonEpisodes.length >= 8;
+              const q = epMenuQuery.trim().toLowerCase();
+              const visibleEpisodes = seasonEpisodes.filter((ep) => {
+                if (epMenuOnlyRunning && (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) === 0) {
+                  return false;
+                }
+                if (!q) return true;
+                const numStr = String(ep.episodeNumber);
+                const padStr = pad2(ep.episodeNumber);
+                return (
+                  numStr.includes(q) ||
+                  padStr.includes(q) ||
+                  `第${padStr}集`.includes(q) ||
+                  `第${numStr}集`.includes(q) ||
+                  (ep.title ?? '').toLowerCase().includes(q)
+                );
+              });
+
+              return (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setEpMenuOpen(false)} />
+                  <div className="animate-cinema-in absolute left-0 top-10 z-50 w-[min(92vw,540px)] overflow-hidden rounded-2xl border border-white/[0.14] bg-[#0e1017]/95 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.92)] backdrop-blur-2xl">
+                    {/* Subtle warm top rim */}
+                    <div
+                      className="pointer-events-none absolute inset-x-0 top-0 h-px"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent 0%, rgba(226,179,84,0.65) 45%, rgba(255,244,214,0.75) 55%, transparent 100%)',
+                      }}
+                    />
+
+                    {/* Top Header: Season Tabs / Title + Running Filter */}
+                    <div className="space-y-2.5 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {hasMultipleSeasons ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {allSeasons.map((s) => {
+                              const active = activeMenuSeason?.seasonId === s.seasonId;
+                              const hasRunning = s.episodes.some(
+                                (ep) => (runningByEpisodeKey.get(ep.episodeKey)?.length ?? 0) > 0
+                              );
+                              return (
+                                <button
+                                  key={s.seasonId}
+                                  type="button"
+                                  onClick={() => {
+                                    setEpMenuSeasonId(s.seasonId);
+                                    setEpMenuQuery('');
+                                  }}
+                                  className={cn(
+                                    'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition',
+                                    active
+                                      ? 'border-[#e2b354]/50 bg-[#e2b354]/15 text-[#fff0c2]'
+                                      : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white'
+                                  )}
+                                >
+                                  <span>第 {pad2(s.seasonNumber)} 季</span>
+                                  {hasRunning && (
+                                    <Loader2 className="h-3 w-3 animate-spin text-[#e2b354]" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-display text-xs font-semibold tracking-[0.03em] text-zinc-100">
+                              {activeMenuSeason
+                                ? `第 ${pad2(activeMenuSeason.seasonNumber)} 季 · ${activeMenuSeason.title}`
+                                : '选择剧集'}
+                            </span>
+                            <span className="shrink-0 rounded-full border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] tabular-nums text-zinc-400">
+                              共 {seasonEpisodes.length} 集
+                            </span>
                           </div>
                         )}
-                        {season.episodes.map((ep) => {
-                          const epNumLabel = `第 ${pad2(ep.episodeNumber)} 集`;
-                          const rowLabel =
-                            ep.title && ep.title !== ep.episodeId && ep.title !== epNumLabel
-                              ? `${epNumLabel} · ${ep.title}`
-                              : epNumLabel;
-                          const isCurrent =
-                            season.seasonId === seasonId && ep.episodeId === episodeId;
-                          return (
+
+                        <div className="flex items-center gap-1.5">
+                          {seasonRunningCount > 0 && (
                             <button
-                              key={`${season.seasonId}-${ep.episodeId}`}
                               type="button"
-                              onClick={() => handleSwitchEpisode(season.seasonId, ep.episodeId)}
+                              onClick={() => setEpMenuOnlyRunning((v) => !v)}
                               className={cn(
-                                'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition',
-                                isCurrent
-                                  ? 'bg-[#e2b354]/15 text-[#edd08a]'
-                                  : 'text-zinc-200 hover:bg-white/[0.06]'
+                                'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium transition',
+                                epMenuOnlyRunning
+                                  ? 'border-[#e2b354]/60 bg-[#e2b354]/20 text-[#fff0c2]'
+                                  : 'border-[#e2b354]/30 bg-[#e2b354]/10 text-[#edd08a] hover:bg-[#e2b354]/20'
                               )}
                             >
-                              <span className="truncate">{rowLabel}</span>
-                              <span className="shrink-0 font-mono text-xs tabular-nums text-zinc-400">
-                                {ep.completedSteps}/{ep.totalSteps}
-                              </span>
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              <span>运行中 {seasonRunningCount}</span>
                             </button>
-                          );
-                        })}
+                          )}
+                          {hasMultipleSeasons && (
+                            <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                              {seasonEpisodes.length} 集
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                  <div className="space-y-0.5 border-t border-white/[0.08] p-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEpMenuOpen(false);
-                        void handleCreateNextEpisode();
-                      }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-[#e2b354] transition hover:bg-[#e2b354]/10"
-                    >
-                      <Plus className="h-4 w-4" />
-                      新建下一集
-                    </button>
-                    {(() => {
-                      const nextSeasonLocked = Boolean(project && !project.canCreateNextSeason);
-                      return (
-                        <button
-                          type="button"
-                          aria-disabled={nextSeasonLocked || undefined}
-                          title={nextSeasonLocked ? project?.nextSeasonBlockReason : undefined}
-                          onClick={() => {
-                            setEpMenuOpen(false);
-                            if (nextSeasonLocked) {
-                              pushToast({
-                                tone: 'warn',
-                                title: '上一季尚未完结',
-                                description: project?.nextSeasonBlockReason,
-                              });
-                              return;
-                            }
-                            setCreateSeasonOpen(true);
-                          }}
-                          className={cn(
-                            'flex w-full items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition',
-                            nextSeasonLocked
-                              ? 'cursor-not-allowed text-zinc-400 opacity-70 hover:bg-white/[0.04]'
-                              : 'text-[#7DD3FC] hover:bg-[#38BDF8]/10'
+
+                      {showSearch && (
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                          <input
+                            type="text"
+                            value={epMenuQuery}
+                            onChange={(e) => setEpMenuQuery(e.target.value)}
+                            placeholder="输入集号或标题快速定位…"
+                            className="w-full rounded-lg border border-white/[0.1] bg-black/40 py-1.5 pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-[#e2b354]/55"
+                          />
+                          {epMenuQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setEpMenuQuery('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
+                              aria-label="清空搜索"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
                           )}
-                        >
-                          {nextSeasonLocked ? (
-                            <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                          ) : (
-                            <Plus className="h-4 w-4" />
-                          )}
-                          {nextUncreatedBlueprint
-                            ? `新建第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
-                            : '新建新一季'}
-                        </button>
-                      );
-                    })()}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Multi-Episode Clean 2-Column Card Grid */}
+                    <div className="max-h-[56vh] overflow-y-auto p-2.5 scrollbar-thin">
+                      {visibleEpisodes.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-zinc-400">
+                          {epMenuOnlyRunning ? '当前季暂无运行中的任务' : '未找到匹配的剧集'}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {visibleEpisodes.map((ep) => {
+                            const sId = activeMenuSeason!.seasonId;
+                            const epNumLabel = `第 ${pad2(ep.episodeNumber)} 集`;
+                            const cleanTitle =
+                              ep.title && ep.title !== ep.episodeId && ep.title !== epNumLabel
+                                ? ep.title
+                                : '未命名剧集';
+                            const isCurrent = sId === seasonId && ep.episodeId === episodeId;
+                            const epRuns = runningByEpisodeKey.get(ep.episodeKey) ?? [];
+                            const isRunning = epRuns.length > 0;
+                            const isDone = ep.totalSteps > 0 && ep.completedSteps >= ep.totalSteps;
+                            const progressPct =
+                              ep.totalSteps > 0
+                                ? Math.min(100, Math.round((ep.completedSteps / ep.totalSteps) * 100))
+                                : 0;
+                            const runSummary = isRunning
+                              ? `运行中：${epRuns.map(describeRunBrief).join('、')}`
+                              : `${epNumLabel} · ${cleanTitle}`;
+
+                            return (
+                              <button
+                                key={`${sId}-${ep.episodeId}`}
+                                type="button"
+                                title={runSummary}
+                                onClick={() => handleSwitchEpisode(sId, ep.episodeId)}
+                                className={cn(
+                                  'group relative flex flex-col gap-1.5 overflow-hidden rounded-xl border px-3 py-2.5 text-left transition duration-150',
+                                  isCurrent
+                                    ? 'border-[#e2b354]/55 bg-[#e2b354]/[0.12] shadow-[0_8px_24px_-14px_rgba(226,179,84,0.65)]'
+                                    : isRunning
+                                    ? 'border-[#e2b354]/35 bg-[#e2b354]/[0.05] hover:border-[#e2b354]/55 hover:bg-[#e2b354]/[0.1]'
+                                    : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.18] hover:bg-white/[0.06]'
+                                )}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                                      isCurrent
+                                        ? 'bg-[#e2b354]/25 text-[#fff0c2]'
+                                        : 'bg-white/[0.06] text-zinc-300 group-hover:bg-white/[0.1] group-hover:text-white'
+                                    )}
+                                  >
+                                    {epNumLabel}
+                                  </span>
+
+                                  {isRunning ? (
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e2b354]/45 bg-[#e2b354]/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#f6dfa2]">
+                                      <Loader2 className="h-3 w-3 animate-spin text-[#e2b354]" />
+                                      <span>{epRuns.length > 1 ? `×${epRuns.length}` : '运行中'}</span>
+                                    </span>
+                                  ) : isDone ? (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[11px] font-medium text-[#6ee7b7]">
+                                      <Check className="h-3 w-3" />
+                                      已完成
+                                    </span>
+                                  ) : (
+                                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
+                                      {ep.completedSteps}/{ep.totalSteps}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div
+                                  className={cn(
+                                    'truncate text-xs font-medium',
+                                    isCurrent ? 'text-white' : 'text-zinc-200 group-hover:text-white'
+                                  )}
+                                >
+                                  {cleanTitle}
+                                </div>
+
+                                {/* Minimal 2px progress hairline */}
+                                <div className="mt-0.5 h-[2px] w-full overflow-hidden rounded-full bg-white/[0.07]">
+                                  <div
+                                    className={cn(
+                                      'h-full rounded-full transition-all duration-300',
+                                      isRunning
+                                        ? 'bg-gradient-to-r from-[#e2b354] to-[#f6dfa2]'
+                                        : isDone
+                                        ? 'bg-[#34d399]'
+                                        : 'bg-white/35'
+                                    )}
+                                    style={{ width: `${Math.max(progressPct, isRunning ? 18 : 0)}%` }}
+                                  />
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Compact Dual-Action Footer */}
+                    <div className="flex items-center gap-2 border-t border-white/[0.08] bg-white/[0.02] p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEpMenuOpen(false);
+                          void handleCreateNextEpisode();
+                        }}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#e2b354]/40 bg-[#e2b354]/12 px-3 py-1.5 text-xs font-semibold text-[#f6dfa2] transition hover:border-[#e2b354]/65 hover:bg-[#e2b354]/20"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        新建下一集
+                      </button>
+                      {(() => {
+                        const nextSeasonLocked = Boolean(project && !project.canCreateNextSeason);
+                        return (
+                          <button
+                            type="button"
+                            aria-disabled={nextSeasonLocked || undefined}
+                            title={nextSeasonLocked ? project?.nextSeasonBlockReason : undefined}
+                            onClick={() => {
+                              setEpMenuOpen(false);
+                              if (nextSeasonLocked) {
+                                pushToast({
+                                  tone: 'warn',
+                                  title: '上一季尚未完结',
+                                  description: project?.nextSeasonBlockReason,
+                                });
+                                return;
+                              }
+                              setCreateSeasonOpen(true);
+                            }}
+                            className={cn(
+                              'flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition',
+                              nextSeasonLocked
+                                ? 'cursor-not-allowed border-white/[0.08] bg-white/[0.03] text-zinc-400 opacity-75 hover:bg-white/[0.05]'
+                                : 'border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#7DD3FC] hover:border-[#38BDF8]/60 hover:bg-[#38BDF8]/20'
+                            )}
+                          >
+                            {nextSeasonLocked ? (
+                              <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                            ) : (
+                              <Plus className="h-3.5 w-3.5" />
+                            )}
+                            {nextUncreatedBlueprint
+                              ? `新建第 ${pad2(nextUncreatedBlueprint.seasonNumber)} 季`
+                              : '新建新一季'}
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </div>
-                </div>
-              </>
-            )}
+                </>
+              );
+            })()}
           </div>
         </div>
 
