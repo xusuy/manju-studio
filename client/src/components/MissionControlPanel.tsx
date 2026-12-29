@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Activity,
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
@@ -11,6 +10,7 @@ import {
   Lock,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Search,
   SkipForward,
@@ -42,40 +42,23 @@ interface MissionControlPanelProps {
   className?: string;
 }
 
-const SLOT_META: Array<{ key: AutopilotSlotKey; label: string; activeClass: string; dotClass: string }> = [
-  {
-    key: 'text',
-    label: '编剧',
-    activeClass: 'border-[#38BDF8]/50 bg-[#38BDF8]/12 text-[#BAE6FD]',
-    dotClass: 'bg-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.85)]',
-  },
-  {
-    key: 'image',
-    label: '补图',
-    activeClass: 'border-[#A78BFA]/50 bg-[#A78BFA]/12 text-[#DDD6FE]',
-    dotClass: 'bg-[#A78BFA] shadow-[0_0_8px_rgba(167,139,250,0.85)]',
-  },
-  {
-    key: 'video',
-    label: '生片',
-    activeClass: 'border-[#E2B354]/55 bg-[#E2B354]/14 text-[#FFF0C2]',
-    dotClass: 'bg-[#E2B354] shadow-[0_0_8px_rgba(226,179,84,0.85)]',
-  },
-  {
-    key: 'postEdit',
-    label: '剪映',
-    activeClass: 'border-[#34D399]/50 bg-[#34D399]/12 text-[#A7F3D0]',
-    dotClass: 'bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.85)]',
-  },
-  {
-    key: 'ledger',
-    label: '账本',
-    activeClass: 'border-[#F472B6]/50 bg-[#F472B6]/12 text-[#FBCFE8]',
-    dotClass: 'bg-[#F472B6] shadow-[0_0_8px_rgba(244,114,182,0.85)]',
-  },
+const SLOT_META: Array<{ key: AutopilotSlotKey; label: string }> = [
+  { key: 'text', label: '编剧' },
+  { key: 'image', label: '补图' },
+  { key: 'video', label: '生片' },
+  { key: 'postEdit', label: '剪映' },
+  { key: 'ledger', label: '账本' },
 ];
 
-function formatClockTime(iso?: string): string {
+const PIPELINE_SCHEMATIC = [
+  { step: '01', name: '节拍策划', desc: '自动拍板' },
+  { step: '02', name: '剧本 × 质检', desc: '双审闭环' },
+  { step: '03', name: '分镜 ∥ 补图 ∥ 提示词', desc: '双轨并发' },
+  { step: '04', name: '云端生片', desc: '单任务流式' },
+  { step: '05', name: '剪映预装 ∥ 账本', desc: '自动解锁下集' },
+];
+
+function formatClock(iso?: string): string {
   if (!iso) return '--:--:--';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--:--';
@@ -88,7 +71,13 @@ function formatDateTimeShort(iso?: string): string {
   if (!iso) return '--';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--';
-  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${formatClockTime(iso)}`;
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return formatClock(iso);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${formatClock(iso)}`;
 }
 
 function formatCreditsCents(cents: number): string {
@@ -100,93 +89,67 @@ function formatCreditsCents(cents: number): string {
 
 function getPipelineStatusMeta(status?: AutopilotStatus): {
   label: string;
-  pillClass: string;
   dotClass: string;
+  textClass: string;
 } {
   switch (status) {
     case 'running':
       return {
-        label: '运行中',
-        pillClass: 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200',
-        dotClass: 'bg-emerald-400 animate-pulse shadow-[0_0_10px_rgba(52,211,153,0.9)]',
+        label: '全自动运行中',
+        dotClass: 'bg-[#38BDF8] shadow-[0_0_10px_rgba(56,189,248,0.95)] animate-pulse',
+        textClass: 'text-[#BAE6FD]',
       };
     case 'paused':
       return {
         label: '已暂停',
-        pillClass: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
-        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]',
+        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]',
+        textClass: 'text-amber-200',
       };
     case 'completed':
       return {
-        label: '已完成',
-        pillClass: 'border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#BAE6FD]',
-        dotClass: 'bg-[#38BDF8]',
+        label: '批次已完成',
+        dotClass: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]',
+        textClass: 'text-emerald-200',
       };
     case 'failed':
       return {
         label: '异常停止',
-        pillClass: 'border-rose-400/45 bg-rose-500/15 text-rose-200',
-        dotClass: 'bg-rose-400',
+        dotClass: 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.85)]',
+        textClass: 'text-rose-200',
       };
     default:
       return {
-        label: '待机中',
-        pillClass: 'border-white/15 bg-white/[0.06] text-zinc-300',
-        dotClass: 'bg-zinc-400',
+        label: '待机就绪',
+        dotClass: 'bg-[#E2B354]/85 shadow-[0_0_8px_rgba(226,179,84,0.7)]',
+        textClass: 'text-zinc-300',
       };
   }
 }
 
 function getTaskStatusMeta(status: MissionControlTaskStatus): {
   label: string;
-  badgeClass: string;
+  dotClass: string;
+  textClass: string;
 } {
   switch (status) {
     case 'running':
-      return {
-        label: '执行中',
-        badgeClass: 'border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#BAE6FD]',
-      };
+      return { label: '执行中', dotClass: 'bg-[#38BDF8]', textClass: 'text-[#7DD3FC]' };
     case 'queued':
-      return {
-        label: '排队中',
-        badgeClass: 'border-white/15 bg-white/[0.06] text-zinc-300',
-      };
+      return { label: '排队中', dotClass: 'bg-zinc-400', textClass: 'text-zinc-300' };
     case 'completed':
-      return {
-        label: '已完成',
-        badgeClass: 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200',
-      };
+      return { label: '已完成', dotClass: 'bg-emerald-400', textClass: 'text-emerald-300' };
     case 'failed':
-      return {
-        label: '失败',
-        badgeClass: 'border-rose-400/45 bg-rose-500/15 text-rose-200',
-      };
+      return { label: '失败', dotClass: 'bg-rose-400', textClass: 'text-rose-300' };
     case 'interrupted':
-      return {
-        label: '已中断',
-        badgeClass: 'border-amber-400/45 bg-amber-500/15 text-amber-200',
-      };
+      return { label: '已中断', dotClass: 'bg-amber-400', textClass: 'text-amber-200' };
     case 'cancelled':
-      return {
-        label: '已取消',
-        badgeClass: 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300',
-      };
+      return { label: '已取消', dotClass: 'bg-zinc-500', textClass: 'text-zinc-400' };
     case 'paused_error':
-      return {
-        label: '异常暂停',
-        badgeClass: 'border-rose-400/50 bg-rose-500/15 text-rose-200',
-      };
+      return { label: '异常暂停', dotClass: 'bg-rose-400', textClass: 'text-rose-200' };
     case 'paused_budget':
-      return {
-        label: '预算暂停',
-        badgeClass: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
-      };
+      return { label: '预算暂停', dotClass: 'bg-amber-400', textClass: 'text-amber-200' };
     default:
-      return {
-        label: status,
-        badgeClass: 'border-white/15 bg-white/[0.06] text-zinc-300',
-      };
+      return { label: status, dotClass: 'bg-zinc-400', textClass: 'text-zinc-300' };
   }
 }
 
@@ -213,7 +176,10 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   const userInteractPauseUntilRef = useRef<number>(0);
   const scrollDirRef = useRef<1 | -1>(1);
 
-  // History state
+  // Recent fallback feed for idle live board (so the flight board never looks like an empty black hole)
+  const [recentFallback, setRecentFallback] = useState<MissionControlTaskItem[]>([]);
+
+  // History tab state
   const [historyData, setHistoryData] = useState<AutopilotHistoryPage | null>(null);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [historyLoadingMore, setHistoryLoadingMore] = useState<boolean>(false);
@@ -222,18 +188,33 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   const [filterQuery, setFilterQuery] = useState<string>('');
   const [filterDays, setFilterDays] = useState<'7' | 'all'>('7');
 
-  // Update 1-second clock for live elapsed times
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Respect prefers-reduced-motion changes
   useEffect(() => {
     if (reducedMotion) setScrollLocked(true);
   }, [reducedMotion]);
 
-  // Smooth auto vertical scroll inside the live viewport (never fights user input)
+  // Fetch latest 12 historical records on mount / project change to keep idle board informative
+  useEffect(() => {
+    if (!projectId) return;
+    let cancelled = false;
+    void api
+      .listAutopilotHistory(projectId, { limit: 12 })
+      .then((page) => {
+        if (!cancelled) setRecentFallback(page.items);
+      })
+      .catch(() => {
+        // silent fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, snapshot?.recentEvents.length]);
+
+  // Smooth auto vertical scroll inside the live flight board (pauses immediately on hover/wheel/touch)
   useEffect(() => {
     if (tab !== 'live' || scrollLocked || reducedMotion) return;
     let rafId = 0;
@@ -250,8 +231,8 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         Date.now() > userInteractPauseUntilRef.current
       ) {
         const maxScroll = el.scrollHeight - el.clientHeight;
-        if (maxScroll > 16) {
-          const speed = 22; // px per second
+        if (maxScroll > 12) {
+          const speed = 20;
           el.scrollTop += scrollDirRef.current * speed * dt;
           if (el.scrollTop >= maxScroll - 1) {
             scrollDirRef.current = -1;
@@ -284,10 +265,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         });
         setHistoryData((prev) => {
           if (append && prev) {
-            return {
-              ...page,
-              items: [...prev.items, ...page.items],
-            };
+            return { ...page, items: [...prev.items, ...page.items] };
           }
           return page;
         });
@@ -309,7 +287,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     if (tab !== 'history') return;
     const timer = window.setTimeout(() => {
       void loadHistory(false, null);
-    }, 180);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [tab, loadHistory]);
 
@@ -386,10 +364,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     setActionBusy(true);
     try {
       await api.retryAutopilotEpisode(projectId, ep.episodeKey);
-      pushToast({
-        tone: 'success',
-        title: `已重试第 ${pad2(ep.episodeNumber)} 集`,
-      });
+      pushToast({ tone: 'success', title: `已重试第 ${pad2(ep.episodeNumber)} 集` });
       await refreshSnapshot();
     } catch (err) {
       pushToast({
@@ -438,105 +413,298 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     [autopilot?.episodes]
   );
 
-  const hasAlertBanner =
-    interruptedRuns.length > 0 ||
-    pausedEpisodes.length > 0 ||
-    (autopilot?.status === 'paused' && Boolean(autopilot.pauseReason));
-
-  // Filter options for history episode selector
   const episodeFilterOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const ep of autopilot?.episodes ?? []) {
       map.set(ep.episodeKey, `第 ${pad2(ep.episodeNumber)} 集`);
     }
-    for (const item of historyData?.items ?? []) {
+    for (const item of [...recentFallback, ...(historyData?.items ?? [])]) {
       if (!map.has(item.episodeKey)) {
         map.set(item.episodeKey, `第 ${pad2(item.episodeNumber)} 集`);
       }
     }
-    return [...map.entries()];
-  }, [autopilot?.episodes, historyData?.items]);
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [autopilot?.episodes, recentFallback, historyData?.items]);
 
-  // Combined live stream ordered by priority: running -> queued -> recent events
+  // Deduplicated live rows: running -> queued -> interrupted -> recent events -> fallback latest history
+  const liveRows = useMemo(() => {
+    const seen = new Set<string>();
+    const pushUnique = (list: MissionControlTaskItem[], out: MissionControlTaskItem[]) => {
+      for (const item of list) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        out.push(item);
+      }
+    };
+    const primary: MissionControlTaskItem[] = [];
+    pushUnique(activeTasks, primary);
+    pushUnique(queuedTasks, primary);
+    pushUnique(interruptedRuns, primary);
+    pushUnique(recentEvents, primary);
+
+    const fallback: MissionControlTaskItem[] = [];
+    if (primary.length < 6) {
+      pushUnique(recentFallback, fallback);
+    }
+    return { primary, fallback };
+  }, [activeTasks, queuedTasks, interruptedRuns, recentEvents, recentFallback]);
+
   const liveCount = activeTasks.length + queuedTasks.length;
-
   const budgetCapCents =
     autopilot?.config?.maxBatchCredits != null
       ? autopilot.config.maxBatchCredits * 100
       : null;
   const batchSpentCents = autopilot?.batchSpentCreditsCents ?? 0;
+  const isRunning = autopilot?.status === 'running';
+
+  const renderTaskRow = (item: MissionControlTaskItem, muted = false) => {
+    const isTaskRunning = item.status === 'running';
+    const isQueued = item.status === 'queued';
+    const isInterrupted = item.status === 'interrupted';
+    const isFail = item.status === 'failed' || item.status === 'paused_error';
+    const isBudget = item.status === 'paused_budget';
+    const isDone = item.status === 'completed';
+
+    const pct = Math.max(4, Math.min(100, Math.round(item.percent ?? 12)));
+    const startMs = item.startedAt ? new Date(item.startedAt).getTime() : NaN;
+    const elapsed =
+      isTaskRunning && Number.isFinite(startMs) && startMs > 0
+        ? Math.max(0, nowTick - startMs)
+        : item.durationMs;
+    const meta = getTaskStatusMeta(item.status);
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => navigateToTask(item)}
+        title={item.errorMessage || item.detail || `${item.episodeId} · ${item.taskLabel}`}
+        className={cn(
+          'group relative grid w-full grid-cols-12 items-center gap-3 rounded-lg border px-3 py-2 text-left transition duration-150',
+          isTaskRunning
+            ? 'border-[#38BDF8]/30 bg-gradient-to-r from-[#38BDF8]/[0.09] via-[#0E131F]/80 to-transparent hover:border-[#E2B354]/50'
+            : isFail
+            ? 'border-rose-400/25 bg-rose-500/[0.06] hover:border-rose-400/45'
+            : isInterrupted || isBudget
+            ? 'border-amber-400/25 bg-amber-500/[0.06] hover:border-amber-400/45'
+            : muted
+            ? 'border-transparent bg-white/[0.015] hover:border-white/[0.1] hover:bg-white/[0.04]'
+            : 'border-white/[0.05] bg-white/[0.025] hover:border-[#E2B354]/35 hover:bg-white/[0.05]'
+        )}
+      >
+        {/* Left hover laser edge */}
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-y-1.5 left-0 w-[2px] rounded-full transition-opacity',
+            isTaskRunning
+              ? 'bg-[#38BDF8] opacity-100'
+              : isFail
+              ? 'bg-rose-400 opacity-100'
+              : isInterrupted || isBudget
+              ? 'bg-amber-400 opacity-100'
+              : 'bg-[#E2B354] opacity-0 group-hover:opacity-100'
+          )}
+        />
+
+        {/* Col 1: Status */}
+        <div className="col-span-3 flex items-center gap-1.5 sm:col-span-2 lg:col-span-1">
+          {isTaskRunning ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+          ) : isDone ? (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400/90" />
+          ) : isFail ? (
+            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+          ) : isInterrupted || isBudget ? (
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          ) : (
+            <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          )}
+          <span className={cn('truncate text-[11px] font-medium', meta.textClass)}>
+            {meta.label}
+          </span>
+        </div>
+
+        {/* Col 2: Episode */}
+        <div className="col-span-3 sm:col-span-2 lg:col-span-1">
+          <span
+            className={cn(
+              'inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+              isTaskRunning
+                ? 'bg-[#E2B354]/20 text-[#FFF0C2]'
+                : 'bg-white/[0.06] text-zinc-200 group-hover:text-white'
+            )}
+          >
+            第 {pad2(item.episodeNumber)} 集
+          </span>
+        </div>
+
+        {/* Col 3: Task Name */}
+        <div className="col-span-6 min-w-0 sm:col-span-4 lg:col-span-3">
+          <div
+            className={cn(
+              'truncate text-xs font-medium',
+              muted ? 'text-zinc-300 group-hover:text-white' : 'text-zinc-100 group-hover:text-white'
+            )}
+          >
+            {item.taskLabel}
+          </div>
+        </div>
+
+        {/* Col 4: Progress / Status Detail */}
+        <div className="hidden min-w-0 lg:col-span-3 lg:block">
+          {isTaskRunning ? (
+            <div className="flex items-center gap-2.5">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#E2B354] transition-all duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className="w-8 shrink-0 font-mono text-[11px] tabular-nums text-[#BAE6FD]">
+                {pct}%
+              </span>
+              <span className="max-w-[140px] truncate text-[11px] text-zinc-400">
+                {item.detail || '执行中'}
+              </span>
+            </div>
+          ) : isQueued ? (
+            <span className="inline-flex max-w-full items-center truncate rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] text-zinc-300">
+              {item.waitingReason || '排队等待空闲槽位'}
+            </span>
+          ) : item.errorMessage ? (
+            <span className="block truncate text-[11px] text-rose-300/85">
+              {item.errorMessage}
+            </span>
+          ) : isInterrupted ? (
+            <span className="block truncate text-[11px] text-amber-200/85">
+              服务重启前中断 · 点击直达对应节点核对
+            </span>
+          ) : (
+            <span className="block truncate text-[11px] text-zinc-500">
+              {item.episodeTitle && item.episodeTitle !== item.episodeId
+                ? item.episodeTitle
+                : '已完成归档 · 点击直达节点'}
+            </span>
+          )}
+        </div>
+
+        {/* Col 5: Start Time */}
+        <div className="hidden font-mono text-[11px] tabular-nums text-zinc-400 sm:col-span-2 sm:block lg:col-span-2">
+          {formatDateTimeShort(item.startedAt || item.queuedAt)}
+        </div>
+
+        {/* Col 6: Elapsed & Jump */}
+        <div className="hidden items-center justify-end gap-2 font-mono text-[11px] tabular-nums sm:col-span-2 sm:flex lg:col-span-2">
+          <span className={isTaskRunning ? 'text-[#BAE6FD]' : 'text-zinc-500'}>
+            {isInterrupted
+              ? '—'
+              : elapsed != null && elapsed > 0
+              ? formatDurationMs(elapsed)
+              : '—'}
+          </span>
+          <ArrowUpRight className="h-3.5 w-3.5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+        </div>
+      </button>
+    );
+  };
 
   return (
     <div
       className={cn(
-        'relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#38BDF8]/25 bg-[#0B0C12]/88 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-2xl',
+        'relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-[#080A10]/82 shadow-[0_24px_64px_-24px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl',
         className
       )}
     >
-      {/* Subtle Blueprint Grid Texture */}
+      {/* Subtle 4-Corner Aerospace HUD Reticles */}
+      <span aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-3 w-3 rounded-tl-2xl border-l border-t border-[#E2B354]/45" />
+      <span aria-hidden="true" className="pointer-events-none absolute right-0 top-0 h-3 w-3 rounded-tr-2xl border-r border-t border-[#E2B354]/45" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-0 left-0 h-3 w-3 rounded-bl-2xl border-b border-l border-white/20" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-0 right-0 h-3 w-3 rounded-br-2xl border-b border-r border-white/20" />
+
+      {/* Center Top Hairline Beam */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.045]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px"
         style={{
-          backgroundImage:
-            'linear-gradient(to right, rgba(56,189,248,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(226,179,84,0.45) 1px, transparent 1px)',
-          backgroundSize: '36px 36px',
+          background: isRunning
+            ? 'linear-gradient(90deg, transparent 8%, rgba(56,189,248,0.75) 35%, rgba(226,179,84,0.85) 50%, rgba(56,189,248,0.75) 65%, transparent 92%)'
+            : 'linear-gradient(90deg, transparent 12%, rgba(226,179,84,0.55) 50%, transparent 88%)',
         }}
       />
 
-      {/* Top Flowing Gold-Cyan Light Bar */}
-      <div
-        aria-hidden="true"
-        className="relative z-10 h-[2px] w-full overflow-hidden bg-white/[0.06]"
-      >
-        <div
-          className={cn(
-            'h-full w-full bg-gradient-to-r from-[#38BDF8] via-[#E2B354] to-[#38BDF8]',
-            autopilot?.status === 'running' && !reducedMotion && 'animate-pulse'
-          )}
-        />
-      </div>
-
-      {/* Header */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#0E1017]/80 px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#7DD3FC]">
-            <Activity className="h-4 w-4" />
+      {/* Unified Single-Row Command Header (Title + Inline 5-Lane Slots + Tabs + Primary Action) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-white/[0.02] px-4 py-2.5 sm:px-5">
+        {/* Left: Title + Status + Inline Compute Lanes */}
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Radio
+              className={cn(
+                'h-4 w-4 shrink-0',
+                isRunning ? 'text-[#38BDF8]' : 'text-[#E2B354]'
+              )}
+            />
+            <h2 className="font-display text-sm font-semibold tracking-[0.06em] text-white">
+              任务生产大厅
+            </h2>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-black/35 px-2 py-0.5 text-[11px]">
+              <span className={cn('h-1.5 w-1.5 rounded-full', statusMeta.dotClass)} />
+              <span className={statusMeta.textClass}>{statusMeta.label}</span>
+            </span>
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate font-display text-[15px] font-semibold tracking-[0.05em] text-white">
-                任务生产大厅
-              </h2>
-              <span
-                className={cn(
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-                  statusMeta.pillClass
-                )}
-              >
-                <span className={cn('h-1.5 w-1.5 rounded-full', statusMeta.dotClass)} />
-                {statusMeta.label}
-              </span>
-            </div>
+
+          <div className="hidden h-3.5 w-px bg-white/[0.1] xl:block" />
+
+          {/* Inline Minimal Compute Lanes */}
+          <div className="hidden items-center gap-1.5 lg:flex">
+            {SLOT_META.map((slot) => {
+              const snap = snapshot?.slots?.[slot.key] ?? {
+                used: 0,
+                max: slot.key === 'video' ? 4 : slot.key === 'postEdit' || slot.key === 'ledger' ? 1 : 2,
+              };
+              const busy = snap.used > 0;
+              return (
+                <span
+                  key={slot.key}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] tabular-nums transition',
+                    busy
+                      ? 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#BAE6FD]'
+                      : 'border-white/[0.06] bg-white/[0.02] text-zinc-400'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'h-1.5 w-1.5 rounded-full',
+                      busy ? 'animate-pulse bg-[#38BDF8]' : 'bg-zinc-600'
+                    )}
+                  />
+                  <span className="font-sans text-[11px]">{slot.label}</span>
+                  <span className={busy ? 'font-semibold text-white' : 'text-zinc-500'}>
+                    {snap.used}/{snap.max}
+                  </span>
+                </span>
+              );
+            })}
           </div>
         </div>
 
+        {/* Right: Tabs + Lock + Primary Pipeline Control */}
         <div className="flex items-center gap-2">
-          {/* Mode Tabs */}
-          <div className="inline-flex rounded-full border border-white/[0.1] bg-[#08090E] p-0.5">
+          <div className="inline-flex rounded-full border border-white/[0.09] bg-black/45 p-0.5">
             <button
               type="button"
               onClick={() => setTab('live')}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
                 tab === 'live'
-                  ? 'bg-[#38BDF8]/20 text-[#BAE6FD]'
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                   : 'text-zinc-400 hover:text-zinc-200'
               )}
             >
-              <span>实时大厅</span>
+              <span>实时滚动</span>
               {liveCount > 0 && (
-                <span className="rounded-full bg-[#38BDF8]/30 px-1.5 font-mono text-[10px] tabular-nums text-white">
+                <span className="rounded-full bg-[#38BDF8]/25 px-1.5 font-mono text-[10px] tabular-nums text-[#BAE6FD]">
                   {liveCount}
                 </span>
               )}
@@ -547,12 +715,12 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition',
                 tab === 'history'
-                  ? 'bg-[#E2B354]/20 text-[#FFF0C2]'
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                   : 'text-zinc-400 hover:text-zinc-200'
               )}
             >
               <History className="h-3 w-3" />
-              <span>历史任务</span>
+              <span>历史记录</span>
             </button>
           </div>
 
@@ -560,297 +728,204 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <button
               type="button"
               onClick={() => setScrollLocked((v) => !v)}
-              title={scrollLocked ? '点击解锁自动滚动' : '点击锁定当前视图'}
+              title={scrollLocked ? '已锁定视图（点击开启自动滚动）' : '自动滚动中（点击锁定视图）'}
               className={cn(
                 'inline-flex h-7 w-7 items-center justify-center rounded-full border transition',
                 scrollLocked
-                  ? 'border-[#E2B354]/50 bg-[#E2B354]/15 text-[#F6DFA2]'
-                  : 'border-white/[0.12] bg-white/[0.04] text-zinc-300 hover:border-white/[0.25] hover:text-white'
+                  ? 'border-[#E2B354]/45 bg-[#E2B354]/12 text-[#F6DFA2]'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-400 hover:border-white/[0.22] hover:text-zinc-100'
               )}
             >
               {scrollLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
             </button>
           )}
-        </div>
-      </div>
 
-      {/* 5-Lane Concurrency Slot Pulse Strip */}
-      <div className="relative z-10 grid grid-cols-5 gap-1.5 border-b border-white/[0.06] bg-[#090B10]/75 px-4 py-2.5 sm:px-5">
-        {SLOT_META.map((slot) => {
-          const snap = snapshot?.slots?.[slot.key] ?? { used: 0, max: slot.key === 'video' ? 4 : slot.key === 'postEdit' || slot.key === 'ledger' ? 1 : 2 };
-          const active = snap.used > 0;
-          return (
-            <div
-              key={slot.key}
-              className={cn(
-                'flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 transition',
-                active
-                  ? slot.activeClass
-                  : 'border-white/[0.07] bg-white/[0.02] text-zinc-400'
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span
-                  className={cn(
-                    'h-1.5 w-1.5 shrink-0 rounded-full',
-                    active ? cn(slot.dotClass, !reducedMotion && 'animate-pulse') : 'bg-zinc-600'
-                  )}
-                />
-                <span className="truncate text-[11px] font-medium">{slot.label}</span>
-              </div>
-              <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums">
-                {snap.used}/{snap.max}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Exception / Interrupted Pinned Alert Banner */}
-      {hasAlertBanner && (
-        <div className="relative z-10 space-y-2 border-b border-amber-400/25 bg-amber-500/[0.08] px-4 py-2.5 text-xs sm:px-5">
-          {autopilot?.status === 'paused' && autopilot.pauseReason && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-amber-100">
-              <div className="flex min-w-0 items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                <span className="truncate">{autopilot.pauseReason}</span>
-              </div>
+          {/* Primary Pipeline Action right in header — always visible above the fold */}
+          {isRunning ? (
+            <>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handlePause()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/12 px-3 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/22 disabled:opacity-50"
+              >
+                <Pause className="h-3 w-3" />
+                暂停
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleStop()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+              >
+                <Square className="h-3 w-3" />
+                停止
+              </button>
+            </>
+          ) : autopilot?.status === 'paused' ? (
+            <>
               <button
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleResume()}
-                className="shrink-0 rounded-full border border-amber-300/50 bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/60 bg-[#E2B354]/20 px-3.5 py-1 text-xs font-semibold text-[#FFF0C2] transition hover:bg-[#E2B354]/30 disabled:opacity-50"
               >
+                <Play className="h-3 w-3 fill-current" />
                 一键续跑
               </button>
-            </div>
-          )}
-
-          {interruptedRuns.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-amber-100">
-              <div className="flex min-w-0 items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                <span className="truncate">
-                  检测到 {interruptedRuns.length} 个服务重启前中断的任务，建议核对后续跑
-                </span>
-              </div>
               <button
                 type="button"
-                onClick={() => navigateToTask(interruptedRuns[0])}
-                className="shrink-0 rounded-full border border-white/20 bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/[0.15]"
+                disabled={actionBusy}
+                onClick={() => void handleStop()}
+                className="inline-flex items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-1 text-xs text-zinc-300 transition hover:border-rose-400/40 hover:text-rose-200 disabled:opacity-50"
               >
-                直达处理
+                停止
               </button>
-            </div>
-          )}
-
-          {pausedEpisodes.map((ep) => (
-            <div
-              key={ep.episodeKey}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-400/30 bg-rose-500/[0.09] px-2.5 py-1.5 text-rose-100"
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenConfig}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E2B354]/55 bg-[#E2B354]/14 px-3.5 py-1 text-xs font-semibold text-[#FFF0C2] shadow-[0_0_20px_-8px_rgba(226,179,84,0.75)] transition hover:border-[#E2B354]/85 hover:bg-[#E2B354]/24 active:scale-[0.98]"
             >
-              <div className="min-w-0 flex-1 truncate">
-                <span className="font-semibold">第 {pad2(ep.episodeNumber)} 集</span>
-                <span className="mx-1.5 text-rose-300/70">·</span>
-                <span>
-                  {ep.status === 'paused_budget' ? '已触及预算上限' : ep.lastError || '执行异常暂停'}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <Play className="h-3 w-3 fill-current text-[#E2B354]" />
+              启动自动流水线
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Paused Episode Action Strip (only shown when batch/episode needs explicit intervention) */}
+      {(pausedEpisodes.length > 0 || (autopilot?.status === 'paused' && autopilot.pauseReason)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-500/[0.06] px-4 py-2 text-xs sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 text-amber-100">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">
+              {pausedEpisodes.length > 0
+                ? pausedEpisodes
+                    .map(
+                      (ep) =>
+                        `第 ${pad2(ep.episodeNumber)} 集${
+                          ep.status === 'paused_budget' ? '触及预算上限' : `：${ep.lastError || '执行异常暂停'}`
+                        }`
+                    )
+                    .join('；')
+                : autopilot?.pauseReason}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {pausedEpisodes.slice(0, 2).map((ep) => (
+              <React.Fragment key={ep.episodeKey}>
                 <button
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleRetryEpisode(ep)}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-100 hover:bg-emerald-500/25"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/22"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  重试
+                  重试第{pad2(ep.episodeNumber)}集
                 </button>
                 <button
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleSkipEpisode(ep)}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/[0.06] px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-white/[0.14]"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-white/[0.12]"
                 >
                   <SkipForward className="h-3 w-3" />
-                  跳过
+                  接管
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate(episodeRoute(projectId, ep.seasonId, ep.episodeId))
-                  }
-                  className="inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2 py-0.5 text-[11px] text-[#BAE6FD] hover:bg-[#38BDF8]/25"
-                >
-                  人工接管
-                </button>
-              </div>
-            </div>
-          ))}
+              </React.Fragment>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Body Viewport */}
+      {/* Body: Wide Flight-Board Live Feed vs History Search */}
       {tab === 'live' ? (
-        <div className="relative z-10 flex-1">
-          {/* Top/Bottom soft fade masks */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-[#0B0C12] to-transparent" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-[#0B0C12] to-transparent" />
+        <div className="flex flex-col">
+          {/* Crisp 6-Column Flight-Board Header */}
+          <div className="grid grid-cols-12 items-center gap-3 border-b border-white/[0.06] bg-black/25 px-5 py-1.5 text-[11px] tracking-[0.06em] text-zinc-500">
+            <span className="col-span-3 sm:col-span-2 lg:col-span-1">状态</span>
+            <span className="col-span-3 sm:col-span-2 lg:col-span-1">剧集</span>
+            <span className="col-span-6 sm:col-span-4 lg:col-span-3">生产任务</span>
+            <span className="hidden lg:col-span-3 lg:block">进度 / 状态说明</span>
+            <span className="hidden sm:col-span-2 sm:block lg:col-span-2">开始时间</span>
+            <span className="hidden text-right sm:col-span-2 sm:block lg:col-span-2">耗时</span>
+          </div>
 
-          <div
-            ref={scrollBoxRef}
-            onMouseEnter={() => {
-              hoverPauseRef.current = true;
-            }}
-            onMouseLeave={() => {
-              hoverPauseRef.current = false;
-            }}
-            onWheel={() => {
-              userInteractPauseUntilRef.current = Date.now() + 5000;
-            }}
-            onTouchStart={() => {
-              userInteractPauseUntilRef.current = Date.now() + 5000;
-            }}
-            className="h-[330px] space-y-2 overflow-y-auto px-4 py-4 scrollbar-thin sm:px-5"
-          >
-            {activeTasks.length === 0 &&
-            queuedTasks.length === 0 &&
-            recentEvents.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.03] text-zinc-400">
-                  <Activity className="h-5 w-5" />
+          <div className="relative">
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-[#080A10]/90 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 bg-gradient-to-t from-[#080A10]/90 to-transparent" />
+
+            <div
+              ref={scrollBoxRef}
+              onMouseEnter={() => {
+                hoverPauseRef.current = true;
+              }}
+              onMouseLeave={() => {
+                hoverPauseRef.current = false;
+              }}
+              onWheel={() => {
+                userInteractPauseUntilRef.current = Date.now() + 5000;
+              }}
+              onTouchStart={() => {
+                userInteractPauseUntilRef.current = Date.now() + 5000;
+              }}
+              className="h-[214px] space-y-1.5 overflow-y-auto px-3 py-2.5 scrollbar-thin sm:px-4"
+            >
+              {liveRows.primary.length === 0 && liveRows.fallback.length === 0 ? (
+                /* Sleek 5-Stage Pipeline Schematic for Brand-New Empty Projects */
+                <div className="flex h-full flex-col justify-center px-3">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                    {PIPELINE_SCHEMATIC.map((node, idx) => (
+                      <div
+                        key={node.step}
+                        className="relative rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-3"
+                      >
+                        <div className="flex items-center justify-between font-mono text-[10px] text-[#E2B354]/80">
+                          <span>阶段 {node.step}</span>
+                          {idx < PIPELINE_SCHEMATIC.length - 1 && (
+                            <span className="text-zinc-600">→</span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-zinc-100">
+                          {node.name}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500">{node.desc}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-3 text-center text-xs text-zinc-500">
+                    全自动流水线已就绪 · 点击右上角「启动自动流水线」开启无人值守生产
+                  </p>
                 </div>
-                <p className="mt-3 text-sm font-medium text-zinc-200">
-                  指挥舱待命中，暂无正在执行的任务
-                </p>
-                <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                  点击下方“启动自动流水线”，即可实时监测编剧、补图、生片、剪映预装与账本回写全链路进度。
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* Active Tasks */}
-                {activeTasks.map((item) => {
-                  const pct = Math.max(2, Math.min(100, Math.round(item.percent ?? 8)));
-                  const startMs = item.startedAt ? new Date(item.startedAt).getTime() : NaN;
-                  const elapsed =
-                    Number.isFinite(startMs) && startMs > 0
-                      ? Math.max(0, nowTick - startMs)
-                      : item.durationMs ?? 0;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateToTask(item)}
-                      className="group relative w-full overflow-hidden rounded-xl border border-[#38BDF8]/35 bg-[#101521]/90 p-3 text-left transition hover:border-[#E2B354]/60 hover:bg-[#151B2A]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
-                          <span className="shrink-0 rounded-md border border-[#E2B354]/35 bg-[#E2B354]/12 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FFF0C2]">
-                            第 {pad2(item.episodeNumber)} 集
-                          </span>
-                          <span className="truncate text-xs font-semibold text-white">
-                            {item.taskLabel}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[#BAE6FD]">
-                          <span>{pct}%</span>
-                          <ArrowUpRight className="h-3.5 w-3.5 text-zinc-500 transition group-hover:text-[#F6DFA2]" />
-                        </div>
-                      </div>
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#38BDF8] via-[#E2B354] to-[#38BDF8] transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                        <span className="truncate">{item.detail || '正在执行中…'}</span>
-                        <span className="shrink-0 font-mono tabular-nums">
-                          {formatClockTime(item.startedAt)} 开始 · 已耗时 {formatDurationMs(elapsed)}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+              ) : (
+                <>
+                  {liveRows.primary.map((item) => renderTaskRow(item, false))}
 
-                {/* Queued Tasks */}
-                {queuedTasks.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateToTask(item)}
-                    className="group flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0E1017]/80 px-3 py-2.5 text-left transition hover:border-[#38BDF8]/40 hover:bg-[#131722]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span className="shrink-0 rounded-md border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
-                        第 {pad2(item.episodeNumber)} 集
-                      </span>
-                      <span className="truncate text-xs font-medium text-zinc-100">
-                        {item.taskLabel}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2 text-[11px]">
-                      <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-2 py-0.5 text-amber-200">
-                        {item.waitingReason || '排队等待槽位'}
-                      </span>
-                      <span className="font-mono tabular-nums text-zinc-500">
-                        {formatClockTime(item.queuedAt)}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-
-                {/* Recent Completed / Failed Events */}
-                {recentEvents.map((item) => {
-                  const isOk = item.status === 'completed';
-                  const isFail = item.status === 'failed' || item.status === 'interrupted';
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateToTask(item)}
-                      className="group flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-left transition hover:border-white/[0.18] hover:bg-white/[0.05]"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {isOk ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        ) : isFail ? (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                        ) : (
-                          <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        )}
-                        <span className="shrink-0 font-mono text-[11px] text-zinc-400">
-                          第 {pad2(item.episodeNumber)} 集
-                        </span>
-                        <span className="truncate text-xs text-zinc-200">
-                          {item.taskLabel}
-                        </span>
+                  {liveRows.fallback.length > 0 && (
+                    <>
+                      <div className="flex items-center gap-2 px-1 pt-1 text-[10px] tracking-[0.08em] text-zinc-500">
+                        <span className="h-px flex-1 bg-white/[0.06]" />
+                        <span>近期生产轨迹 · 点击可直达对应节点</span>
+                        <span className="h-px flex-1 bg-white/[0.06]" />
                       </div>
-                      <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-zinc-400">
-                        {item.durationMs != null && (
-                          <span>{formatDurationMs(item.durationMs)}</span>
-                        )}
-                        <span>{formatClockTime(item.endedAt || item.startedAt)}</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </>
-            )}
+                      {liveRows.fallback.map((item) => renderTaskRow(item, true))}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       ) : (
         /* History Tab */
-        <div className="relative z-10 flex flex-1 flex-col">
-          {/* Lightweight Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] bg-[#0D0F16]/80 px-4 py-2.5 sm:px-5">
+        <div className="flex flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] bg-black/25 px-4 py-2 sm:px-5">
             <select
               value={filterEpisodeKey}
               onChange={(e) => setFilterEpisodeKey(e.target.value)}
-              className="rounded-lg border border-white/[0.1] bg-[#08090E] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-[#38BDF8]/60"
+              className="rounded-lg border border-white/[0.1] bg-[#06070B] px-2.5 py-1 text-xs text-zinc-200 outline-none focus:border-[#E2B354]/55"
             >
               <option value="">全部剧集</option>
               {episodeFilterOptions.map(([key, label]) => (
@@ -863,7 +938,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="rounded-lg border border-white/[0.1] bg-[#08090E] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-[#38BDF8]/60"
+              className="rounded-lg border border-white/[0.1] bg-[#06070B] px-2.5 py-1 text-xs text-zinc-200 outline-none focus:border-[#E2B354]/55"
             >
               <option value="all">全部状态</option>
               <option value="completed">已完成</option>
@@ -875,30 +950,35 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <select
               value={filterDays}
               onChange={(e) => setFilterDays(e.target.value as '7' | 'all')}
-              className="rounded-lg border border-white/[0.1] bg-[#08090E] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-[#38BDF8]/60"
+              className="rounded-lg border border-white/[0.1] bg-[#06070B] px-2.5 py-1 text-xs text-zinc-200 outline-none focus:border-[#E2B354]/55"
             >
               <option value="7">近 7 天</option>
               <option value="all">全部时间</option>
             </select>
 
-            <div className="relative min-w-[140px] flex-1">
+            <div className="relative min-w-[160px] flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 type="text"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder="搜索任务名或报错…"
-                className="w-full rounded-lg border border-white/[0.1] bg-[#08090E] py-1 pl-8 pr-2.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-[#38BDF8]/60"
+                placeholder="检索集号、任务名称或报错信息…"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#06070B] py-1 pl-8 pr-2.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-[#E2B354]/55"
               />
             </div>
+
+            {historyData && (
+              <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                共 {historyData.total} 条
+              </span>
+            )}
           </div>
 
-          {/* History List */}
-          <div className="h-[282px] space-y-1.5 overflow-y-auto px-4 py-3 scrollbar-thin sm:px-5">
+          <div className="h-[200px] space-y-1.5 overflow-y-auto px-3 py-2.5 scrollbar-thin sm:px-4">
             {historyLoading ? (
               <div className="flex h-full items-center justify-center gap-2 text-xs text-zinc-400">
-                <Loader2 className="h-4 w-4 animate-spin text-[#38BDF8]" />
-                <span>正在加载历史记录…</span>
+                <Loader2 className="h-4 w-4 animate-spin text-[#E2B354]" />
+                <span>正在检索历史任务…</span>
               </div>
             ) : !historyData || historyData.items.length === 0 ? (
               <div className="flex h-full items-center justify-center text-xs text-zinc-500">
@@ -906,62 +986,16 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               </div>
             ) : (
               <>
-                {historyData.items.map((item) => {
-                  const meta = getTaskStatusMeta(item.status);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateToTask(item)}
-                      title={item.errorMessage || undefined}
-                      className="group w-full rounded-xl border border-white/[0.07] bg-[#0E1017]/80 px-3 py-2 text-left transition hover:border-[#E2B354]/45 hover:bg-[#141722]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-zinc-300">
-                            第 {pad2(item.episodeNumber)} 集
-                          </span>
-                          <span className="truncate text-xs font-medium text-zinc-100">
-                            {item.taskLabel}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span
-                            className={cn(
-                              'rounded-full border px-2 py-0.5 text-[10px] font-medium',
-                              meta.badgeClass
-                            )}
-                          >
-                            {meta.label}
-                          </span>
-                          <span className="hidden font-mono text-[11px] tabular-nums text-zinc-400 sm:inline">
-                            {formatDateTimeShort(item.startedAt || item.queuedAt)}
-                          </span>
-                          {item.durationMs != null && (
-                            <span className="font-mono text-[11px] tabular-nums text-zinc-500">
-                              {formatDurationMs(item.durationMs)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {item.errorMessage && (
-                        <div className="mt-1 truncate text-[11px] text-rose-300/85">
-                          {item.errorMessage}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-
+                {historyData.items.map((item) => renderTaskRow(item, false))}
                 {historyData.hasMore && (
-                  <div className="pt-2 text-center">
+                  <div className="pt-1.5 text-center">
                     <button
                       type="button"
                       disabled={historyLoadingMore}
                       onClick={() => void loadHistory(true, historyData.nextCursor)}
-                      className="rounded-full border border-white/[0.15] bg-white/[0.05] px-4 py-1.5 text-xs text-zinc-200 transition hover:border-[#38BDF8]/50 hover:text-white disabled:opacity-50"
+                      className="rounded-full border border-white/[0.12] bg-white/[0.04] px-4 py-1 text-xs text-zinc-300 transition hover:border-[#E2B354]/45 hover:text-white disabled:opacity-50"
                     >
-                      {historyLoadingMore ? '加载中…' : '加载更多'}
+                      {historyLoadingMore ? '加载中…' : '加载更多历史记录'}
                     </button>
                   </div>
                 )}
@@ -971,86 +1005,26 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         </div>
       )}
 
-      {/* Bottom Telemetry & Control Strip */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-[#0E1017]/90 px-4 py-3 sm:px-5">
-        <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
-          <span className="text-zinc-400">
-            今日完成{' '}
-            <strong className="text-emerald-300">
-              {snapshot?.todayStats.completed ?? 0}
-            </strong>
+      {/* Slim Single-Line Telemetry Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-black/30 px-4 py-2 text-[11px] sm:px-5">
+        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-zinc-400">
+          <span>
+            今日完成 <strong className="text-emerald-300">{snapshot?.todayStats.completed ?? 0}</strong>
           </span>
-          <span className="text-zinc-600">|</span>
-          <span className="text-zinc-400">
-            失败{' '}
-            <strong className="text-rose-300">
-              {snapshot?.todayStats.failed ?? 0}
-            </strong>
+          <span className="text-zinc-700">·</span>
+          <span>
+            失败 <strong className="text-rose-300">{snapshot?.todayStats.failed ?? 0}</strong>
           </span>
-          <span className="text-zinc-600">|</span>
-          <span className="text-zinc-400">
+          <span className="text-zinc-700">·</span>
+          <span>
             本批积分{' '}
-            <strong className="text-[#F6DFA2]">
-              {formatCreditsCents(batchSpentCents)}
-            </strong>
+            <strong className="text-[#F6DFA2]">{formatCreditsCents(batchSpentCents)}</strong>
             {budgetCapCents != null ? ` / ${formatCreditsCents(budgetCapCents)}` : ' / 不限'}
           </span>
         </div>
-
-        <div className="flex items-center gap-2">
-          {autopilot?.status === 'running' ? (
-            <>
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handlePause()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
-              >
-                <Pause className="h-3.5 w-3.5" />
-                暂停
-              </button>
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handleStop()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/45 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-50"
-              >
-                <Square className="h-3.5 w-3.5" />
-                停止
-              </button>
-            </>
-          ) : autopilot?.status === 'paused' ? (
-            <>
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handleResume()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#E2B354] to-[#38BDF8] px-4 py-1.5 text-xs font-semibold text-[#060608] transition hover:brightness-110 disabled:opacity-50"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                一键续跑
-              </button>
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handleStop()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/45 bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-50"
-              >
-                <Square className="h-3.5 w-3.5" />
-                停止
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenConfig}
-              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#E2B354] via-[#F2D388] to-[#38BDF8] px-4 py-1.5 text-xs font-semibold text-[#060608] shadow-[0_8px_24px_-8px_rgba(56,189,248,0.65)] transition hover:brightness-110"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              启动自动流水线
-            </button>
-          )}
-        </div>
+        <span className="hidden text-zinc-500 sm:inline">
+          悬停暂停滚动 · 点击任务直达工作台对应节点
+        </span>
       </div>
     </div>
   );

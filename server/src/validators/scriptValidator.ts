@@ -6,6 +6,12 @@ const bans: [string, RegExp][] = [
   ['3D表演', /额头冒青筋|冷汗瀑布|翻白眼抽搐|脸涨成猪肝色|石化龟裂|漫画鬼脸|夸张鬼脸|满脸泥巴|满脸烂泥|破草鞋|乞丐装|破洞|补丁|脏污/],
   ['片尾大字卡', /第\s*[\d一二三四五六七八九十]+\s*集\s*完|本集完|全剧终|片尾完结大字|完结大字卡/],
 ];
+const microPatterns: [string, RegExp][] = [
+  ['冷眸一眯', /冷眸一眯/g],
+  ['眼角轻抽', /眼角(?:微不可察地|克制地|剧烈地|轻轻)?(?:轻抽|微抽)/g],
+  ['眼神瞬间失焦', /眼神(?:瞬间)?失焦|瞳孔(?:明显|彻底)?失焦/g],
+  ['一寸寸缓转头', /一寸寸(?:缓|慢|缓慢)转头/g],
+];
 const range = /(\d+):(\d+(?:\.\d+)?)\s*[-—–~至]\s*(\d+):(\d+(?:\.\d+)?)/;
 export const countChars = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
 
@@ -23,6 +29,7 @@ export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMod
   const issues: ValidationIssue[] = [];
   let speaker = '', silent = 0;
   let actionCount = 0, consecutive = 0, maxConsecutiveDialogueLines = 0;
+  const microCounts = new Map<string, number>();
   const sections: [number,number][] = [], paragraphs: [number,number][] = [];
   let invalidRange = false;
   let window: { duration: number; spoken: boolean } | undefined;
@@ -34,6 +41,23 @@ export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMod
       const match = pattern.exec(line);
       if (match && !/(?:不加|禁止|严禁|无|不得|避免)(?:任何)?$/.test(line.slice(0, match.index))) {
         issues.push({severity:'error', rule, message:'命中禁词 ' + match[0], lineNo:i+1, snippet:line});
+      }
+    }
+    const wm = /本内容由\s*AI\s*辅助生成/i.exec(line);
+    if (wm && !/(?:不加|禁止|严禁|无|不得|避免|不叠加)(?:任何)?[「“]?$/.test(line.slice(0, wm.index))) {
+      issues.push({severity:'warn', rule:'AI_WATERMARK', message:'画面严禁叠加「本内容由AI辅助生成」水印标识', lineNo:i+1, snippet:line});
+    }
+    for (const [label, pat] of microPatterns) {
+      const hits = line.match(pat)?.length ?? 0;
+      if (hits) microCounts.set(label, (microCounts.get(label) ?? 0) + hits);
+    }
+    if (/^(?:\*\*)?【花字/.test(line)) {
+      const backticks = [...line.matchAll(/`([^`]+)`/g)].map(m => m[1]);
+      for (const uiText of backticks) {
+        const uiChars = countChars(uiText);
+        if (uiChars > 22) {
+          issues.push({severity:'warn', rule:'UI_OVERLOAD', message:`全息 UI 正文含 ${uiChars} 汉字（超 22 字大字报上限），建议瘦身为 ≤ 3 个视觉锚点`, lineNo:i+1, snippet:uiText});
+        }
       }
     }
     if (/^△\s*\S/.test(line)) {
@@ -103,6 +127,11 @@ export function validateScript(content: string, spec: ScriptSpec = 90, rhythmMod
   const densityPassed = mode.maxConsecutiveDialogueWarn === null || maxConsecutiveDialogueLines <= mode.maxConsecutiveDialogueWarn;
   if (!densityPassed)
     issues.push({severity:'warn',rule:'ACTION_DENSITY',message:'请在连续台词间穿插 △ 3D 动作或微表情，避免站桩广播剧'});
+  for (const [label, count] of microCounts) {
+    if (count > 1) {
+      issues.push({severity:'warn', rule:'MICRO_REPEAT', message:`高频微表情「${label}」本集重复出现 ${count} 次（新规每集最多 1 次），建议改用 3D 肢体反差动作`});
+    }
+  }
   return {passed:!issues.some(i => i.severity === 'error'), spec, rhythmMode, totalChars, totalDurationSec,
     actionDensity:{actionCount,maxConsecutiveDialogueLines,passed:densityPassed},
     ruleNotes:mode.ruleNotice ? [mode.ruleNotice] : [],

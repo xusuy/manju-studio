@@ -34,6 +34,7 @@ import { api, subscribeAgentRunStream } from '../api/client';
 import {
   cn,
   formatBytes,
+  formatClockTime,
   formatDurationMs,
   formatElapsedClock,
   formatLedgerValue,
@@ -331,6 +332,17 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
           if (ev.type === 'done') {
             setStreaming(false);
             const finalStatus = ev.data.status;
+            const doneAt = new Date().toISOString();
+            setActiveRun((prev) =>
+              prev && prev.runId === runId
+                ? {
+                    ...prev,
+                    status: finalStatus,
+                    endedAt: prev.endedAt || doneAt,
+                    durationMs: ev.data.durationMs ?? prev.durationMs,
+                  }
+                : prev
+            );
             const curEngine =
               latestProgressRef.current?.engineLabel ||
               activeRunRef.current?.engineLabel ||
@@ -503,6 +515,10 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
     if (!streaming && activeRun.durationMs !== undefined) return activeRun.durationMs;
     const started = Date.parse(activeRun.startedAt);
     if (Number.isNaN(started)) return 0;
+    if (!streaming && activeRun.endedAt) {
+      const ended = Date.parse(activeRun.endedAt);
+      if (!Number.isNaN(ended)) return Math.max(0, ended - started);
+    }
     return Math.max(0, nowTs - started);
   }, [activeRun, streaming, nowTs]);
 
@@ -951,10 +967,18 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                       </span>
                     </div>
 
-                    <div className="shrink-0 text-right font-mono text-lg font-semibold tabular-nums text-[#EDD08A]">
-                      {streaming
-                        ? formatElapsedClock(elapsedMs)
-                        : `耗时 ${formatElapsedClock(elapsedMs)}`}
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <div className="text-lg font-semibold text-[#EDD08A]">
+                        {streaming
+                          ? `用时 ${formatElapsedClock(elapsedMs)}`
+                          : `用时 ${formatElapsedClock(elapsedMs)}`}
+                      </div>
+                      {!streaming && activeRun.endedAt && (
+                        <div className="text-[11px] text-zinc-400">
+                          {activeRun.status === 'completed' ? '完成' : '结束'}{' '}
+                          {formatClockTime(activeRun.endedAt)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1080,6 +1104,12 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                     {runs.slice(0, 8).map((r) => {
                       const badge = statusDisplay(r.status);
                       const label = r.engineLabel || defaultEngineLabel(r.taskKind);
+                      const computedDurationMs =
+                        r.durationMs !== undefined
+                          ? r.durationMs
+                          : r.startedAt && r.endedAt
+                          ? Math.max(0, Date.parse(r.endedAt) - Date.parse(r.startedAt))
+                          : undefined;
                       return (
                         <button
                           key={r.runId}
@@ -1110,9 +1140,18 @@ export const StudioDrawer: React.FC<StudioDrawerProps> = ({
                               Step {r.step}
                               {r.mode === 'dry-run' ? ' · 演练' : ''}
                             </span>
-                            <span className="tabular-nums">
-                              {r.durationMs !== undefined ? formatDurationMs(r.durationMs) : '—'} ·{' '}
-                              {formatTimeAgo(r.startedAt)}
+                            <span className="tabular-nums text-[#EDD08A]">
+                              用时 {computedDurationMs !== undefined ? formatDurationMs(computedDurationMs) : '—'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between font-mono text-[11px] text-zinc-400 tabular-nums">
+                            <span>开始 {formatClockTime(r.startedAt)}</span>
+                            <span>
+                              {r.endedAt
+                                ? `${r.status === 'completed' ? '完成' : '结束'} ${formatClockTime(r.endedAt)}`
+                                : r.status === 'running'
+                                ? '运行中…'
+                                : formatTimeAgo(r.startedAt)}
                             </span>
                           </div>
                         </button>

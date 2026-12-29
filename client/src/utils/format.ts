@@ -57,6 +57,25 @@ export function formatTimeAgo(iso?: string): string {
   ).padStart(2, '0')}`;
 }
 
+export function formatClockTime(iso?: string): string {
+  if (!iso) return '—';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const d = new Date(ts);
+  const now = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}:${ss}`;
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${mo}-${day} ${hh}:${mm}:${ss}`;
+}
+
 export function getStepStatusMeta(status: StepStatus): {
   label: string;
   dotClass: string;

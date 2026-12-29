@@ -28,7 +28,7 @@ export function workflowRoutes(runner:Runner) {
   });
   router.post(base,(req,res,next)=>{
     const {projectId,seasonId} = req.params;
-    withProjectLock(projectId,()=>res.json({ok:true,data:createEpisode(projectId,seasonId,req.body.force,req.body.reason)})).catch(next);
+    withProjectLock(projectId,()=>res.json({ok:true,data:createEpisode(projectId,seasonId,req.body.force,req.body.reason,req.body.skipAutoBeat===true)})).catch(next);
   });
   router.get(single,(req,res)=>{
     const {projectId,seasonId,episodeId} = req.params;

@@ -31,7 +31,7 @@ export const SCRIPT_SPECS = {
   90: {
     minSec: 87,
     maxSec: 93,
-    recMinChars: 210,
+    recMinChars: 195,
     recMaxChars: 280,
     hardMaxChars: 295,
     beatLimits: [40, 80, 80, 85] as const,
@@ -73,7 +73,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     maxConsecutiveDialogueWarn: null,
     specs: {
       70: { recMinChars: 155, recMaxChars: 215, hardMaxChars: 230 },
-      90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
+      90: { recMinChars: 195, recMaxChars: 280, hardMaxChars: 295 },
       120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
     },
   },
@@ -86,7 +86,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     maxConsecutiveDialogueWarn: 4,
     specs: {
       70: { recMinChars: 155, recMaxChars: 230, hardMaxChars: 250 },
-      90: { recMinChars: 210, recMaxChars: 300, hardMaxChars: 320 },
+      90: { recMinChars: 195, recMaxChars: 300, hardMaxChars: 320 },
       120: { recMinChars: 310, recMaxChars: 390, hardMaxChars: 410 },
     },
     ruleNotice: '当前启用平台弹性「修罗场连贯流」（90s 快口硬上限 320 字、免单拍字数判错）；若需严格对齐只读规则库 295 字标尺，请留意最终复核。',
@@ -100,7 +100,7 @@ export const RHYTHM_MODE_CONFIG: Record<RhythmMode, RhythmModeConfig> = {
     maxConsecutiveDialogueWarn: null,
     specs: {
       70: { recMinChars: 155, recMaxChars: 215, hardMaxChars: 230 },
-      90: { recMinChars: 210, recMaxChars: 280, hardMaxChars: 295 },
+      90: { recMinChars: 195, recMaxChars: 280, hardMaxChars: 295 },
       120: { recMinChars: 310, recMaxChars: 375, hardMaxChars: 390 },
     },
     ruleNotice: '当前启用平台弹性「高潮接力流」（免单拍字数判错，保留 295/390 全集硬上限与红线扫描）。',
@@ -136,6 +136,7 @@ export const PIPELINE_STAGES: readonly PipelineStageConfig[] = [
     outputTemplate: '{{episodeDir}}/{{episodeId}}_节拍表.md',
     mountTemplates: [
       { pathTemplate: '规则库/02_世界观与四季蓝图.md', label: '世界观与四季蓝图', readOnly: true },
+      { pathTemplate: '规则库/04_喜剧语感与热梗路由.md', label: '喜剧语感与热梗路由', readOnly: true },
       { pathTemplate: '状态库/06_实时状态账本.json', label: '实时状态账本', readOnly: false },
       { pathTemplate: '{{seasonDir}}/07_本季单元点子池与暗线排期.md', label: '本季单元点子池与暗线排期', readOnly: false },
     ],
@@ -172,6 +173,7 @@ export const PIPELINE_STAGES: readonly PipelineStageConfig[] = [
     mountTemplates: [
       { pathTemplate: '规则库/01_合规与审片红线.md', label: '合规与审片红线', readOnly: true },
       { pathTemplate: '规则库/03_弹性卡秒与剧作铁律.md', label: '弹性卡秒与剧作铁律', readOnly: true },
+      { pathTemplate: '规则库/04_喜剧语感与热梗路由.md', label: '喜剧语感与热梗路由', readOnly: true },
       { pathTemplate: '状态库/06_实时状态账本.json', label: '实时状态账本', readOnly: false },
       { pathTemplate: '规则库/08_独立终审质检规范.md', label: '独立终审质检规范', readOnly: true },
       { pathTemplate: '{{episodeDir}}/{{episodeId}}_剧本.md', label: '待审单集剧本', readOnly: false },
