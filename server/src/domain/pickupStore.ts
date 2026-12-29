@@ -156,6 +156,19 @@ function fmtCompactSec(v: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
+function extractSpokenDialogues(audioCue?: string): string[] {
+  if (!audioCue) return [];
+  const cleaned = audioCue
+    .replace(/【(?:音效|BGM|配乐|背景音|画外音效)】[^。\n\r]*/g, ' ')
+    .replace(/音效_[\u4e00-\u9fa5A-Za-z0-9_]+[^。\n\r]*/g, ' ');
+  const quotes: string[] = [];
+  for (const m of cleaned.matchAll(/[「“]([^」”]+)[」”]/g)) {
+    const q = m[1].trim();
+    if (q) quotes.push(q);
+  }
+  return quotes;
+}
+
 function buildSlimPromptMarkdown(params: {
   ep: Episode;
   pickupId: string;
@@ -204,11 +217,12 @@ function buildSlimPromptMarkdown(params: {
 
     const combinedAudioCue = shotObjs.map((s) => `${s.audioCue} ${s.actionPrompt}`).join('\n');
     const isExplicitSilent = /无对白|全场沉默|闭口沉默|仅音效|纯动作/.test(combinedAudioCue);
+    const spokenQuotes = shotObjs.flatMap((s) => extractSpokenDialogues(s.audioCue));
     const filteredAud = parentAudios.filter((a) => {
       const charName = a.fileName.replace(/^音色_|\.\w+$/g, '');
       return combinedAudioCue.includes(a.fileName) || (charName && combinedAudioCue.includes(charName));
     });
-    const hasDialogue = !isExplicitSilent && shotObjs.some((s) => /[「“][^」”]+[」”]/.test(s.audioCue));
+    const hasDialogue = !isExplicitSilent && spokenQuotes.length > 0;
     selectedAudios = hasDialogue ? (filteredAud.length > 0 ? filteredAud : parentAudios) : [];
   }
 
@@ -319,7 +333,7 @@ function buildSlimPromptMarkdown(params: {
       const segS = acc;
       acc += s.durationSec || Math.max(2, Math.round(durationSec / shotObjs.length));
       const segE = idx === shotObjs.length - 1 ? Math.max(segS + 0.5, durationSec) : Math.min(durationSec, acc);
-      const quotes = [...s.audioCue.matchAll(/[「“]([^」”]+)[」”]/g)].map((m) => m[1]);
+      const quotes = extractSpokenDialogues(s.audioCue);
       const body = cleanRefs(s.actionPrompt || '承接上一镜自然推进动作与表情。');
       const hasQ = /[「“][^」”]+[」”]/.test(body);
       const qSuffix =
@@ -334,9 +348,7 @@ function buildSlimPromptMarkdown(params: {
     const cleanedSegment =
       matchedEntries[0]?.body ||
       cleanRefs(primaryShot?.actionPrompt || '承接上一帧画面自然推进本镜核心动作与微表情。');
-    const dialogueQuotes = primaryShot
-      ? [...primaryShot.audioCue.matchAll(/[「“]([^」”]+)[」”]/g)].map((m) => m[1])
-      : [];
+    const dialogueQuotes = primaryShot ? extractSpokenDialogues(primaryShot.audioCue) : [];
     const hasQuoteInBody = /[「“][^」”]+[」”]/.test(cleanedSegment);
     const dialogueSuffix =
       !hasQuoteInBody && dialogueQuotes.length > 0
@@ -345,6 +357,7 @@ function buildSlimPromptMarkdown(params: {
     storyboardDesignBlock = `${primaryShot?.framing ? `${primaryShot.framing}：` : ''}${fixLine}${cleanedSegment}${dialogueSuffix}`;
   }
 
+  const shortFixSummary = instruction.trim().split(/\r?\n/)[0]?.trim().slice(0, 90) || '';
   const shotLabel = shotRangeLabel ? `补镜·任务${taskNo}·${shotRangeLabel}` : `补镜·任务${taskNo}`;
   const promptMarkdown = [
     `### 任务 01｜对应镜号：[${shotLabel}]（局部补镜 · 覆轨区间 ${startSec.toFixed(1)}s—${endSec.toFixed(1)}s）`,
@@ -356,13 +369,13 @@ function buildSlimPromptMarkdown(params: {
     '',
     '```text',
     '【概要】',
-    `${shotRangeLabel ? `${shotRangeLabel} ` : ''}${isMultiShot ? '连续多镜局部补拍修正' : '局部补拍修正镜头'}：${instruction.trim() || shotObjs[0]?.framing || '修正原片局部画面与动作瑕疵并保持前后衔接自然'}。`,
+    `${shotRangeLabel ? `${shotRangeLabel} ` : ''}${isMultiShot ? '连续多镜局部补拍修正' : '局部补拍修正镜头'}：${shortFixSummary || shotObjs[0]?.framing || '修正原片局部画面与动作瑕疵并保持前后衔接自然'}。`,
     '',
     '【参考素材绑定】',
     ...bindLines,
     '',
     '【整体设定】',
-    `3D国漫次世代CG风格，虚幻引擎5电影级布光与写实材质，严格保持与原片一致的光影色调与构图比例。人物服饰与随身饰物严格归属，严禁跨人串挂道具；同框角色交互取物时必须由该角色本人连着肩膀的手臂自然前伸完成，严禁人物静止站立又从画面边缘凭空伸入多余第三只手或画外手臂；表演精致克制、严禁夸张崩坏鬼脸，非真人摄影，非2D赛璐璐手绘。无对白字幕、界面文字与水印，无配乐，${selectedAudios.length > 0 ? '保留自然物理音效与零混响清晰人声' : '仅保留自然物理与环境音效、无多余对白人声'}。${fixLine}`,
+    `3D国漫次世代CG风格，虚幻引擎5电影级布光与写实材质，严格保持与原片一致的光影色调与构图比例。人物服饰与随身饰物严格归属，严禁跨人串挂道具；同框角色交互取物时必须由该角色本人连着肩膀的手臂自然前伸完成，严禁人物静止站立又从画面边缘凭空伸入多余第三只手或画外手臂；同框群演与路人五官脸型、年龄、性别、体型、发型发髻与神态细节各不相同，严禁复制粘贴同一张模板脸或与主角撞脸；表演精致克制、严禁夸张崩坏鬼脸，非真人摄影，非2D赛璐璐手绘。无对白字幕、界面文字与水印，无配乐，${selectedAudios.length > 0 ? '保留自然物理音效与零混响清晰人声' : '仅保留自然物理与环境音效、无多余对白人声'}。`,
     '',
     '【分镜设计】',
     storyboardDesignBlock,
