@@ -1381,6 +1381,7 @@ export const SeriesHomePage: React.FC = () => {
                 <MissionControlPanel
                   projectId={project.projectId}
                   seasonId={selectedSeason?.seasonId ?? ''}
+                  episodes={selectedSeason?.episodes ?? []}
                   snapshot={missionSnapshot}
                   onOpenConfig={() => setAutopilotConfigOpen(true)}
                   onSnapshotChange={(next) => setMissionSnapshot(next)}

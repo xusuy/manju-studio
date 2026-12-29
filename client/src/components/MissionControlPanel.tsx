@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowUpDown,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   Clock,
   History,
+  Layers,
   Loader2,
   Lock,
   Pause,
@@ -23,6 +26,7 @@ import type {
   AutopilotHistoryPage,
   AutopilotSlotKey,
   AutopilotStatus,
+  EpisodeBrief,
   MissionControlSnapshot,
   MissionControlTaskItem,
   MissionControlTaskStatus,
@@ -36,6 +40,7 @@ import { episodeRoute } from '../utils/routes';
 interface MissionControlPanelProps {
   projectId: string;
   seasonId: string;
+  episodes?: EpisodeBrief[];
   snapshot: MissionControlSnapshot | null;
   onOpenConfig: () => void;
   onSnapshotChange?: (next: MissionControlSnapshot) => void;
@@ -156,6 +161,7 @@ function getTaskStatusMeta(status: MissionControlTaskStatus): {
 export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   projectId,
   seasonId,
+  episodes = [],
   snapshot,
   onOpenConfig,
   onSnapshotChange,
@@ -165,7 +171,10 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   const { pushToast } = useToast();
   const reducedMotion = usePrefersReducedMotion();
 
-  const [tab, setTab] = useState<'live' | 'history'>('live');
+  const [tab, setTab] = useState<'live' | 'episodes' | 'history'>('live');
+  const [epFilter, setEpFilter] = useState<'all' | 'active' | 'done'>('all');
+  const [epQuery, setEpQuery] = useState<string>('');
+  const [epNewestFirst, setEpNewestFirst] = useState<boolean>(true);
   const [scrollLocked, setScrollLocked] = useState<boolean>(Boolean(reducedMotion));
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [actionBusy, setActionBusy] = useState<boolean>(false);
@@ -505,6 +514,195 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   }, [activeTasks, queuedTasks, interruptedRuns, recentEvents, recentFallback]);
 
   const liveCount = activeTasks.length + queuedTasks.length;
+
+  // Per-episode pipeline progress view rows
+  const episodeProgressRows = useMemo(() => {
+    const activeByEp = new Map<string, MissionControlTaskItem[]>();
+    for (const t of activeTasks) {
+      const arr = activeByEp.get(t.episodeKey) ?? [];
+      arr.push(t);
+      activeByEp.set(t.episodeKey, arr);
+    }
+    const queuedByEp = new Map<string, MissionControlTaskItem[]>();
+    for (const t of queuedTasks) {
+      const arr = queuedByEp.get(t.episodeKey) ?? [];
+      arr.push(t);
+      queuedByEp.set(t.episodeKey, arr);
+    }
+    const autoEpByKey = new Map<string, AutopilotEpisodeState>();
+    for (const e of autopilot?.episodes ?? []) {
+      autoEpByKey.set(e.episodeKey, e);
+    }
+
+    type StagePillState = 'done' | 'running' | 'warn' | 'pending';
+    const q = epQuery.trim().toLowerCase();
+
+    const rows = episodes.map((ep) => {
+      const s = ep.stepStatuses;
+      const epActive = activeByEp.get(ep.episodeKey) ?? [];
+      const epQueued = queuedByEp.get(ep.episodeKey) ?? [];
+      const autoEp = autoEpByKey.get(ep.episodeKey);
+
+      const hasRunning = (pred: (t: MissionControlTaskItem) => boolean) => epActive.some(pred);
+      const beatRunning = hasRunning((t) => t.targetNodeId === 'beat');
+      const scriptRunning = hasRunning((t) => t.targetNodeId === 'script-qa');
+      const sbRunning = hasRunning((t) => t.targetNodeId.startsWith('shot:'));
+      const promptRunning = hasRunning((t) => t.targetNodeId.startsWith('prompt:'));
+      const videoRunning = hasRunning((t) => t.taskCategory === 'video');
+      const postRunning = hasRunning((t) => t.taskCategory === 'postEdit');
+      const ledgerRunning = hasRunning((t) => t.taskCategory === 'ledger');
+
+      const beatDone = s[0] === 'completed';
+      const scriptDone = s[1] === 'completed' && s[2] === 'completed';
+      const sbDone = s[3] === 'completed' && ep.storyboardAssetReady !== false;
+      const promptDone = s[4] === 'completed';
+      const videoTotal = ep.videoTotalCount ?? 0;
+      const videoReady = ep.videoReadyCount ?? 0;
+      const videoDone = videoTotal > 0 ? videoReady >= videoTotal : ep.hasVideoClip;
+      const postDone = Boolean(ep.postEditReady);
+      const ledgerDone = s[5] === 'completed';
+
+      const allDone = beatDone && scriptDone && sbDone && promptDone && videoDone && postDone && ledgerDone;
+
+      const stageState = (
+        running: boolean,
+        done: boolean,
+        warn: boolean
+      ): StagePillState => (running ? 'running' : done ? 'done' : warn ? 'warn' : 'pending');
+
+      const stages: Array<{
+        key: string;
+        label: string;
+        state: StagePillState;
+        targetNodeId: string;
+      }> = [
+        {
+          key: 'beat',
+          label: '节拍',
+          state: stageState(beatRunning, beatDone, s[0] === 'waiting_gate'),
+          targetNodeId: 'beat',
+        },
+        {
+          key: 'script',
+          label: '剧本',
+          state: stageState(scriptRunning, scriptDone, s[2] === 'blocked_circuit' || s[1] === 'in_progress' || s[2] === 'in_progress'),
+          targetNodeId: 'script-qa',
+        },
+        {
+          key: 'sb',
+          label: s[3] === 'completed' && ep.storyboardAssetReady === false ? '补图' : '分镜',
+          state: stageState(sbRunning, sbDone, s[3] === 'completed' && ep.storyboardAssetReady === false),
+          targetNodeId: 'shot:__empty__',
+        },
+        {
+          key: 'prompt',
+          label: '提示词',
+          state: stageState(promptRunning, promptDone, s[4] === 'in_progress'),
+          targetNodeId: 'prompt:__empty__',
+        },
+        {
+          key: 'video',
+          label: videoTotal > 0 ? `生片 ${videoReady}/${videoTotal}` : '生片',
+          state: stageState(videoRunning, videoDone, videoReady > 0 && videoReady < videoTotal),
+          targetNodeId: videoTotal > 0 ? 'video:01' : 'prompt:__empty__',
+        },
+        {
+          key: 'post',
+          label: '剪映',
+          state: stageState(postRunning, postDone, videoDone && !postDone),
+          targetNodeId: 'archive',
+        },
+        {
+          key: 'ledger',
+          label: '账本',
+          state: stageState(ledgerRunning, ledgerDone, scriptDone && !ledgerDone),
+          targetNodeId: 'archive',
+        },
+      ];
+
+      // Determine headline status & default jump node
+      let statusTone: 'running' | 'paused' | 'done' | 'idle' = 'idle';
+      let statusText = '';
+      let defaultNodeId = 'beat';
+      if (epActive.length > 0) {
+        statusTone = 'running';
+        const first = epActive[0];
+        const pct = first.percent != null ? ` ${Math.round(first.percent)}%` : '';
+        statusText =
+          epActive.length > 1
+            ? `${first.taskLabel} 等 ${epActive.length} 项并发中`
+            : `${first.taskLabel}${pct}`;
+        defaultNodeId = first.targetNodeId;
+      } else if (autoEp && (autoEp.status === 'paused_error' || autoEp.status === 'paused_budget')) {
+        statusTone = 'paused';
+        statusText =
+          autoEp.status === 'paused_budget'
+            ? '预算上限暂停'
+            : autoEp.lastError || '执行异常暂停';
+        defaultNodeId = epQueued[0]?.targetNodeId ?? 'archive';
+      } else if (allDone) {
+        statusTone = 'done';
+        statusText = '全链路已成片';
+        defaultNodeId = 'archive';
+      } else if (!beatDone) {
+        statusText = s[0] === 'waiting_gate' ? '待拍板节拍' : '待策划节拍';
+        defaultNodeId = 'beat';
+      } else if (!scriptDone) {
+        statusText = s[2] === 'blocked_circuit' ? '质检熔断待处理' : s[1] === 'completed' ? '待独立质检' : '待撰写剧本';
+        defaultNodeId = 'script-qa';
+      } else if (!sbDone) {
+        statusText = s[3] === 'completed' ? '待补齐缺失资产图' : '待拆解 3D 分镜';
+        defaultNodeId = 'shot:__empty__';
+      } else if (!promptDone) {
+        statusText = '待编译视频提示词';
+        defaultNodeId = 'prompt:__empty__';
+      } else if (!videoDone) {
+        statusText =
+          videoTotal > 0 ? `待生片（已出 ${videoReady}/${videoTotal}）` : '待生成视频底片';
+        defaultNodeId = 'video:01';
+      } else if (!postDone) {
+        statusText = '底片已齐 · 待预装剪映';
+        defaultNodeId = 'archive';
+      } else {
+        statusText = '待回写定稿账本';
+        defaultNodeId = 'archive';
+      }
+
+      return {
+        ep,
+        autoEp,
+        stages,
+        allDone,
+        isRunning: epActive.length > 0,
+        statusTone,
+        statusText,
+        defaultNodeId,
+      };
+    });
+
+    const filtered = rows.filter((r) => {
+      if (epFilter === 'active' && r.allDone) return false;
+      if (epFilter === 'done' && !r.allDone) return false;
+      if (!q) return true;
+      const num = String(r.ep.episodeNumber);
+      const padNum = pad2(r.ep.episodeNumber);
+      return (
+        num.includes(q) ||
+        padNum.includes(q) ||
+        `第${num}集`.includes(q) ||
+        `第${padNum}集`.includes(q) ||
+        r.ep.title.toLowerCase().includes(q) ||
+        r.statusText.toLowerCase().includes(q)
+      );
+    });
+
+    filtered.sort((a, b) =>
+      epNewestFirst
+        ? b.ep.episodeNumber - a.ep.episodeNumber
+        : a.ep.episodeNumber - b.ep.episodeNumber
+    );
+    return filtered;
+  }, [episodes, activeTasks, queuedTasks, autopilot?.episodes, epFilter, epQuery, epNewestFirst]);
   const budgetCapCents =
     autopilot?.config?.maxBatchCredits != null
       ? autopilot.config.maxBatchCredits * 100
@@ -811,6 +1009,24 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setTab('episodes')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
+                tab === 'episodes'
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              <Layers className="h-3 w-3" />
+              <span>分集进度</span>
+              {episodes.length > 0 && (
+                <span className="rounded-full bg-white/[0.08] px-1.5 font-mono text-[10px] tabular-nums text-zinc-300">
+                  {episodes.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('history')}
               className={cn(
                 'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition',
@@ -1016,6 +1232,198 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 </>
               )}
             </div>
+          </div>
+        </div>
+      ) : tab === 'episodes' ? (
+        /* Per-Episode Pipeline Progress Matrix */
+        <div className="flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-black/25 px-4 py-2 sm:px-5">
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  ['all', `全部 ${episodes.length}`],
+                  ['active', '进行中'],
+                  ['done', '已成片'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setEpFilter(val)}
+                  className={cn(
+                    'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition',
+                    epFilter === val
+                      ? 'border-[#E2B354]/50 bg-[#E2B354]/15 text-[#FFF0C2]'
+                      : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setEpNewestFirst((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11px] text-zinc-300 transition hover:border-white/20 hover:text-white"
+              >
+                <ArrowUpDown className="h-3 w-3" />
+                {epNewestFirst ? '最新在前' : '集号正序'}
+              </button>
+            </div>
+
+            <div className="relative w-full max-w-[240px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={epQuery}
+                onChange={(e) => setEpQuery(e.target.value)}
+                placeholder="检索集号、标题或进度…"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#06070B] py-1 pl-8 pr-2.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-[#E2B354]/55"
+              />
+            </div>
+          </div>
+
+          <div className="h-[200px] space-y-1.5 overflow-y-auto px-3 py-2.5 scrollbar-thin sm:px-4">
+            {episodeProgressRows.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                当前筛选条件下暂无剧集
+              </div>
+            ) : (
+              episodeProgressRows.map((row) => {
+                const { ep, autoEp, stages, isRunning: epIsRunning, statusTone, statusText, defaultNodeId } = row;
+                const cleanTitle =
+                  ep.title && ep.title !== ep.episodeId && ep.title !== `第 ${pad2(ep.episodeNumber)} 集`
+                    ? ep.title
+                    : '未命名剧集';
+                const goEpNode = (nodeId: string) => {
+                  const base = episodeRoute(projectId, seasonId, ep.episodeId);
+                  navigate(`${base}?node=${encodeURIComponent(nodeId)}`);
+                };
+
+                return (
+                  <div
+                    key={ep.episodeKey}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => goEpNode(defaultNodeId)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        goEpNode(defaultNodeId);
+                      }
+                    }}
+                    className={cn(
+                      'group relative flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-left transition duration-150 lg:flex-nowrap',
+                      epIsRunning
+                        ? 'border-[#38BDF8]/35 bg-gradient-to-r from-[#38BDF8]/[0.09] via-[#0E131F]/80 to-transparent hover:border-[#E2B354]/55'
+                        : statusTone === 'paused'
+                        ? 'border-rose-400/25 bg-rose-500/[0.05] hover:border-rose-400/45'
+                        : 'border-white/[0.06] bg-white/[0.02] hover:border-[#E2B354]/40 hover:bg-white/[0.05]'
+                    )}
+                  >
+                    {/* Episode Badge + Title */}
+                    <div className="flex min-w-0 items-center gap-2 lg:w-[210px] lg:shrink-0">
+                      <span
+                        className={cn(
+                          'shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                          epIsRunning
+                            ? 'bg-[#38BDF8]/20 text-[#BAE6FD]'
+                            : row.allDone
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-white/[0.07] text-zinc-200'
+                        )}
+                      >
+                        第 {pad2(ep.episodeNumber)} 集
+                      </span>
+                      <span className="truncate text-xs font-medium text-zinc-100 group-hover:text-white" title={cleanTitle}>
+                        {cleanTitle}
+                      </span>
+                    </div>
+
+                    {/* 7-Node Interactive Pipeline Track */}
+                    <div className="flex flex-wrap items-center gap-1 lg:flex-1">
+                      {stages.map((st, idx) => (
+                        <React.Fragment key={st.key}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              goEpNode(st.targetNodeId);
+                            }}
+                            title={`直达第 ${pad2(ep.episodeNumber)} 集 · ${st.label}`}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition hover:brightness-125',
+                              st.state === 'running'
+                                ? 'border-[#38BDF8]/55 bg-[#38BDF8]/18 text-[#BAE6FD]'
+                                : st.state === 'done'
+                                ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+                                : st.state === 'warn'
+                                ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
+                                : 'border-white/[0.07] bg-white/[0.02] text-zinc-500'
+                            )}
+                          >
+                            {st.state === 'running' ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin text-[#38BDF8]" />
+                            ) : st.state === 'done' ? (
+                              <Check className="h-2.5 w-2.5 text-emerald-400" />
+                            ) : (
+                              <span
+                                className={cn(
+                                  'h-1.5 w-1.5 rounded-full',
+                                  st.state === 'warn' ? 'bg-amber-400' : 'bg-zinc-600'
+                                )}
+                              />
+                            )}
+                            <span className="font-mono text-[11px] tabular-nums">{st.label}</span>
+                          </button>
+                          {idx < stages.length - 1 && (
+                            <span className="hidden text-[10px] text-zinc-700 xl:inline">›</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </div>
+
+                    {/* Current Bottleneck / Active Status + Quick Action */}
+                    <div className="flex shrink-0 items-center justify-end gap-2 lg:w-[215px]">
+                      {statusTone === 'running' ? (
+                        <span className="inline-flex max-w-[175px] items-center gap-1.5 truncate text-[11px] font-medium text-[#7DD3FC]">
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                          <span className="truncate">{statusText}</span>
+                        </span>
+                      ) : statusTone === 'paused' && autoEp ? (
+                        <>
+                          <span className="max-w-[115px] truncate text-[11px] text-rose-300" title={statusText}>
+                            {statusText}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRetryEpisode(autoEp);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25"
+                          >
+                            <RotateCcw className="h-2.5 w-2.5" />
+                            重试
+                          </button>
+                        </>
+                      ) : statusTone === 'done' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {statusText}
+                        </span>
+                      ) : (
+                        <span className="max-w-[175px] truncate text-[11px] text-zinc-400" title={statusText}>
+                          {statusText}
+                        </span>
+                      )}
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       ) : (

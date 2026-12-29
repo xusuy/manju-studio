@@ -392,6 +392,10 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
         completedSteps:stageDone.filter(Boolean).length,
         currentStep:detail.steps.slice(0,6).find(s=>s.status!=='completed')?.step ?? 6,stepStatuses:detail.steps.map(s=>s.status),
         hasVideoClip:!!videoClips.length,
+        videoReadyCount:postEdit.mainVideoReadyCount,
+        videoTotalCount:postEdit.mainVideoTotalCount,
+        postEditReady:postEdit.draftReady,
+        storyboardAssetReady:detail.steps[3].assetReadiness==='ready',
         totalCredits:videoMetrics.totalCredits,
         totalDurationSec:videoMetrics.totalDurationSec});
     }

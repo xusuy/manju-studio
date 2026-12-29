@@ -125,6 +125,10 @@ export interface EpisodeBrief {
   currentStep: StepNumber;
   stepStatuses: StepStatus[];
   hasVideoClip: boolean;
+  videoReadyCount?: number;
+  videoTotalCount?: number;
+  postEditReady?: boolean;
+  storyboardAssetReady?: boolean;
   totalCredits?: number;
   totalDurationSec?: number;
   rhythmMode: RhythmMode;
