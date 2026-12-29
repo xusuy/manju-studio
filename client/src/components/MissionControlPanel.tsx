@@ -105,6 +105,18 @@ function formatEpisodeDuration(ms: number): string {
   return mins > 0 ? `${hours}小时${mins}分` : `${hours}小时`;
 }
 
+function splitChronometerParts(ms: number): { hh: string | null; mm: string; ss: string } {
+  const safeSec = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
+  const hours = Math.floor(safeSec / 3600);
+  const mins = Math.floor((safeSec % 3600) / 60);
+  const secs = safeSec % 60;
+  return {
+    hh: hours > 0 ? String(hours).padStart(2, '0') : null,
+    mm: String(mins).padStart(2, '0'),
+    ss: String(secs).padStart(2, '0'),
+  };
+}
+
 function getPipelineStatusMeta(status?: AutopilotStatus): {
   label: string;
   dotClass: string;
@@ -770,12 +782,50 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         defaultNodeId = 'archive';
       }
 
+      const doneCount = stages.filter((st) => st.state === 'done').length;
+      const activePctAvg =
+        epActive.length > 0
+          ? epActive.reduce((sum, t) => sum + (t.percent ?? 28), 0) / epActive.length / 100
+          : 0;
+      const overallPercent = allDone
+        ? 100
+        : Math.min(98, Math.max(6, Math.round(((doneCount + activePctAvg) / stages.length) * 100)));
+      const primaryActiveDetail = epActive[0]?.detail;
+      const stagePercentMap = new Map<string, number>();
+      for (const t of epActive) {
+        if (t.percent == null) continue;
+        const pVal = Math.round(t.percent);
+        const key =
+          t.targetNodeId === 'beat'
+            ? 'beat'
+            : t.targetNodeId === 'script-qa'
+            ? 'script'
+            : t.targetNodeId.startsWith('shot:')
+            ? 'sb'
+            : t.targetNodeId.startsWith('prompt:')
+            ? 'prompt'
+            : t.taskCategory === 'video'
+            ? 'video'
+            : t.taskCategory === 'postEdit'
+            ? 'post'
+            : t.taskCategory === 'ledger'
+            ? 'ledger'
+            : '';
+        if (key && (!stagePercentMap.has(key) || pVal > stagePercentMap.get(key)!)) {
+          stagePercentMap.set(key, pVal);
+        }
+      }
+
       return {
         ep,
         autoEp,
         stages,
         allDone,
         isRunning: epActive.length > 0,
+        activeCount: epActive.length,
+        overallPercent,
+        primaryActiveDetail,
+        stagePercentMap,
         statusTone,
         statusText,
         defaultNodeId,
@@ -994,13 +1044,33 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </>
           ) : (
             <>
-              <span className={isTaskRunning ? 'text-[#BAE6FD]' : 'text-zinc-500'}>
-                {isInterrupted
-                  ? '—'
-                  : elapsed != null && elapsed > 0
-                  ? formatDurationMs(elapsed)
-                  : '—'}
-              </span>
+              {isTaskRunning && elapsed != null && elapsed > 0 ? (() => {
+                const clock = splitChronometerParts(elapsed);
+                return (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#38BDF8]/45 bg-[#040A14]/95 px-2 py-0.5 shadow-[inset_0_1px_3px_rgba(0,0,0,0.85),0_0_14px_-6px_rgba(56,189,248,0.75)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] shadow-[0_0_6px_#38BDF8]" />
+                    <span className="font-mono text-[11px] font-semibold tracking-[0.06em] tabular-nums text-[#F0F9FF]">
+                      {clock.hh !== null && (
+                        <>
+                          <span>{clock.hh}</span>
+                          <span className="telemetry-colon-blink mx-[0.5px] text-[#38BDF8]">:</span>
+                        </>
+                      )}
+                      <span>{clock.mm}</span>
+                      <span className="telemetry-colon-blink mx-[0.5px] text-[#38BDF8]">:</span>
+                      <span className="text-[#7DD3FC]">{clock.ss}</span>
+                    </span>
+                  </span>
+                );
+              })() : (
+                <span className="text-zinc-500">
+                  {isInterrupted
+                    ? '—'
+                    : elapsed != null && elapsed > 0
+                    ? formatDurationMs(elapsed)
+                    : '—'}
+                </span>
+              )}
               <ArrowUpRight className="h-3.5 w-3.5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
             </>
           )}
@@ -1392,7 +1462,18 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               </div>
             ) : (
               episodeProgressRows.map((row) => {
-                const { ep, autoEp, stages, isRunning: epIsRunning, statusTone, statusText, defaultNodeId } = row;
+                const {
+                  ep,
+                  autoEp,
+                  stages,
+                  isRunning: epIsRunning,
+                  overallPercent,
+                  primaryActiveDetail,
+                  stagePercentMap,
+                  statusTone,
+                  statusText,
+                  defaultNodeId,
+                } = row;
                 const cleanTitle =
                   ep.title && ep.title !== ep.episodeId && ep.title !== `第 ${pad2(ep.episodeNumber)} 集`
                     ? ep.title
@@ -1415,134 +1496,225 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                       }
                     }}
                     className={cn(
-                      'group relative flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 text-left transition duration-150 lg:flex-nowrap',
+                      'group relative overflow-hidden rounded-xl border px-3.5 py-2.5 text-left transition duration-200',
                       epIsRunning
-                        ? 'border-[#38BDF8]/35 bg-gradient-to-r from-[#38BDF8]/[0.09] via-[#0E131F]/80 to-transparent hover:border-[#E2B354]/55'
+                        ? 'border-[#38BDF8]/45 bg-gradient-to-r from-[#0B1A2D]/95 via-[#0B111E]/92 to-[#090B11]/90 shadow-[0_10px_28px_-14px_rgba(56,189,248,0.6),inset_0_1px_0_rgba(125,211,252,0.14)] hover:border-[#38BDF8]/70'
                         : statusTone === 'paused'
-                        ? 'border-rose-400/25 bg-rose-500/[0.05] hover:border-rose-400/45'
-                        : 'border-white/[0.06] bg-white/[0.02] hover:border-[#E2B354]/40 hover:bg-white/[0.05]'
+                        ? 'border-rose-400/30 bg-gradient-to-r from-rose-500/[0.08] via-[#120B10]/85 to-transparent hover:border-rose-400/50'
+                        : 'border-white/[0.06] bg-white/[0.02] hover:border-[#E2B354]/40 hover:bg-white/[0.045]'
                     )}
                   >
-                    {/* Episode Badge + Title */}
-                    <div className="flex min-w-0 items-center gap-2 lg:w-[210px] lg:shrink-0">
+                    {/* Left Vertical Live Telemetry Rail */}
+                    {epIsRunning && (
                       <span
-                        className={cn(
-                          'shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
-                          epIsRunning
-                            ? 'bg-[#38BDF8]/20 text-[#BAE6FD]'
-                            : row.allDone
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-white/[0.07] text-zinc-200'
-                        )}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-[#38BDF8] via-[#7DD3FC] to-[#E2B354] shadow-[0_0_12px_rgba(56,189,248,0.9)]"
+                      />
+                    )}
+
+                    {/* Bottom Live Progress Beam */}
+                    {epIsRunning && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.05]"
                       >
-                        第 {pad2(ep.episodeNumber)} 集
-                      </span>
-                      <span className="truncate text-xs font-medium text-zinc-100 group-hover:text-white" title={cleanTitle}>
-                        {cleanTitle}
-                      </span>
-                    </div>
-
-                    {/* 7-Node Interactive Pipeline Track */}
-                    <div className="flex flex-wrap items-center gap-1 lg:flex-1">
-                      {stages.map((st, idx) => (
-                        <React.Fragment key={st.key}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              goEpNode(st.targetNodeId);
-                            }}
-                            title={`直达第 ${pad2(ep.episodeNumber)} 集 · ${st.label}`}
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition hover:brightness-125',
-                              st.state === 'running'
-                                ? 'border-[#38BDF8]/55 bg-[#38BDF8]/18 text-[#BAE6FD]'
-                                : st.state === 'done'
-                                ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
-                                : st.state === 'warn'
-                                ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
-                                : 'border-white/[0.07] bg-white/[0.02] text-zinc-500'
-                            )}
-                          >
-                            {st.state === 'running' ? (
-                              <Loader2 className="h-2.5 w-2.5 animate-spin text-[#38BDF8]" />
-                            ) : st.state === 'done' ? (
-                              <Check className="h-2.5 w-2.5 text-emerald-400" />
-                            ) : (
-                              <span
-                                className={cn(
-                                  'h-1.5 w-1.5 rounded-full',
-                                  st.state === 'warn' ? 'bg-amber-400' : 'bg-zinc-600'
-                                )}
-                              />
-                            )}
-                            <span className="font-mono text-[11px] tabular-nums">{st.label}</span>
-                          </button>
-                          {idx < stages.length - 1 && (
-                            <span className="hidden text-[10px] text-zinc-700 xl:inline">›</span>
+                        <div
+                          className="relative h-full overflow-hidden bg-gradient-to-r from-[#38BDF8] via-[#7DD3FC] to-[#E2B354] transition-all duration-700"
+                          style={{ width: `${overallPercent}%` }}
+                        >
+                          {!reducedMotion && (
+                            <span className="telemetry-beam-shimmer absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/75 to-transparent" />
                           )}
-                        </React.Fragment>
-                      ))}
-                    </div>
+                        </div>
+                      </div>
+                    )}
 
-                    {/* Episode Elapsed Duration + Current Status + Quick Action */}
-                    <div className="flex shrink-0 items-center justify-end gap-2.5 lg:w-[295px]">
-                      {(() => {
-                        const dur = episodeDurationMap.get(ep.episodeKey);
-                        const durText = dur ? formatEpisodeDuration(dur.activeMs) : '—';
-                        const durTip = dur
-                          ? `本集实际生产耗时 ${formatEpisodeDuration(dur.activeMs)}（并发已去重）· 累计任务工时 ${formatEpisodeDuration(dur.totalTaskMs)} · 共 ${dur.runCount} 次任务`
-                          : '暂无有效执行耗时记录';
-                        return (
-                          <span
-                            title={durTip}
-                            className={cn(
-                              'inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] tabular-nums',
-                              epIsRunning
-                                ? 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#BAE6FD]'
-                                : 'border-white/[0.07] bg-black/30 text-zinc-300'
-                            )}
-                          >
-                            <Clock className={cn('h-3 w-3 shrink-0', epIsRunning ? 'text-[#38BDF8]' : 'text-zinc-500')} />
-                            <span>{durText}</span>
-                          </span>
-                        );
-                      })()}
-
-                      {statusTone === 'running' ? (
-                        <span className="inline-flex max-w-[140px] items-center gap-1 truncate text-[11px] font-medium text-[#7DD3FC]">
-                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                          <span className="truncate">{statusText}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap">
+                      {/* Episode Badge + Title */}
+                      <div className="flex min-w-0 items-center gap-2 lg:w-[218px] lg:shrink-0">
+                        <span
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                            epIsRunning
+                              ? 'border-[#38BDF8]/45 bg-[#38BDF8]/18 text-[#E0F2FE] shadow-[0_0_14px_-6px_rgba(56,189,248,0.85)]'
+                              : row.allDone
+                              ? 'border-emerald-400/20 bg-emerald-500/12 text-emerald-300'
+                              : 'border-white/[0.08] bg-white/[0.06] text-zinc-200'
+                          )}
+                        >
+                          {epIsRunning && (
+                            <span className="relative flex h-2 w-2 shrink-0">
+                              {!reducedMotion && (
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#38BDF8] opacity-75" />
+                              )}
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#7DD3FC] shadow-[0_0_6px_#38BDF8]" />
+                            </span>
+                          )}
+                          <span>第 {pad2(ep.episodeNumber)} 集</span>
                         </span>
-                      ) : statusTone === 'paused' && autoEp ? (
-                        <>
-                          <span className="max-w-[95px] truncate text-[11px] text-rose-300" title={statusText}>
+                        <span
+                          className={cn(
+                            'truncate text-xs font-medium',
+                            epIsRunning
+                              ? 'text-white'
+                              : 'text-zinc-200 group-hover:text-white'
+                          )}
+                          title={cleanTitle}
+                        >
+                          {cleanTitle}
+                        </span>
+                      </div>
+
+                      {/* 7-Node Interactive Pipeline Track */}
+                      <div className="flex flex-wrap items-center gap-1 lg:flex-1">
+                        {stages.map((st, idx) => {
+                          const stagePct = st.state === 'running' ? stagePercentMap.get(st.key) : undefined;
+                          const nextStage = stages[idx + 1];
+                          const connectorDone = st.state === 'done' && nextStage?.state === 'done';
+                          const connectorIntoLive =
+                            (st.state === 'done' && nextStage?.state === 'running') ||
+                            st.state === 'running';
+                          return (
+                            <React.Fragment key={st.key}>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  goEpNode(st.targetNodeId);
+                                }}
+                                title={`直达第 ${pad2(ep.episodeNumber)} 集 · ${st.label}${stagePct != null ? `（${stagePct}%）` : ''}`}
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition hover:brightness-125',
+                                  st.state === 'running'
+                                    ? 'border-[#38BDF8]/75 bg-gradient-to-r from-[#38BDF8]/28 via-[#0EA5E9]/22 to-[#38BDF8]/15 text-white shadow-[0_0_16px_-4px_rgba(56,189,248,0.85)] ring-1 ring-[#38BDF8]/30'
+                                    : st.state === 'done'
+                                    ? 'border-emerald-400/25 bg-emerald-500/[0.1] text-emerald-300/95'
+                                    : st.state === 'warn'
+                                    ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
+                                    : 'border-white/[0.07] bg-white/[0.02] text-zinc-500'
+                                )}
+                              >
+                                {st.state === 'running' ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin text-[#7DD3FC]" />
+                                ) : st.state === 'done' ? (
+                                  <Check className="h-2.5 w-2.5 text-emerald-400" />
+                                ) : (
+                                  <span
+                                    className={cn(
+                                      'h-1.5 w-1.5 rounded-full',
+                                      st.state === 'warn' ? 'bg-amber-400' : 'bg-zinc-600'
+                                    )}
+                                  />
+                                )}
+                                <span className="font-mono text-[11px] tabular-nums">{st.label}</span>
+                                {stagePct != null && (
+                                  <span className="rounded bg-[#38BDF8]/25 px-1 font-mono text-[10px] font-semibold tabular-nums text-[#E0F2FE]">
+                                    {stagePct}%
+                                  </span>
+                                )}
+                              </button>
+                              {idx < stages.length - 1 && (
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    'hidden h-[1.5px] w-2 rounded-full xl:inline-block',
+                                    connectorIntoLive
+                                      ? 'bg-gradient-to-r from-emerald-400/60 to-[#38BDF8]/90 shadow-[0_0_6px_rgba(56,189,248,0.65)]'
+                                      : connectorDone
+                                      ? 'bg-emerald-400/40'
+                                      : 'bg-white/[0.09]'
+                                  )}
+                                />
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+
+                      {/* Episode Live Chronometer + Current Status + Quick Action */}
+                      <div className="flex shrink-0 items-center justify-end gap-2.5 lg:w-[320px]">
+                        {(() => {
+                          const dur = episodeDurationMap.get(ep.episodeKey);
+                          const activeMs = dur?.activeMs ?? 0;
+                          const durTip = dur
+                            ? `本集实际生产耗时 ${formatEpisodeDuration(dur.activeMs)}（并发已去重）· 累计任务工时 ${formatEpisodeDuration(dur.totalTaskMs)} · 共 ${dur.runCount} 次任务`
+                            : '暂无有效执行耗时记录';
+                          if (epIsRunning) {
+                            const clock = splitChronometerParts(activeMs);
+                            return (
+                              <span
+                                title={durTip}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#38BDF8]/50 bg-[#040A14]/95 px-2.5 py-1 shadow-[inset_0_1px_4px_rgba(0,0,0,0.85),0_0_18px_-6px_rgba(56,189,248,0.75)]"
+                              >
+                                <span className="relative flex h-2 w-2 shrink-0">
+                                  {!reducedMotion && (
+                                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#38BDF8] opacity-75" />
+                                  )}
+                                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8]" />
+                                </span>
+                                <span className="font-mono text-[12px] font-semibold tracking-[0.06em] tabular-nums text-[#F0F9FF] drop-shadow-[0_0_6px_rgba(56,189,248,0.45)]">
+                                  {clock.hh !== null && (
+                                    <>
+                                      <span>{clock.hh}</span>
+                                      <span className="telemetry-colon-blink mx-[1px] text-[#38BDF8]">:</span>
+                                    </>
+                                  )}
+                                  <span>{clock.mm}</span>
+                                  <span className="telemetry-colon-blink mx-[1px] text-[#38BDF8]">:</span>
+                                  <span className="text-[#7DD3FC]">{clock.ss}</span>
+                                </span>
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              title={durTip}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.07] bg-black/35 px-2 py-0.5 font-mono text-[11px] tabular-nums text-zinc-300"
+                            >
+                              <Clock className="h-3 w-3 shrink-0 text-zinc-500" />
+                              <span>{dur ? formatEpisodeDuration(dur.activeMs) : '—'}</span>
+                            </span>
+                          );
+                        })()}
+
+                        {statusTone === 'running' ? (
+                          <span
+                            title={primaryActiveDetail || statusText}
+                            className="inline-flex max-w-[150px] items-center gap-1.5 rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/[0.12] px-2.5 py-0.5 text-[11px] font-medium text-[#BAE6FD] shadow-[0_0_14px_-6px_rgba(56,189,248,0.7)]"
+                          >
+                            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#7DD3FC]" />
+                            <span className="truncate">{statusText}</span>
+                          </span>
+                        ) : statusTone === 'paused' && autoEp ? (
+                          <>
+                            <span className="max-w-[95px] truncate text-[11px] text-rose-300" title={statusText}>
+                              {statusText}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleRetryEpisode(autoEp);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25"
+                            >
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              重试
+                            </button>
+                          </>
+                        ) : statusTone === 'done' ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
                             {statusText}
                           </span>
-                          <button
-                            type="button"
-                            disabled={actionBusy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleRetryEpisode(autoEp);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/25"
-                          >
-                            <RotateCcw className="h-2.5 w-2.5" />
-                            重试
-                          </button>
-                        </>
-                      ) : statusTone === 'done' ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          {statusText}
-                        </span>
-                      ) : (
-                        <span className="max-w-[140px] truncate text-[11px] text-zinc-400" title={statusText}>
-                          {statusText}
-                        </span>
-                      )}
-                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+                        ) : (
+                          <span className="max-w-[140px] truncate text-[11px] text-zinc-400" title={statusText}>
+                            {statusText}
+                          </span>
+                        )}
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#F6DFA2]" />
+                      </div>
                     </div>
                   </div>
                 );

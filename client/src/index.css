@@ -946,3 +946,38 @@ body {
 .cinema-drawer-in {
   animation: cinemaDrawerSlideIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+@keyframes telemetryBeamSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.telemetry-beam-shimmer {
+  animation: telemetryBeamSlide 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes telemetryColonPulse {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0.28;
+  }
+}
+
+.telemetry-colon-blink {
+  animation: telemetryColonPulse 1s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .telemetry-beam-shimmer,
+  .telemetry-colon-blink {
+    animation: none;
+  }
+}
