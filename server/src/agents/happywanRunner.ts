@@ -410,16 +410,28 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
   saveHappywanJob(record,job.result);
   const code = await invoke(ep,job,'run',['--seed',String(seed),'--output-dir',dir,'--overwrite'],line=>{
     const id = line.match(/\btask_id\s*=\s*([\w.-]+)/)?.[1];
-    const status = line.match(/\bstatus\s*=\s*([\w-]+)/)?.[1];
+    const status = line.match(/\bstatus\s*=\s*([\w-]+)/)?.[1]?.toLowerCase();
     if (id) {
       record.remoteTaskId=id;
       saveHappywanJob(record,job.result);
       saveRun(record);
-      progress('task_id = '+id);
+      progress('已接入云端渲染队列（任务号 ' + id + '）');
     }
-    if (line.includes('[SUBMIT]')) progress('[SUBMIT] 提交视频任务');
-    if (status) progress('status='+status);
-    if (line.includes('已下载')) progress('已下载');
+    if (line.includes('[SUBMIT]')) progress('正在提交视频生成请求…');
+    if (status) {
+      const zhStatus =
+        status === 'queued'
+          ? '云端排队等待算力中…'
+          : status === 'running' || status === 'processing'
+          ? '云端正在渲染视频画面…'
+          : status === 'succeeded'
+          ? '云端渲染完成，正在下载成片…'
+          : status === 'failed' || status === 'cancelled'
+          ? '云端任务异常，正在读取原因…'
+          : '云端处理中…';
+      progress(zhStatus);
+    }
+    if (line.includes('已下载')) progress('成片已下载，正在归档版本…');
   },signal);
   record.exitCode=code ?? undefined;
   if (!signal.aborted && code===0) {
@@ -483,7 +495,9 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
       }
       progress(remote.estimatedRemainingSec
         ? `云端渲染中（预计还剩约 ${remote.estimatedRemainingSec} 秒）…`
-        : `云端渲染中（status=${remote.status}）…`);
+        : remote.status === 'queued'
+        ? '云端排队等待算力中…'
+        : '云端正在渲染视频画面…');
       await delay(8000,undefined,{signal});
     }
   }

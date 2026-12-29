@@ -104,7 +104,13 @@ async function pollApimartImage(
     if (status === 'failed') {
       throw new Error(`APIMart 生成失败：${JSON.stringify(parsed.data?.error ?? '未知原因').slice(0, 160)}`);
     }
-    onLog(`[APIMart] 任务 ${taskId} 状态：${status || '排队中'}（已等待 ${Math.round((Date.now() - started) / 1000)}s）\n`);
+    const statusZh =
+      status === 'queued' || status === 'pending'
+        ? '排队中'
+        : status === 'running' || status === 'processing' || status === 'submitted' || status === 'in_progress'
+        ? '绘制中'
+        : status || '排队中';
+    onLog(`[APIMart] 图像生成中 · 状态：${statusZh}（已等待 ${Math.round((Date.now() - started) / 1000)} 秒）\n`);
     await delay(5000, undefined, { signal });
   }
   throw new Error('APIMart 生图超时（超过 240 秒）');
@@ -181,7 +187,7 @@ function buildAssetPrompt(
         `同一角色「${ref}_${displayName}」在一张16:9纯白色无缝背景画面中展示四个视图：左侧全身正面、侧面、背面等高站立，右侧头部与上半身特写，人物比例与服装结构严格一致，全身空手站立。`,
         detail ? `角色视觉设定与特征：${detail}` : '',
         extraInstruction ?? '',
-        '严格禁止：文字水印、多余道具、多人物同框、真实摄影照片风、2D赛璐璐手绘。',
+        '严格禁止：文字水印、多余道具、多人物同框、真实摄影照片风、2D赛璐璐手绘、模仿或撞脸任何热门动漫或游戏IP角色造型（严禁高饱和红卷双马尾配大号分叉龙角配胸口大金龙旗袍等高危IP组合）。',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -195,7 +201,7 @@ function buildAssetPrompt(
         `角色「${ref}_${displayName}」居中全身正面自然站立于纯白色无缝背景，面部精致清晰，全身服装与配饰完整入画。`,
         detail ? `角色视觉设定与特征：${detail}` : '',
         extraInstruction ?? '',
-        '严格禁止：文字水印、多余人物、真实摄影照片风、2D赛璐璐手绘。',
+        '严格禁止：文字水印、多余人物、真实摄影照片风、2D赛璐璐手绘、模仿或撞脸任何热门动漫或游戏IP角色造型（坚持原创东方仙侠剪裁与克制配色，严禁高饱和红卷双马尾配大号分叉龙角配胸口大金龙旗袍等高危IP组合）。',
       ]
         .filter(Boolean)
         .join('\n'),
