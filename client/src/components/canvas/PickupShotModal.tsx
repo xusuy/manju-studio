@@ -280,6 +280,38 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     };
   }, [open, pickup, projectId, seasonId, episodeId, onChanged, pushToast]);
 
+  const effectiveSelectedAssetNames = useMemo<string[]>(() => {
+    if (selectedAssetNames !== null) return selectedAssetNames;
+    if (pickup) {
+      return pickup.assets
+        .filter((a) => !a.fileName.endsWith('_prev.png'))
+        .map((a) => a.fileName);
+    }
+    return parentAssets.map((a) => a.fileName);
+  }, [selectedAssetNames, pickup, parentAssets]);
+
+  const effectiveSelectedSet = useMemo(
+    () => new Set(effectiveSelectedAssetNames),
+    [effectiveSelectedAssetNames]
+  );
+
+  const pickupBaseAssetNames = useMemo(
+    () =>
+      pickup
+        ? pickup.assets
+            .filter((a) => !a.fileName.endsWith('_prev.png'))
+            .map((a) => a.fileName)
+        : [],
+    [pickup]
+  );
+
+  const assetsDirty = useMemo(() => {
+    if (!pickup || !assetsManuallyEdited || selectedAssetNames === null) return false;
+    const a = [...new Set(selectedAssetNames)].sort().join('|');
+    const b = [...new Set(pickupBaseAssetNames)].sort().join('|');
+    return a !== b;
+  }, [pickup, assetsManuallyEdited, selectedAssetNames, pickupBaseAssetNames]);
+
   if (!open) return null;
 
   const maxSec = Math.max(parentDurationSec || 30, endSec);
@@ -368,38 +400,6 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     selectedIndices.length > 0 && selectedIndices[selectedIndices.length - 1] + 1 < shotRanges.length
       ? selectedIndices[selectedIndices.length - 1] + 1
       : -1;
-
-  const effectiveSelectedAssetNames = useMemo<string[]>(() => {
-    if (selectedAssetNames !== null) return selectedAssetNames;
-    if (pickup) {
-      return pickup.assets
-        .filter((a) => !a.fileName.endsWith('_prev.png'))
-        .map((a) => a.fileName);
-    }
-    return parentAssets.map((a) => a.fileName);
-  }, [selectedAssetNames, pickup, parentAssets]);
-
-  const effectiveSelectedSet = useMemo(
-    () => new Set(effectiveSelectedAssetNames),
-    [effectiveSelectedAssetNames]
-  );
-
-  const pickupBaseAssetNames = useMemo(
-    () =>
-      pickup
-        ? pickup.assets
-            .filter((a) => !a.fileName.endsWith('_prev.png'))
-            .map((a) => a.fileName)
-        : [],
-    [pickup]
-  );
-
-  const assetsDirty = useMemo(() => {
-    if (!pickup || !assetsManuallyEdited || selectedAssetNames === null) return false;
-    const a = [...new Set(selectedAssetNames)].sort().join('|');
-    const b = [...new Set(pickupBaseAssetNames)].sort().join('|');
-    return a !== b;
-  }, [pickup, assetsManuallyEdited, selectedAssetNames, pickupBaseAssetNames]);
 
   const toggleAssetFileName = (fileName: string) => {
     const base = selectedAssetNames ?? effectiveSelectedAssetNames;
