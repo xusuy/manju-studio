@@ -169,8 +169,9 @@ function buildSlimPromptMarkdown(params: {
   instruction: string;
   usePrevFrame: boolean;
   prevFrameFileName?: string;
+  selectedAssetFileNames?: string[];
 }): { promptMarkdown: string; assets: PickupAssetBinding[]; parentAssetCount: { images: number; audios: number } } {
-  const { ep, taskNo, shotNo, shotNos, startSec, endSec, durationSec, resolution, instruction, usePrevFrame, prevFrameFileName } = params;
+  const { ep, taskNo, shotNo, shotNos, startSec, endSec, durationSec, resolution, instruction, usePrevFrame, prevFrameFileName, selectedAssetFileNames } = params;
   const wan = validateEpisode(ep, 'happywan') as HappyWanValidationReport;
   const board = validateEpisode(ep, 'storyboard') as StoryboardValidationReport;
   const parentTask = found(wan.tasks.find((t) => !t.isSkip && t.taskNo === taskNo), `未找到任务 ${taskNo}`);
@@ -185,10 +186,14 @@ function buildSlimPromptMarkdown(params: {
   const shotRangeLabel = normShots.length > 0 ? normShots.join('+') : undefined;
   const isMultiShot = normShots.length > 1 || shotObjs.length > 1;
 
-  // Slim images & audios across ALL selected contiguous shots (union of assetRefs & dialogue speakers)
+  // Slim images & audios across ALL selected contiguous shots, OR honor explicit user selection
   let selectedImages = parentImages;
   let selectedAudios = parentAudios;
-  if (shotObjs.length > 0) {
+  if (Array.isArray(selectedAssetFileNames)) {
+    const allowed = new Set(selectedAssetFileNames.map((n) => String(n).trim()).filter(Boolean));
+    selectedImages = parentImages.filter((a) => allowed.has(a.fileName));
+    selectedAudios = parentAudios.filter((a) => allowed.has(a.fileName));
+  } else if (shotObjs.length > 0) {
     const refCodes = new Set(
       shotObjs.flatMap((s) => s.assetRefs.filter((r) => !r.startsWith('道具UI_')))
     );
@@ -198,11 +203,12 @@ function buildSlimPromptMarkdown(params: {
     if (filteredImg.length > 0) selectedImages = filteredImg;
 
     const combinedAudioCue = shotObjs.map((s) => `${s.audioCue} ${s.actionPrompt}`).join('\n');
+    const isExplicitSilent = /无对白|全场沉默|闭口沉默|仅音效|纯动作/.test(combinedAudioCue);
     const filteredAud = parentAudios.filter((a) => {
       const charName = a.fileName.replace(/^音色_|\.\w+$/g, '');
       return combinedAudioCue.includes(a.fileName) || (charName && combinedAudioCue.includes(charName));
     });
-    const hasDialogue = shotObjs.some((s) => /[「“][^」”]+[」”]/.test(s.audioCue));
+    const hasDialogue = !isExplicitSilent && shotObjs.some((s) => /[「“][^」”]+[」”]/.test(s.audioCue));
     selectedAudios = hasDialogue ? (filteredAud.length > 0 ? filteredAud : parentAudios) : [];
   }
 
@@ -258,28 +264,32 @@ function buildSlimPromptMarkdown(params: {
     }
   }
 
-  const uploadLines = assets.map((a) => {
-    if (a.fileName === prevFrameFileName) {
-      return `  - \`${a.slot}\`：\`${a.fileName}\`（原片入点 ${startSec.toFixed(1)}s 前接帧，用于锁定环境光影、机位色调与衔接状态）`;
-    }
-    if (a.kind === 'audio') {
-      const spk = a.fileName.replace(/^音色_|\.\w+$/g, '');
-      return `  - \`${a.slot}\`：\`${a.fileName}\`（${spk} 音色参考）`;
-    }
-    return `  - \`${a.slot}\`：\`${a.fileName}\``;
-  });
+  const uploadLines = assets.length > 0
+    ? assets.map((a) => {
+        if (a.fileName === prevFrameFileName) {
+          return `  - \`${a.slot}\`：\`${a.fileName}\`（原片入点 ${startSec.toFixed(1)}s 前接帧，用于锁定环境光影、机位色调与衔接状态）`;
+        }
+        if (a.kind === 'audio') {
+          const spk = a.fileName.replace(/^音色_|\.\w+$/g, '');
+          return `  - \`${a.slot}\`：\`${a.fileName}\`（${spk} 音色参考）`;
+        }
+        return `  - \`${a.slot}\`：\`${a.fileName}\``;
+      })
+    : ['  - （无额外参考素材）'];
 
-  const bindLines = assets.map((a) => {
-    if (a.fileName === prevFrameFileName) {
-      return `${a.slot} 仅提供环境光影、色温与室内材质氛围参考；本段构图、景别与人物站位严格以【分镜设计】为准，严禁复制前接帧的人物静态位置、旧构图或画面穿帮。`;
-    }
-    if (a.kind === 'audio') {
-      const spk = a.fileName.replace(/^音色_|\.\w+$/g, '');
-      return `${a.slot} 用于${spk}的音色参考，按分镜中的新台词生成对白。`;
-    }
-    const label = a.fileName.replace(/\.\w+$/, '').replace(/_/g, ' ');
-    return `${a.slot} 提供${label}的3D外观与材质参考。`;
-  });
+  const bindLines = assets.length > 0
+    ? assets.map((a) => {
+        if (a.fileName === prevFrameFileName) {
+          return `${a.slot} 仅提供环境光影、色温与室内材质氛围参考；本段构图、景别与人物站位严格以【分镜设计】为准，严禁复制前接帧的人物静态位置、旧构图或画面穿帮。`;
+        }
+        if (a.kind === 'audio') {
+          const spk = a.fileName.replace(/^音色_|\.\w+$/g, '');
+          return `${a.slot} 用于${spk}的音色参考，按分镜中的新台词生成对白。`;
+        }
+        const label = a.fileName.replace(/\.\w+$/, '').replace(/_/g, ' ');
+        return `${a.slot} 提供${label}的3D外观与材质参考。`;
+      })
+    : ['本段不挂载额外参考素材，完全按文字分镜生成。'];
 
   const audioDirective = assets
     .filter((a) => a.kind === 'audio')
@@ -352,7 +362,7 @@ function buildSlimPromptMarkdown(params: {
     ...bindLines,
     '',
     '【整体设定】',
-    `3D国漫次世代CG风格，虚幻引擎5电影级布光与写实材质，严格保持与原片一致的光影色调与构图比例。人物服饰与随身饰物严格归属，严禁跨人串挂道具；同框角色交互取物时必须由该角色本人连着肩膀的手臂自然前伸完成，严禁人物静止站立又从画面边缘凭空伸入多余第三只手或画外手臂；表演精致克制、严禁夸张崩坏鬼脸，非真人摄影，非2D赛璐璐手绘。无对白字幕、界面文字与水印，无配乐，保留自然物理音效与零混响清晰人声。${fixLine}`,
+    `3D国漫次世代CG风格，虚幻引擎5电影级布光与写实材质，严格保持与原片一致的光影色调与构图比例。人物服饰与随身饰物严格归属，严禁跨人串挂道具；同框角色交互取物时必须由该角色本人连着肩膀的手臂自然前伸完成，严禁人物静止站立又从画面边缘凭空伸入多余第三只手或画外手臂；表演精致克制、严禁夸张崩坏鬼脸，非真人摄影，非2D赛璐璐手绘。无对白字幕、界面文字与水印，无配乐，${selectedAudios.length > 0 ? '保留自然物理音效与零混响清晰人声' : '仅保留自然物理与环境音效、无多余对白人声'}。${fixLine}`,
     '',
     '【分镜设计】',
     storyboardDesignBlock,
@@ -390,9 +400,13 @@ export async function createPickupDraft(
     resolution?: '480p' | '720p' | '1080p';
     instruction?: string;
     usePrevFrame?: boolean;
+    selectedAssetFileNames?: string[];
   }
 ): Promise<VideoPickupItem> {
   const { taskNo, shotNo, shotNos } = input;
+  const selectedAssetFileNames = Array.isArray(input.selectedAssetFileNames)
+    ? input.selectedAssetFileNames.filter((x): x is string => typeof x === 'string')
+    : undefined;
   requireInput(typeof taskNo === 'string' && /^\d{2}$/.test(taskNo), '任务号格式须为两位数字');
   const startSec = Math.max(0, Math.round(Number(input.startSec) * 10) / 10);
   const endSec = Math.round(Number(input.endSec) * 10) / 10;
@@ -437,6 +451,7 @@ export async function createPickupDraft(
     instruction,
     usePrevFrame: usePrevFrame && prevOk,
     prevFrameFileName: prevOk ? prevFileName : undefined,
+    selectedAssetFileNames,
   });
 
   const promptRel = `${pickupDirRel}/pickup_prompt.md`;
@@ -489,6 +504,7 @@ export async function updatePickupItem(
     promptMarkdown?: string;
     adopted?: boolean;
     rebuildPrompt?: boolean;
+    selectedAssetFileNames?: string[];
   }
 ): Promise<VideoPickupItem> {
   checkSegment(pickupId);
@@ -535,7 +551,11 @@ export async function updatePickupItem(
       }
     }
 
-    if (patch.rebuildPrompt) {
+    const explicitAssets = Array.isArray(patch.selectedAssetFileNames)
+      ? patch.selectedAssetFileNames.filter((x): x is string => typeof x === 'string')
+      : undefined;
+
+    if (patch.rebuildPrompt || explicitAssets !== undefined) {
       const rebuilt = buildSlimPromptMarkdown({
         ep,
         pickupId,
@@ -549,6 +569,7 @@ export async function updatePickupItem(
         instruction: next.instruction,
         usePrevFrame: next.usePrevFrame && Boolean(next.prevFrameRelPath),
         prevFrameFileName: next.prevFrameRelPath ? path.basename(next.prevFrameRelPath) : undefined,
+        selectedAssetFileNames: explicitAssets,
       });
       next.promptMarkdown = rebuilt.promptMarkdown;
       next.assets = rebuilt.assets;

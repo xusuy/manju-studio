@@ -28,6 +28,13 @@ export interface PickupShotRangeOption {
   durationSec: number;
 }
 
+export interface PickupParentAssetOption {
+  slot: string;
+  fileName: string;
+  kind: 'image' | 'audio';
+  url?: string;
+}
+
 export interface PickupShotModalProps {
   open: boolean;
   projectId: string;
@@ -37,6 +44,7 @@ export interface PickupShotModalProps {
   parentVideoUrl: string;
   parentDurationSec: number;
   shotRanges: PickupShotRangeOption[];
+  parentAssets?: PickupParentAssetOption[];
   initialShotNo?: string;
   initialShotNos?: string[];
   initialStartSec?: number;
@@ -65,6 +73,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
   parentVideoUrl,
   parentDurationSec,
   shotRanges,
+  parentAssets = [],
   initialShotNo,
   initialShotNos,
   initialStartSec,
@@ -140,6 +149,25 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
   const [promptDraft, setPromptDraft] = useState<string>(existingPickup?.promptMarkdown ?? '');
   const [promptDirty, setPromptDirty] = useState(false);
 
+  const availableImages = useMemo(
+    () => parentAssets.filter((a) => a.kind === 'image'),
+    [parentAssets]
+  );
+  const availableAudios = useMemo(
+    () => parentAssets.filter((a) => a.kind === 'audio'),
+    [parentAssets]
+  );
+  // Explicit user-selected asset fileNames (excluding _prev.png which has its own toggle).
+  // `null` before first user toggle on a brand-new pickup lets backend auto-slim, unless user clicks any chip.
+  const [selectedAssetNames, setSelectedAssetNames] = useState<string[] | null>(() =>
+    existingPickup
+      ? existingPickup.assets
+          .filter((a) => !a.fileName.endsWith('_prev.png'))
+          .map((a) => a.fileName)
+      : null
+  );
+  const [assetsManuallyEdited, setAssetsManuallyEdited] = useState<boolean>(false);
+
   const [buildingDraft, setBuildingDraft] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [estimating, setEstimating] = useState(false);
@@ -166,6 +194,14 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
     setUsePrevFrame(existingPickup?.usePrevFrame ?? false);
     setPromptDraft(existingPickup?.promptMarkdown ?? '');
     setPromptDirty(false);
+    setSelectedAssetNames(
+      existingPickup
+        ? existingPickup.assets
+            .filter((a) => !a.fileName.endsWith('_prev.png'))
+            .map((a) => a.fileName)
+        : null
+    );
+    setAssetsManuallyEdited(false);
     setEstimate(null);
     setGenStartedAt(existingPickup?.status === 'running' ? Date.parse(existingPickup.updatedAt) || Date.now() : null);
   }, [open, existingPickup, defaultRange]);
@@ -333,8 +369,71 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       ? selectedIndices[selectedIndices.length - 1] + 1
       : -1;
 
-  const ensureDraft = async (rebuildPrompt: boolean): Promise<VideoPickupItem | null> => {
+  const effectiveSelectedAssetNames = useMemo<string[]>(() => {
+    if (selectedAssetNames !== null) return selectedAssetNames;
+    if (pickup) {
+      return pickup.assets
+        .filter((a) => !a.fileName.endsWith('_prev.png'))
+        .map((a) => a.fileName);
+    }
+    return parentAssets.map((a) => a.fileName);
+  }, [selectedAssetNames, pickup, parentAssets]);
+
+  const effectiveSelectedSet = useMemo(
+    () => new Set(effectiveSelectedAssetNames),
+    [effectiveSelectedAssetNames]
+  );
+
+  const pickupBaseAssetNames = useMemo(
+    () =>
+      pickup
+        ? pickup.assets
+            .filter((a) => !a.fileName.endsWith('_prev.png'))
+            .map((a) => a.fileName)
+        : [],
+    [pickup]
+  );
+
+  const assetsDirty = useMemo(() => {
+    if (!pickup || !assetsManuallyEdited || selectedAssetNames === null) return false;
+    const a = [...new Set(selectedAssetNames)].sort().join('|');
+    const b = [...new Set(pickupBaseAssetNames)].sort().join('|');
+    return a !== b;
+  }, [pickup, assetsManuallyEdited, selectedAssetNames, pickupBaseAssetNames]);
+
+  const toggleAssetFileName = (fileName: string) => {
+    const base = selectedAssetNames ?? effectiveSelectedAssetNames;
+    const exists = base.includes(fileName);
+    const next = exists ? base.filter((n) => n !== fileName) : [...base, fileName];
+    setSelectedAssetNames(next);
+    setAssetsManuallyEdited(true);
+  };
+
+  const applyImageSelection = (nextImages: string[]) => {
+    const base = selectedAssetNames ?? effectiveSelectedAssetNames;
+    const keptAudios = base.filter((name) => availableAudios.some((a) => a.fileName === name));
+    setSelectedAssetNames([...nextImages, ...keptAudios]);
+    setAssetsManuallyEdited(true);
+  };
+
+  const applyAudioSelection = (nextAudios: string[]) => {
+    const base = selectedAssetNames ?? effectiveSelectedAssetNames;
+    const keptImages = base.filter((name) => availableImages.some((a) => a.fileName === name));
+    setSelectedAssetNames([...keptImages, ...nextAudios]);
+    setAssetsManuallyEdited(true);
+  };
+
+  const ensureDraft = async (
+    rebuildPrompt: boolean,
+    explicitAssetsOverride?: string[]
+  ): Promise<VideoPickupItem | null> => {
     setBuildingDraft(true);
+    const explicitAssets =
+      explicitAssetsOverride !== undefined
+        ? explicitAssetsOverride
+        : assetsManuallyEdited && selectedAssetNames !== null
+        ? selectedAssetNames
+        : undefined;
     try {
       let item: VideoPickupItem;
       if (!pickup) {
@@ -348,6 +447,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
           resolution,
           instruction: instruction.trim(),
           usePrevFrame,
+          ...(explicitAssets !== undefined ? { selectedAssetFileNames: explicitAssets } : {}),
         });
       } else {
         item = await api.updatePickup(projectId, seasonId, episodeId, pickup.pickupId, {
@@ -359,13 +459,22 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
           resolution,
           instruction: instruction.trim(),
           usePrevFrame,
-          rebuildPrompt,
-          ...(rebuildPrompt ? {} : promptDirty ? { promptMarkdown: promptDraft } : {}),
+          rebuildPrompt: rebuildPrompt || explicitAssets !== undefined,
+          ...(explicitAssets !== undefined ? { selectedAssetFileNames: explicitAssets } : {}),
+          ...(rebuildPrompt || explicitAssets !== undefined
+            ? {}
+            : promptDirty
+            ? { promptMarkdown: promptDraft }
+            : {}),
         });
       }
       setPickup(item);
       setPromptDraft(item.promptMarkdown);
       setPromptDirty(false);
+      setSelectedAssetNames(
+        item.assets.filter((a) => !a.fileName.endsWith('_prev.png')).map((a) => a.fileName)
+      );
+      setAssetsManuallyEdited(false);
       await onChanged();
       return item;
     } catch (err) {
@@ -385,7 +494,10 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
       pushToast({ tone: 'warn', title: '请先填写需要修正的画面问题' });
       return;
     }
-    const base = pickup ?? (await ensureDraft(false));
+    const base =
+      !pickup || assetsDirty || pickup.usePrevFrame !== usePrevFrame
+        ? await ensureDraft(Boolean(pickup))
+        : pickup;
     if (!base) return;
     setPolishing(true);
     try {
@@ -446,6 +558,7 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         target = await ensureDraft(false);
       } else if (
         promptDirty ||
+        assetsDirty ||
         target.shotNo !== shotNoLabel ||
         target.startSec !== startSec ||
         target.endSec !== endSec ||
@@ -453,10 +566,14 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
         target.resolution !== resolution ||
         target.usePrevFrame !== usePrevFrame
       ) {
-        const rangeChanged =
+        const rangeOrAssetChanged =
+          assetsDirty ||
+          target.usePrevFrame !== usePrevFrame ||
           target.shotNo !== shotNoLabel ||
           target.startSec !== startSec ||
           target.endSec !== endSec;
+        const explicitAssets =
+          assetsManuallyEdited && selectedAssetNames !== null ? selectedAssetNames : undefined;
         target = await api.updatePickup(projectId, seasonId, episodeId, target.pickupId, {
           shotNo: shotNoLabel,
           shotNos: selectedShots.length > 0 ? selectedShots : undefined,
@@ -466,9 +583,17 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
           resolution,
           instruction: instruction.trim(),
           usePrevFrame,
-          rebuildPrompt: rangeChanged && !promptDirty,
-          ...(promptDirty ? { promptMarkdown: promptDraft } : {}),
+          rebuildPrompt: rangeOrAssetChanged && !promptDirty,
+          ...(explicitAssets !== undefined ? { selectedAssetFileNames: explicitAssets } : {}),
+          ...(promptDirty && !assetsDirty ? { promptMarkdown: promptDraft } : {}),
         });
+        setPickup(target);
+        setPromptDraft(target.promptMarkdown);
+        setPromptDirty(false);
+        setSelectedAssetNames(
+          target.assets.filter((a) => !a.fileName.endsWith('_prev.png')).map((a) => a.fileName)
+        );
+        setAssetsManuallyEdited(false);
       }
       if (!target) return;
       const started = await api.generatePickup(projectId, seasonId, episodeId, target.pickupId, {
@@ -851,6 +976,181 @@ export const PickupShotModal: React.FC<PickupShotModalProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Interactive Reference Images & Audio Picker (Check / Uncheck Freely) */}
+            {(availableImages.length > 0 || availableAudios.length > 0) && (
+              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b0d13] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
+                    <Layers className="h-3.5 w-3.5 text-sky-300" />
+                    <span>参考图与参考声音（可自由勾选 / 取消）</span>
+                  </div>
+                  <span className="font-mono text-xs text-zinc-400">
+                    已选 {availableImages.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
+                    {availableImages.length} 图 ·{' '}
+                    {availableAudios.filter((a) => effectiveSelectedSet.has(a.fileName)).length}/
+                    {availableAudios.length} 音
+                    {!pickup && !assetsManuallyEdited ? '（未手动调整时将按镜号自动瘦身）' : ''}
+                  </span>
+                </div>
+
+                {availableImages.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-zinc-300">参考图片（点击选中或取消）</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => applyImageSelection(availableImages.map((a) => a.fileName))}
+                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                        >
+                          全选图
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() =>
+                            applyImageSelection(
+                              availableImages
+                                .filter((a) => /^场景/.test(a.fileName))
+                                .map((a) => a.fileName)
+                            )
+                          }
+                          className="rounded border border-sky-400/35 bg-sky-500/10 px-2 py-0.5 text-sky-200 hover:bg-sky-500/20 disabled:opacity-40"
+                        >
+                          仅留场景
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => applyImageSelection([])}
+                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-400 hover:bg-white/[0.1] hover:text-zinc-100 disabled:opacity-40"
+                        >
+                          清空图
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableImages.map((img) => {
+                        const checked = effectiveSelectedSet.has(img.fileName);
+                        return (
+                          <button
+                            key={img.fileName}
+                            type="button"
+                            disabled={isRunning}
+                            onClick={() => toggleAssetFileName(img.fileName)}
+                            title={img.fileName}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-xs transition disabled:opacity-50',
+                              checked
+                                ? 'border-emerald-400/55 bg-emerald-500/15 text-emerald-100'
+                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                checked
+                                  ? 'border-emerald-400 bg-emerald-400 text-[#060608]'
+                                  : 'border-zinc-600 bg-transparent'
+                              )}
+                            >
+                              {checked && <Check className="h-2.5 w-2.5" />}
+                            </span>
+                            {img.url && (
+                              <img
+                                src={img.url}
+                                alt={img.fileName}
+                                className="h-5 w-7 shrink-0 rounded object-cover"
+                              />
+                            )}
+                            <span className="max-w-[180px] truncate font-mono">
+                              {img.fileName.replace(/\.[^.]+$/, '')}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {availableAudios.length > 0 && (
+                  <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-medium text-zinc-300">
+                        参考声音（无对白/纯群演镜头建议取消声音，避免强行开口）
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => applyAudioSelection(availableAudios.map((a) => a.fileName))}
+                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white disabled:opacity-40"
+                        >
+                          全选音
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRunning}
+                          onClick={() => applyAudioSelection([])}
+                          className="rounded border border-purple-400/35 bg-purple-500/10 px-2 py-0.5 text-purple-200 hover:bg-purple-500/20 disabled:opacity-40"
+                        >
+                          清空声音
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableAudios.map((aud) => {
+                        const checked = effectiveSelectedSet.has(aud.fileName);
+                        return (
+                          <button
+                            key={aud.fileName}
+                            type="button"
+                            disabled={isRunning}
+                            onClick={() => toggleAssetFileName(aud.fileName)}
+                            title={aud.fileName}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition disabled:opacity-50',
+                              checked
+                                ? 'border-purple-400/55 bg-purple-500/20 text-purple-100'
+                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through hover:border-white/20 hover:text-zinc-300'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+                                checked
+                                  ? 'border-purple-300 bg-purple-300 text-[#060608]'
+                                  : 'border-zinc-600 bg-transparent'
+                              )}
+                            >
+                              {checked && <Check className="h-2.5 w-2.5" />}
+                            </span>
+                            <Volume2 className="h-3 w-3 shrink-0" />
+                            <span className="font-mono">{aud.fileName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {assetsDirty && pickup && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+                    <span>参考素材勾选已变更，点击更新即可同步重写上传清单与绑定段落。</span>
+                    <button
+                      type="button"
+                      disabled={buildingDraft || isRunning}
+                      onClick={() => void ensureDraft(true, selectedAssetNames ?? [])}
+                      className="rounded border border-amber-300/50 bg-amber-400/20 px-2.5 py-1 font-medium text-amber-100 hover:bg-amber-400/30 disabled:opacity-50"
+                    >
+                      应用素材变更并更新草案
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Slimmed Asset Summary + Editable Prompt */}
             {pickup && (

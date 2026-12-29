@@ -477,6 +477,7 @@ export const api = {
       resolution?: '480p' | '720p' | '1080p';
       instruction?: string;
       usePrevFrame?: boolean;
+      selectedAssetFileNames?: string[];
     }
   ) =>
     apiFetch<VideoPickupItem>(
@@ -504,6 +505,7 @@ export const api = {
       promptMarkdown?: string;
       adopted?: boolean;
       rebuildPrompt?: boolean;
+      selectedAssetFileNames?: string[];
     }
   ) =>
     apiFetch<VideoPickupItem>(

@@ -226,6 +226,7 @@ interface NodeInspectorDrawerProps {
     parentVideoUrl: string;
     parentDurationSec: number;
     shotRanges: Array<{ shotNo: string; startSec: number; endSec: number; durationSec: number }>;
+    parentAssets?: Array<{ slot: string; fileName: string; kind: 'image' | 'audio'; url?: string }>;
     initialShotNo?: string;
     initialShotNos?: string[];
     initialStartSec?: number;
@@ -343,6 +344,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [focusedPickupShot, setFocusedPickupShot] = useState<string | null>(null);
   const [pickupBusyId, setPickupBusyId] = useState<string | null>(null);
+  const [expandedPickupId, setExpandedPickupId] = useState<string | null>(null);
 
   const handleTogglePickupAdopt = async (item: VideoPickupItem) => {
     setPickupBusyId(item.pickupId);
@@ -2604,6 +2606,12 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                     parentVideoUrl: selectedVideoTask.videoUrl!,
                                     parentDurationSec: parentDur,
                                     shotRanges: shotRangeOptions,
+                                    parentAssets: selectedVideoTask.assets.map((a) => ({
+                                      slot: a.slot,
+                                      fileName: a.fileName,
+                                      kind: a.kind,
+                                      url: a.url,
+                                    })),
                                     initialShotNo: focusedSeg?.sn,
                                     initialShotNos: focusedSeg ? [focusedSeg.sn] : undefined,
                                     initialStartSec: focusedSeg?.startSec,
@@ -2636,6 +2644,12 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                       parentVideoUrl: selectedVideoTask.videoUrl!,
                                       parentDurationSec: parentDur,
                                       shotRanges: shotRangeOptions,
+                                      parentAssets: selectedVideoTask.assets.map((a) => ({
+                                        slot: a.slot,
+                                        fileName: a.fileName,
+                                        kind: a.kind,
+                                        url: a.url,
+                                      })),
                                       initialShotNos: [focusedSeg.sn, nextSeg.sn],
                                       initialStartSec: focusedSeg.startSec,
                                       initialEndSec: nextSeg.endSec,
@@ -2672,13 +2686,16 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                         <div className="space-y-2">
                           {taskPickups.map((pk) => {
                             const busy = pickupBusyId === pk.pickupId;
+                            const isExpanded = expandedPickupId === pk.pickupId;
+                            const pkImages = pk.assets.filter((a) => a.kind === 'image');
+                            const pkAudios = pk.assets.filter((a) => a.kind === 'audio');
                             return (
                               <div
                                 key={pk.pickupId}
                                 className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0b0d13] p-2.5 text-xs"
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                     {pk.shotNo && (
                                       <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs font-semibold text-sky-200">
                                         {pk.shotNo}
@@ -2688,7 +2705,7 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                       {pk.startSec.toFixed(1)}s–{pk.endSec.toFixed(1)}s
                                     </span>
                                     <span className="font-mono text-zinc-400">
-                                      ({(pk.actualDurationSec ?? pk.durationSec).toFixed(1)}s)
+                                      ({(pk.actualDurationSec ?? pk.durationSec).toFixed(1)}s · {pk.resolution.toUpperCase()})
                                     </span>
                                     {(() => {
                                       const pkSpent = getPickupVideoCredits(pk);
@@ -2736,13 +2753,116 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                   </span>
                                 </div>
 
+                                {/* Compact Reference Asset Summary */}
+                                <div className="flex flex-wrap items-center gap-1 text-[11px] text-zinc-400">
+                                  <span className="text-zinc-500">
+                                    参考：{pkImages.length} 图 · {pkAudios.length} 音
+                                  </span>
+                                  {pk.usePrevFrame && (
+                                    <span className="rounded border border-[#e2b354]/35 bg-[#e2b354]/10 px-1.5 py-0.5 text-[#f6dfa2]">
+                                      含前接帧
+                                    </span>
+                                  )}
+                                  {pkImages.slice(0, isExpanded ? pkImages.length : 3).map((a) => (
+                                    <span
+                                      key={`${a.slot}-${a.fileName}`}
+                                      title={a.fileName}
+                                      className="max-w-[140px] truncate rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-zinc-300"
+                                    >
+                                      {a.fileName.endsWith('_prev.png') ? '入点前接帧' : a.fileName.replace(/\.[^.]+$/, '')}
+                                    </span>
+                                  ))}
+                                  {!isExpanded && pkImages.length > 3 && (
+                                    <span className="text-zinc-500">+{pkImages.length - 3} 图</span>
+                                  )}
+                                  {pkAudios.map((a) => (
+                                    <span
+                                      key={`${a.slot}-${a.fileName}`}
+                                      title={a.fileName}
+                                      className="max-w-[140px] truncate rounded border border-purple-400/35 bg-purple-500/10 px-1.5 py-0.5 font-mono text-purple-200"
+                                    >
+                                      {a.fileName}
+                                    </span>
+                                  ))}
+                                </div>
+
                                 {pk.instruction && (
-                                  <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">
+                                  <p
+                                    className={cn(
+                                      'whitespace-pre-wrap text-xs leading-relaxed text-zinc-300',
+                                      !isExpanded && 'line-clamp-2'
+                                    )}
+                                  >
                                     {pk.instruction}
                                   </p>
                                 )}
 
+                                {pk.errorMessage && (
+                                  <div className="rounded border border-red-500/30 bg-red-500/10 px-2 py-1.5 text-[11px] leading-relaxed text-red-200">
+                                    {pk.errorMessage}
+                                  </div>
+                                )}
+
+                                {isExpanded && (
+                                  <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#07080d] p-2.5">
+                                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] text-zinc-400">
+                                      <span>补镜 ID：{pk.pickupId}</span>
+                                      <span>挂载前接帧：{pk.usePrevFrame ? '是' : '否'}</span>
+                                      {pk.remoteTaskId && (
+                                        <span className="col-span-2 truncate" title={pk.remoteTaskId}>
+                                          云端任务号：{pk.remoteTaskId}
+                                        </span>
+                                      )}
+                                      {pk.videoRelPath && (
+                                        <span className="col-span-2 truncate" title={pk.videoRelPath}>
+                                          视频文件：{pk.videoRelPath}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {pk.status === 'ready' && pk.videoUrl && (
+                                      <video
+                                        controls
+                                        src={pk.videoUrl}
+                                        poster={pk.videoPosterUrl}
+                                        className="aspect-[16/9] w-full rounded border border-white/10 bg-black"
+                                      />
+                                    )}
+                                    {pk.promptMarkdown && (
+                                      <div className="space-y-1">
+                                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                                          <span>完整补镜提示词</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              void navigator.clipboard
+                                                ?.writeText(pk.promptMarkdown)
+                                                .then(() => pushToast({ tone: 'success', title: '已复制完整补镜提示词' }))
+                                                .catch(() => {});
+                                            }}
+                                            className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300 hover:bg-white/[0.1] hover:text-white"
+                                          >
+                                            复制提示词
+                                          </button>
+                                        </div>
+                                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded border border-white/[0.08] bg-[#05060a] p-2 font-mono text-[11px] leading-relaxed text-zinc-200 scrollbar-thin">
+                                          {pk.promptMarkdown}
+                                        </pre>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
                                 <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedPickupId((prev) => (prev === pk.pickupId ? null : pk.pickupId))
+                                    }
+                                    className="inline-flex items-center gap-1 rounded border border-sky-400/35 bg-sky-500/10 px-2 py-1 text-xs text-sky-200 hover:bg-sky-500/20"
+                                  >
+                                    {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                    {isExpanded ? '收起详情' : '完整信息'}
+                                  </button>
                                   {pk.status === 'ready' && pk.videoUrl && (
                                     <>
                                       <button
@@ -2784,6 +2904,12 @@ export const NodeInspectorDrawer: React.FC<NodeInspectorDrawerProps> = ({
                                         parentVideoUrl: selectedVideoTask.videoUrl!,
                                         parentDurationSec: parentDur,
                                         shotRanges: shotRangeOptions,
+                                        parentAssets: selectedVideoTask.assets.map((a) => ({
+                                          slot: a.slot,
+                                          fileName: a.fileName,
+                                          kind: a.kind,
+                                          url: a.url,
+                                        })),
                                         existingPickup: pk,
                                       })
                                     }

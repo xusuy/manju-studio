@@ -60,6 +60,7 @@ import {
 } from '../components/canvas/HappyWanGenModal';
 import {
   PickupShotModal,
+  type PickupParentAssetOption,
   type PickupShotRangeOption,
 } from '../components/canvas/PickupShotModal';
 import { NodeInspectorDrawer } from '../components/canvas/NodeInspectorDrawer';
@@ -136,6 +137,7 @@ export const EpisodeStudioPage: React.FC = () => {
     parentVideoUrl: string;
     parentDurationSec: number;
     shotRanges: PickupShotRangeOption[];
+    parentAssets?: PickupParentAssetOption[];
     initialShotNo?: string;
     initialShotNos?: string[];
     initialStartSec?: number;
@@ -147,6 +149,7 @@ export const EpisodeStudioPage: React.FC = () => {
     parentVideoUrl: '',
     parentDurationSec: 0,
     shotRanges: [],
+    parentAssets: [],
   });
 
   // Unified AI run state
@@ -2706,6 +2709,7 @@ export const EpisodeStudioPage: React.FC = () => {
         parentVideoUrl={pickupModal.parentVideoUrl}
         parentDurationSec={pickupModal.parentDurationSec}
         shotRanges={pickupModal.shotRanges}
+        parentAssets={pickupModal.parentAssets}
         initialShotNo={pickupModal.initialShotNo}
         initialShotNos={pickupModal.initialShotNos}
         initialStartSec={pickupModal.initialStartSec}
