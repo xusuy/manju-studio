@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  AgentRunRecord,
   AutopilotEpisodeState,
   AutopilotHistoryPage,
   AutopilotSlotKey,
@@ -90,6 +91,18 @@ function formatCreditsCents(cents: number): string {
   if (val === 0) return '0';
   if (Math.abs(val - Math.round(val)) < 0.01) return String(Math.round(val));
   return val.toFixed(1);
+}
+
+function formatEpisodeDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const totalSec = Math.floor(ms / 1000);
+  if (totalSec < 60) return `${totalSec}秒`;
+  const totalMin = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  if (totalMin < 60) return sec > 0 ? `${totalMin}分${String(sec).padStart(2, '0')}秒` : `${totalMin}分`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `${hours}小时${mins}分` : `${hours}小时`;
 }
 
 function getPipelineStatusMeta(status?: AutopilotStatus): {
@@ -187,6 +200,8 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
 
   // Recent fallback feed for idle live board (so the flight board never looks like an empty black hole)
   const [recentFallback, setRecentFallback] = useState<MissionControlTaskItem[]>([]);
+  // All project runs for accurate per-episode production duration (parallel-merged active time)
+  const [projectRuns, setProjectRuns] = useState<AgentRunRecord[]>([]);
 
   // History tab state
   const [historyData, setHistoryData] = useState<AutopilotHistoryPage | null>(null);
@@ -206,7 +221,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
     if (reducedMotion) setScrollLocked(true);
   }, [reducedMotion]);
 
-  // Fetch latest 12 historical records on mount / project change to keep idle board informative
+  // Fetch latest 12 historical records + project runs for per-episode duration calculation
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
@@ -218,10 +233,18 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       .catch(() => {
         // silent fallback
       });
+    void api
+      .listAgentRuns({ projectId })
+      .then((runs) => {
+        if (!cancelled) setProjectRuns(runs);
+      })
+      .catch(() => {
+        // silent fallback
+      });
     return () => {
       cancelled = true;
     };
-  }, [projectId, snapshot?.recentEvents.length]);
+  }, [projectId, snapshot?.recentEvents.length, snapshot?.activeTasks.length]);
 
   // Smooth auto vertical scroll inside the live flight board (pauses immediately on hover/wheel/touch)
   useEffect(() => {
@@ -514,6 +537,69 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   }, [activeTasks, queuedTasks, interruptedRuns, recentEvents, recentFallback]);
 
   const liveCount = activeTasks.length + queuedTasks.length;
+
+  // Per-episode merged active duration (deduplicates parallel tasks, excludes restart-inflated interrupted runs)
+  const episodeDurationMap = useMemo(() => {
+    const grouped = new Map<string, Array<{ start: number; end: number; rawMs: number }>>();
+    const seenIds = new Set<string>();
+
+    const ingest = (
+      episodeKey: string,
+      id: string,
+      startIso: string | undefined,
+      endIso: string | undefined,
+      durationMs: number | undefined,
+      isLiveRunning: boolean
+    ) => {
+      if (!episodeKey || seenIds.has(id) || !startIso) return;
+      const start = Date.parse(startIso);
+      if (Number.isNaN(start)) return;
+      let end = isLiveRunning ? Math.max(start, nowTick) : NaN;
+      if (!isLiveRunning) {
+        if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0) {
+          end = start + durationMs;
+        } else if (endIso) {
+          const parsedEnd = Date.parse(endIso);
+          if (!Number.isNaN(parsedEnd) && parsedEnd >= start) end = parsedEnd;
+        }
+      }
+      if (!Number.isFinite(end) || end <= start) return;
+      seenIds.add(id);
+      const list = grouped.get(episodeKey) ?? [];
+      list.push({ start, end, rawMs: end - start });
+      grouped.set(episodeKey, list);
+    };
+
+    for (const t of activeTasks) {
+      ingest(t.episodeKey, t.id, t.startedAt, undefined, undefined, true);
+    }
+    for (const r of projectRuns) {
+      if (r.mode !== 'cli' || r.status === 'interrupted') continue;
+      ingest(r.episodeKey, r.runId, r.startedAt, r.endedAt, r.durationMs, r.status === 'running');
+    }
+
+    const result = new Map<string, { activeMs: number; totalTaskMs: number; runCount: number }>();
+    for (const [epKey, intervals] of grouped.entries()) {
+      const sorted = [...intervals].sort((a, b) => a.start - b.start);
+      let activeMs = 0;
+      let totalTaskMs = 0;
+      let curStart = sorted[0].start;
+      let curEnd = sorted[0].end;
+      for (const iv of sorted) {
+        totalTaskMs += iv.rawMs;
+        if (iv.start <= curEnd) {
+          if (iv.end > curEnd) curEnd = iv.end;
+        } else {
+          activeMs += curEnd - curStart;
+          curStart = iv.start;
+          curEnd = iv.end;
+        }
+      }
+      activeMs += curEnd - curStart;
+      result.set(epKey, { activeMs, totalTaskMs, runCount: sorted.length });
+    }
+    return result;
+  }, [projectRuns, activeTasks, nowTick]);
 
   // Per-episode pipeline progress view rows
   const episodeProgressRows = useMemo(() => {
@@ -1383,16 +1469,38 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                       ))}
                     </div>
 
-                    {/* Current Bottleneck / Active Status + Quick Action */}
-                    <div className="flex shrink-0 items-center justify-end gap-2 lg:w-[215px]">
+                    {/* Episode Elapsed Duration + Current Status + Quick Action */}
+                    <div className="flex shrink-0 items-center justify-end gap-2.5 lg:w-[295px]">
+                      {(() => {
+                        const dur = episodeDurationMap.get(ep.episodeKey);
+                        const durText = dur ? formatEpisodeDuration(dur.activeMs) : '—';
+                        const durTip = dur
+                          ? `本集实际生产耗时 ${formatEpisodeDuration(dur.activeMs)}（并发已去重）· 累计任务工时 ${formatEpisodeDuration(dur.totalTaskMs)} · 共 ${dur.runCount} 次任务`
+                          : '暂无有效执行耗时记录';
+                        return (
+                          <span
+                            title={durTip}
+                            className={cn(
+                              'inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[11px] tabular-nums',
+                              epIsRunning
+                                ? 'border-[#38BDF8]/35 bg-[#38BDF8]/12 text-[#BAE6FD]'
+                                : 'border-white/[0.07] bg-black/30 text-zinc-300'
+                            )}
+                          >
+                            <Clock className={cn('h-3 w-3 shrink-0', epIsRunning ? 'text-[#38BDF8]' : 'text-zinc-500')} />
+                            <span>{durText}</span>
+                          </span>
+                        );
+                      })()}
+
                       {statusTone === 'running' ? (
-                        <span className="inline-flex max-w-[175px] items-center gap-1.5 truncate text-[11px] font-medium text-[#7DD3FC]">
+                        <span className="inline-flex max-w-[140px] items-center gap-1 truncate text-[11px] font-medium text-[#7DD3FC]">
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                           <span className="truncate">{statusText}</span>
                         </span>
                       ) : statusTone === 'paused' && autoEp ? (
                         <>
-                          <span className="max-w-[115px] truncate text-[11px] text-rose-300" title={statusText}>
+                          <span className="max-w-[95px] truncate text-[11px] text-rose-300" title={statusText}>
                             {statusText}
                           </span>
                           <button
@@ -1414,7 +1522,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                           {statusText}
                         </span>
                       ) : (
-                        <span className="max-w-[175px] truncate text-[11px] text-zinc-400" title={statusText}>
+                        <span className="max-w-[140px] truncate text-[11px] text-zinc-400" title={statusText}>
                           {statusText}
                         </span>
                       )}
