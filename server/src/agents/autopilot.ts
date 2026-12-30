@@ -35,6 +35,7 @@ const cents = (credits:number)=>Math.round(credits*100);
 const busy = (e:unknown)=>e instanceof ApiError && e.code==='RUN_ALREADY_ACTIVE';
 const errMsg = (e:unknown)=>(e instanceof Error ? e.message : String(e)).replace(/^Error:\s*/i,'').trim() || '未知错误';
 const isConfirmedCloudFailed = (r?:AgentRunRecord)=>Boolean(r && (r.remoteTerminalStatus==='failed' || r.remoteTerminalStatus==='cancelled'));
+const isPickupRun = (r?:Pick<AgentRunRecord,'taskKind'|'targetAssetRef'>)=>Boolean(r && r.taskKind==='video_gen' && r.targetAssetRef?.startsWith('补镜'));
 
 function markPending(w:Work,step:number) {
   const pending=w.pendingRetrySteps ??= [];
@@ -53,8 +54,8 @@ function describe(t:Task) {
     t.step===5 ? 'prompt:'+(t.happywanTaskNo ?? '__empty__') : 'script-qa';
   if (t.taskKind==='video_gen') {
     taskCategory='video';
-    taskLabel='生片 · 任务'+t.happywanTaskNo;
-    targetNodeId='video:'+t.happywanTaskNo;
+    taskLabel=t.targetAssetRef?.startsWith('补镜') ? t.targetAssetRef : '生片 · 任务'+t.happywanTaskNo;
+    targetNodeId='video:'+(t.happywanTaskNo ?? '01');
   } else if (t.taskKind==='image_gen') {
     taskCategory='image';
     taskLabel='补图 · '+(t.targetAssetRef ?? '视觉资产');
@@ -294,7 +295,7 @@ export class AutopilotManager {
 
   private videoRecord(id:string,w:Work,taskNo:string) {
     return [...this.runner.records.values()].find(r=>r.projectId===id && r.episodeKey===w.episodeKey &&
-      r.taskKind==='video_gen' && r.mode==='cli' && r.happywanTaskNo===taskNo && !isConfirmedCloudFailed(r) &&
+      r.taskKind==='video_gen' && !isPickupRun(r) && r.mode==='cli' && r.happywanTaskNo===taskNo && !isConfirmedCloudFailed(r) &&
       (r.remoteTaskId || r.source==='autopilot' ||
         r.status==='running' || r.status==='interrupted' || r.status==='failed' || r.status==='cancelled'));
   }
@@ -717,6 +718,12 @@ export class AutopilotManager {
       return {action:'already_resolved',message:'该任务后续已重新完成，已自动消警'};
     }
     if (rec.taskKind==='video_gen') {
+      if (isPickupRun(rec)) {
+        return {
+          action:'manual_required',
+          message:'该局部补镜任务在服务重启前中断，请进入工作台对应视频任务的「局部补镜」面板核对或点击「查云端/恢复」',
+        };
+      }
       if (!rec.remoteTaskId) {
         return {
           action:'manual_required',
@@ -795,7 +802,7 @@ export class AutopilotManager {
         startedAt:r.startedAt,endedAt:r.endedAt,durationMs:r.durationMs ?? Date.now()-Date.parse(r.startedAt),
         percent:progress?.percent,detail:progress?.detail,errorMessage:r.errorMessage,
         remoteTaskId:r.remoteTaskId,
-        canAutoRecover:r.status==='interrupted' ? (r.taskKind!=='video_gen' || Boolean(r.remoteTaskId)) : undefined};
+        canAutoRecover:r.status==='interrupted' ? (isPickupRun(r) ? false : (r.taskKind!=='video_gen' || Boolean(r.remoteTaskId))) : undefined};
     }).sort((a,b)=>b.startedAt!.localeCompare(a.startedAt!) || b.id.localeCompare(a.id));
   }
 

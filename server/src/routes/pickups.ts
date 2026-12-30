@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireInput } from '../errors.js';
 import { getEpisode } from '../domain/projectScanner.js';
+import type { Runner } from '../agents/runner.js';
 import {
   aiPolishPickupPrompt,
   createPickupDraft,
@@ -12,7 +13,7 @@ import {
   updatePickupItem,
 } from '../domain/pickupStore.js';
 
-export function pickupRoutes() {
+export function pickupRoutes(runner?: Runner) {
   const router = Router();
   const base = '/:projectId/seasons/:seasonId/episodes/:episodeId/pickups' as const;
 
@@ -61,7 +62,7 @@ export function pickupRoutes() {
     const { projectId, seasonId, episodeId, pickupId } = req.params;
     const ep = getEpisode(projectId, seasonId, episodeId);
     const { resolution, seed, dryRunOnly } = req.body ?? {};
-    startPickupGeneration(ep, pickupId, { resolution, seed, dryRunOnly: Boolean(dryRunOnly) })
+    startPickupGeneration(ep, pickupId, { resolution, seed, dryRunOnly: Boolean(dryRunOnly), runner })
       .then((data) => res.json({ ok: true, data }))
       .catch(next);
   });

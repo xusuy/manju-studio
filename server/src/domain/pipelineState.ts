@@ -38,18 +38,75 @@ export function episodeScriptConfig(state:EpisodeState, episodeNumber?:number) {
   return {spec,rhythmMode,configFingerprint:`${spec}:${rhythmMode}`};
 }
 
-export function validateEpisode(ep:Episode, kind:'script'|'storyboard'|'happywan', content?:string, spec?:ScriptSpec, rhythmMode?:RhythmMode) {
+const SHARED_SERIES_PREFIXES = ['PROGRESS.md', '状态库/', '07_本季单元点子池与暗线排期.md', '规则库/'];
+
+function isSharedSeriesFile(relPath:string) {
+  const norm = relPath.replace(/\\/g,'/');
+  return SHARED_SERIES_PREFIXES.some(prefix => norm === prefix || norm.startsWith(prefix));
+}
+
+export function isHistoricalCompletedEpisode(ep:Episode) {
+  const {state,detail,ledger} = ep;
+  if (state.step7Archived || detail.postEdit?.finalFilm) return true;
+  const ledgerDone = Boolean(state.step6Committed) ||
+    (state.step6Committed === undefined &&
+      (Number(ledger.当前季数) > detail.seasonNumber ||
+        (ledger.当前季数 === detail.seasonNumber && Number(ledger.已完成集数) >= detail.episodeNumber)));
+  return Boolean(ledgerDone && detail.postEdit?.draftReady);
+}
+
+export function validateEpisode(
+  ep:Episode,
+  kind:'script'|'storyboard'|'happywan',
+  content?:string,
+  spec?:ScriptSpec,
+  rhythmMode?:RhythmMode,
+  options?:{allowHistoricalExempt?:boolean}
+) {
   const cfg = episodeScriptConfig(ep.state, ep.detail.episodeNumber);
+  const exemptHistorical = Boolean(options?.allowHistoricalExempt) && content === undefined && isHistoricalCompletedEpisode(ep);
   const script = validateScript(kind === 'script' && content !== undefined ? content : ep.files[1].content,
     spec ?? cfg.spec,rhythmMode ?? cfg.rhythmMode);
-  if (kind === 'script') return script;
+  if (kind === 'script') {
+    if (exemptHistorical && (!script.passed || script.issues.length > 0)) {
+      return {
+        ...script,
+        passed:true,
+        issues:[],
+        ruleNotes:[
+          ...(script.ruleNotes ?? []),
+          `已完结历史集自动豁免 ${script.issues.length} 条新规追溯提示（新规仅对未完结新集强校验；如需按新规重修，编辑保存后将自动全量校验）`,
+        ],
+      };
+    }
+    return script;
+  }
   const board = validateStoryboard(kind === 'storyboard' && content !== undefined ? content : ep.files[3].content,ep.assets,ep.ledger);
-  if (kind === 'storyboard') return board;
-  return validateHappywan(content ?? ep.files[4].content,ep.assets,script.extractedLines,board.shots,ep.detail.videoClips);
+  if (kind === 'storyboard') {
+    if (exemptHistorical && (!board.passed || board.issues.length > 0)) {
+      return {...board,passed:true,issues:[]};
+    }
+    return board;
+  }
+  const wan = validateHappywan(content ?? ep.files[4].content,ep.assets,script.extractedLines,board.shots,ep.detail.videoClips);
+  if (exemptHistorical && (!wan.passed || wan.gates.some(g => g.status !== 'pass'))) {
+    return {
+      ...wan,
+      passed:true,
+      gates:wan.gates.map(g => g.status === 'pass' ? g : {
+        ...g,
+        status:'pass' as const,
+        summary:`已完结历史集豁免追溯校验（原状态：${g.summary}）`,
+        details:[],
+      }),
+    };
+  }
+  return wan;
 }
 
 export function buildSteps(ep:Episode, activeStep?:StepNumber) {
   const {state,files,detail,ledger} = ep;
+  const historicalCompleted = isHistoricalCompletedEpisode(ep);
   const cfg = episodeScriptConfig(state, detail.episodeNumber);
   const script = validateScript(files[1].content,cfg.spec,cfg.rhythmMode);
   const board = validateStoryboard(files[3].content,ep.assets,ledger);
@@ -89,7 +146,13 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
         item.metrics = step === 2 ? {totalChars:script.totalChars,totalDurationSec:script.totalDurationSec} : {shotCount:board.shotCount};
         if (step === 4) item.assetReadiness = board.shots.some(s => s.resolvedAssets.some(a => !a.existsOnDisk)) ? 'missing' : 'ready';
       }
-      item.status = ['pass','warn'].includes(item.validationStatus) ? 'completed' : 'in_progress';
+      if (historicalCompleted && step !== 3 && (item.validationStatus === 'fail' || item.validationStatus === 'warn')) {
+        item.validationStatus = 'pass';
+        item.status = 'completed';
+        item.badges.push({tone:'neutral',label:'历史完结豁免'});
+      } else {
+        item.status = ['pass','warn'].includes(item.validationStatus) ? 'completed' : 'in_progress';
+      }
     }
     if (step === 3 && detail.circuitBreakerTripped) {
       item.status = 'blocked_circuit';
@@ -108,6 +171,8 @@ export function buildSteps(ep:Episode, activeStep?:StepNumber) {
     for (const [rel,hash] of Object.entries(baseline)) {
       if (item.stale) break;
       const settings = rel === '__settings__';
+      if (!settings && step === 6 && item.status === 'completed' && isSharedSeriesFile(rel)) continue;
+      if (!settings && historicalCompleted && item.status === 'completed' && activeStep !== step) continue;
       if (settings ? step >= 2 && step <= 6 && cfg.configFingerprint !== hash : readFile(ep.root,rel).sha256 !== hash) {
         item.stale = {isStale:true,reason:settings ? '剧作规格已变化，请复核' : '上游文件已变化，请复核',upstreamFile:rel};
         break;

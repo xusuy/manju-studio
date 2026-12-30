@@ -182,7 +182,7 @@ export function workflowRoutes(runner:Runner) {
     requireInput(kind === 'script' || kind === 'storyboard' || kind === 'happywan');
     requireInput((content === undefined || typeof content === 'string') && (spec === undefined || SCRIPT_SPEC_OPTIONS.includes(spec)));
     requireInput(rhythmMode === undefined || RHYTHM_MODES.includes(rhythmMode));
-    res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec,rhythmMode)});
+    res.json({ok:true,data:validateEpisode(getEpisode(projectId,seasonId,episodeId),kind,content,spec,rhythmMode,{allowHistoricalExempt:content===undefined})});
   });
   router.post(single+'/post-edit/open-folder',(req,res)=>{
     const {projectId,seasonId,episodeId} = req.params;

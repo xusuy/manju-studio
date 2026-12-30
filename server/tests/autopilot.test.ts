@@ -763,3 +763,82 @@ it('voiceLabel 精准提取方括号内定音标签，不把整行标题泄漏�
   ].join('\n').replaceAll('~~~',String.fromCharCode(96).repeat(3)));
   expect(hw.voiceLabel(ep(),'91')).toBe('音色定音·玄光老住持');
 });
+
+it('局部补镜外部任务接入 Runner 后实时进入任务生产大厅并在完成后归档到历史记录',()=>{
+  ready();
+  const stop = vi.fn();
+  const tracker = runner.trackExternalRun({
+    projectId: id,
+    seasonId,
+    episodeId,
+    episodeKey,
+    step: 5,
+    taskKind: 'video_gen',
+    engineLabel: 'HappyWan（局部补镜）',
+    happywanTaskNo: '03',
+    targetAssetRef: '补镜 · 任务03 (0.0s–5.2s)',
+    estimatedCreditsCents: 19890,
+    slotKey: 'video',
+    initialLabel: '正在提交补镜请求…',
+    initialDetail: '提交局部补镜（720P · 5秒）',
+    stop,
+  });
+
+  const snap1 = manager.getSnapshot(id);
+  expect(snap1.slots.video.used).toBe(1);
+  expect(snap1.activeTasks).toHaveLength(1);
+  expect(snap1.activeTasks[0]).toMatchObject({
+    runId: tracker.runId,
+    taskLabel: '补镜 · 任务03 (0.0s–5.2s)',
+    taskCategory: 'video',
+    targetNodeId: 'video:03',
+    status: 'running',
+    percent: 5,
+  });
+
+  tracker.updateProgress(52, '云端正在渲染补镜画面…', { remoteTaskId: 'hw-pk-1', label: '云端补镜渲染中' });
+  const snap2 = manager.getSnapshot(id);
+  expect(snap2.activeTasks[0].percent).toBe(52);
+  expect(snap2.activeTasks[0].detail).toBe('云端正在渲染补镜画面…');
+  expect(snap2.activeTasks[0].remoteTaskId).toBe('hw-pk-1');
+
+  tracker.finish('completed');
+  const snap3 = manager.getSnapshot(id);
+  expect(snap3.slots.video.used).toBe(0);
+  expect(snap3.activeTasks).toHaveLength(0);
+  expect(snap3.recentEvents.some(e => e.runId === tracker.runId && e.status === 'completed')).toBe(true);
+  expect(snap3.todayStats.creditsUsedCents).toBeGreaterThanOrEqual(19890);
+});
+
+it('已完结历史集豁免新规追溯降级与共享账本待复核，未完结新集仍严格校验',()=>{
+  ready();
+  // 写入一条会触发新规 UNNUMBERED_ASSET 报错的分镜表（未编号固定道具）
+  output('分镜表', '|镜01|0|4|近|本季限定道具·防蓝光千里眼|走|无|无|A|');
+  // 共享账本在 Step 6 后发生变更（模拟后续剧集更新全局账本）
+  store.saveState(id, episodeKey, {
+    step6Committed: true,
+    baselines: { 6: { '状态库/06_实时状态账本.json': 'old-hash-from-ep1' } },
+  });
+
+  // 1) 未预装剪映草稿（未完结）：第 4 步必须被新规拦截（in_progress / fail），但第 6 步不因共享账本变动误报待复核
+  const unfinished = ep();
+  expect(unfinished.detail.steps[3].status).toBe('in_progress');
+  expect(unfinished.detail.steps[3].validationStatus).toBe('fail');
+  expect(unfinished.detail.steps[5].stale).toBeUndefined();
+  expect((validateEpisode(unfinished, 'storyboard', undefined, undefined, undefined, { allowHistoricalExempt: true }) as { passed: boolean }).passed).toBe(false);
+
+  // 2) 写入剪映导剪操作单（已完结历史集）：第 4 步自动豁免追溯报错，不降级，仅带中性「历史完结豁免」徽章
+  write(dir + episodeId + '/剪映成片/' + episodeId + '_导剪操作单.json', JSON.stringify({
+    draftName: '测试剧_S01E01_第01集',
+    generatedAt: new Date().toISOString(),
+    totalDurationSec: 68.5,
+  }));
+  const finished = ep();
+  expect(finished.detail.steps[3].status).toBe('completed');
+  expect(finished.detail.steps[3].validationStatus).toBe('pass');
+  expect(finished.detail.steps[3].badges).toContainEqual({ tone: 'neutral', label: '历史完结豁免' });
+  expect(finished.detail.steps[5].stale).toBeUndefined();
+  // 只读检视历史集时不报红，但显式传入编辑内容（重修校验）仍严格按最新规则执行
+  expect((validateEpisode(finished, 'storyboard', undefined, undefined, undefined, { allowHistoricalExempt: true }) as { passed: boolean }).passed).toBe(true);
+  expect((validateEpisode(finished, 'storyboard', '|镜01|0|4|近|本季限定道具·防蓝光千里眼|走|无|无|A|', undefined, undefined, { allowHistoricalExempt: true }) as { passed: boolean }).passed).toBe(false);
+});

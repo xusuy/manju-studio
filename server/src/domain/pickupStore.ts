@@ -17,6 +17,13 @@ import { getProfiles } from './runtimeStore.js';
 import { runOneShotCli } from '../agents/cliAdapter.js';
 import { normalizeShot } from '../validators/happywanValidator.js';
 import { validateEpisode, type Episode } from './pipelineState.js';
+import type { Runner } from '../agents/runner.js';
+
+const PICKUP_CREDITS_PER_SEC: Record<'480p' | '720p' | '1080p', number> = {
+  '480p': 20.46,
+  '720p': 39.78,
+  '1080p': 79.56,
+};
 
 const activePickupProcs = new Map<string, { stop: () => void }>();
 
@@ -703,7 +710,7 @@ export async function estimatePickup(
 export async function startPickupGeneration(
   ep: Episode,
   pickupId: string,
-  options?: { resolution?: '480p' | '720p' | '1080p'; seed?: number; dryRunOnly?: boolean }
+  options?: { resolution?: '480p' | '720p' | '1080p'; seed?: number; dryRunOnly?: boolean; runner?: Runner }
 ): Promise<VideoPickupItem> {
   checkSegment(pickupId);
   if (activePickupProcs.has(pickupId)) {
@@ -758,15 +765,51 @@ export async function startPickupGeneration(
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  activePickupProcs.set(pickupId, { stop: () => child.kill() });
+  let cancelled = false;
+  const stopChild = () => {
+    cancelled = true;
+    child.kill();
+  };
+  activePickupProcs.set(pickupId, { stop: stopChild });
+
+  const parentTaskNo = String(targetItem.taskNo).padStart(2, '0');
+  const rangeText = `${targetItem.startSec.toFixed(1)}s–${targetItem.endSec.toFixed(1)}s`;
+  const pickupLabel = `补镜 · 任务${parentTaskNo} (${rangeText})`;
+  const rate = PICKUP_CREDITS_PER_SEC[targetItem.resolution] ?? PICKUP_CREDITS_PER_SEC['720p'];
+  const estimatedCreditsCents = Math.round(targetItem.durationSec * rate * 100);
+  const tracker = !options?.dryRunOnly && options?.runner
+    ? options.runner.trackExternalRun({
+        projectId: ep.detail.projectId,
+        seasonId: ep.detail.seasonId,
+        episodeId: ep.detail.episodeId,
+        episodeKey: ep.detail.episodeKey,
+        step: 5,
+        taskKind: 'video_gen',
+        engineLabel: 'HappyWan（局部补镜）',
+        happywanTaskNo: parentTaskNo,
+        targetAssetRef: pickupLabel,
+        estimatedCreditsCents,
+        slotKey: 'video',
+        initialLabel: '正在提交补镜请求…',
+        initialDetail: `提交局部补镜（${targetItem.resolution.toUpperCase()} · ${targetItem.durationSec}秒）`,
+        stop: stopChild,
+      })
+    : undefined;
 
   let remoteTaskId: string | undefined;
   let lastErrorLine = '';
+  let progressPct = 10;
   const handleLine = (line: string) => {
     if (/Bearer|METASO_API_KEY|Authorization|https?:/i.test(line)) return;
-    const tid = line.match(/task_id=([A-Za-z0-9_-]+)/)?.[1];
+    const tid = line.match(/\btask_id\s*=\s*([A-Za-z0-9_.-]+)/)?.[1];
     if (tid && tid !== remoteTaskId) {
       remoteTaskId = tid;
+      progressPct = Math.max(progressPct, 20);
+      tracker?.updateProgress(progressPct, '已提交云端补镜任务，等待算力分配…', {
+        label: '云端补镜排队中',
+        remoteTaskId: tid,
+        phase: 'generating',
+      });
       void withProjectLock(ep.detail.projectId, () => {
         const items = readPickupsRaw(ep.root, ep.episodeDir);
         const hit = items.find((x) => x.pickupId === pickupId);
@@ -775,6 +818,24 @@ export async function startPickupGeneration(
           hit.updatedAt = new Date().toISOString();
           writePickupsRaw(ep.root, ep.episodeDir, items);
         }
+      });
+    } else if (/status\s*=\s*(?:queued|pending)/i.test(line)) {
+      progressPct = Math.max(progressPct, 26);
+      tracker?.updateProgress(progressPct, '云端排队等待算力中…', {
+        label: '云端补镜排队中',
+        phase: 'generating',
+      });
+    } else if (/status\s*=\s*(?:running|processing)/i.test(line)) {
+      progressPct = Math.min(86, Math.max(progressPct + 6, 38));
+      tracker?.updateProgress(progressPct, '云端正在渲染补镜画面…', {
+        label: '云端补镜渲染中',
+        phase: 'generating',
+      });
+    } else if (/downloading|下载|已保存|saved/i.test(line)) {
+      progressPct = Math.max(progressPct, 92);
+      tracker?.updateProgress(progressPct, '补镜成片已出，正在下载归档…', {
+        label: '归档补镜底片',
+        phase: 'finalizing',
       });
     }
     if (/error|fail|缺失|异常|终止|未匹配|失败/i.test(line)) lastErrorLine = line.trim().slice(0, 220);
@@ -790,10 +851,22 @@ export async function startPickupGeneration(
     void withProjectLock(ep.detail.projectId, () => {
       const items = readPickupsRaw(ep.root, ep.episodeDir);
       const hit = items.find((x) => x.pickupId === pickupId);
-      if (!hit) return;
-      if (options?.dryRunOnly) {
+      let finalStatus: 'completed' | 'failed' | 'cancelled' = 'failed';
+      let finalError: string | undefined;
+      if (!hit) {
+        tracker?.finish(cancelled ? 'cancelled' : 'failed', cancelled ? '已手动取消补镜任务' : '补镜记录不存在');
+        return;
+      }
+      if (cancelled) {
+        hit.status = 'failed';
+        hit.errorMessage = '已手动取消补镜任务';
+        finalStatus = 'cancelled';
+        finalError = hit.errorMessage;
+      } else if (options?.dryRunOnly) {
         hit.status = code === 0 ? 'draft' : 'failed';
         if (code !== 0) hit.errorMessage = lastErrorLine || `预检失败（退出码 ${code}）`;
+        finalStatus = code === 0 ? 'completed' : 'failed';
+        finalError = hit.errorMessage;
       } else if (code === 0) {
         const mp4 = fs.readdirSync(pickupDirAbs).find((f) => f.toLowerCase().endsWith('.mp4'));
         if (mp4) {
@@ -803,16 +876,22 @@ export async function startPickupGeneration(
           hit.status = 'ready';
           hit.adopted = true;
           hit.errorMessage = undefined;
+          finalStatus = 'completed';
         } else {
           hit.status = 'failed';
           hit.errorMessage = '生成已结束但未找到输出视频文件';
+          finalStatus = 'failed';
+          finalError = hit.errorMessage;
         }
       } else {
         hit.status = 'failed';
         hit.errorMessage = lastErrorLine || `补镜生成失败（退出码 ${code}）`;
+        finalStatus = 'failed';
+        finalError = hit.errorMessage;
       }
       hit.updatedAt = new Date().toISOString();
       writePickupsRaw(ep.root, ep.episodeDir, items);
+      tracker?.finish(finalStatus, finalError);
     });
   });
 

@@ -24,7 +24,7 @@ function startHappywanAutoRecovery(runner:Runner,manager:AutopilotManager) {
   const sweep = async () => {
     const all = [...runner.records.values()];
     const candidates = all.filter(r =>
-      r.taskKind === 'video_gen' && r.status === 'interrupted' && r.remoteTaskId &&
+      r.taskKind === 'video_gen' && !r.targetAssetRef?.startsWith('补镜') && r.status === 'interrupted' && r.remoteTaskId &&
       Date.now() - Date.parse(r.startedAt) < MAX_AGE_MS &&
       !manager.isSupersededInterrupt(r, all)
     );
@@ -61,7 +61,7 @@ export function createApp(options?:{autoRecoverHappywan?:boolean}) {
   const app = express();
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
-  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(),versions,autopilotRoutes(manager));
+  app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(runner),versions,autopilotRoutes(manager));
   app.use('/api/media',media);
   app.use('/api/agents',agentRoutes(runner));
   app.use('/api',()=>{throw new ApiError(404,'NOT_FOUND','接口不存在');});

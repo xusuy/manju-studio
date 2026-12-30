@@ -11,7 +11,7 @@ import type { Response } from 'express';
 import { PIPELINE_STAGES, RHYTHM_MODE_CONFIG, SSE_HEARTBEAT_MS, SSE_MAX_BUFFER_EVENTS, type AgentRunRecord,
   type AgentProgressPayload, type AutopilotConcurrencyConfig, type AutopilotSlotKey, type AutopilotSlotsState,
   type HappyWanValidationReport, type AgentProgressPhase, type AgentStreamEvent, type AgentTaskKind, type GeneratedAssetItem,
-  type StartAgentRunReq, type StoryboardValidationReport } from '@manju/shared';
+  type StartAgentRunReq, type StepNumber, type StoryboardValidationReport } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { getEpisode, seasonDirs, sharedDirs } from '../domain/projectScanner.js';
 import { assembleMount } from '../domain/mountAssembler.js';
@@ -829,5 +829,113 @@ export class Runner {
     this.notify({kind:'started',record});
     current.done=finish();
     return {...record};
+  }
+
+  trackExternalRun(input:{
+    projectId:string;
+    seasonId:string;
+    episodeId:string;
+    episodeKey:string;
+    step:StepNumber;
+    taskKind:AgentTaskKind;
+    engineLabel:string;
+    happywanTaskNo?:string;
+    targetAssetRef?:string;
+    estimatedCreditsCents?:number;
+    slotKey?:AutopilotSlotKey;
+    initialLabel?:string;
+    initialDetail?:string;
+    stop:()=>void;
+  }) {
+    const runId = randomUUID();
+    const startedAt = new Date().toISOString();
+    const stageCode = PIPELINE_STAGES[input.step - 1].stageCode;
+    const record:AgentRunRecord = {
+      runId,
+      projectId:input.projectId,
+      seasonId:input.seasonId,
+      episodeId:input.episodeId,
+      episodeKey:input.episodeKey,
+      step:input.step,
+      stageCode,
+      mode:'cli',
+      taskKind:input.taskKind,
+      happywanTaskNo:input.happywanTaskNo,
+      targetAssetRef:input.targetAssetRef,
+      source:'manual',
+      engineLabel:input.engineLabel,
+      nonSandboxedCli:false,
+      estimatedCreditsCents:input.estimatedCreditsCents,
+      status:'running',
+      startedAt,
+    };
+    const stream = new EventStream();
+    let resolveDone!:()=>void;
+    const done = new Promise<void>(resolve=>{ resolveDone = resolve; });
+    let closed = false;
+    this.records.set(runId,record);
+    this.streams.set(runId,stream);
+    if (input.slotKey) this.slots.set(runId,[input.slotKey]);
+    this.running.set(runId,{stop:input.stop,done});
+    saveRun(record);
+    const initialProgress:AgentProgressPayload = {
+      phase:'mounting',
+      percent:5,
+      headline:input.initialLabel ?? '任务已启动…',
+      detail:input.initialDetail ?? `${input.episodeId} · ${input.targetAssetRef ?? input.engineLabel}`,
+      engineLabel:input.engineLabel,
+      ts:startedAt,
+    };
+    this.latestProgress.set(runId,initialProgress);
+    stream.emit({type:'progress',data:initialProgress});
+    this.notify({kind:'started',record});
+
+    return {
+      runId,
+      updateProgress:(percent:number,detail:string,opts?:{label?:string;remoteTaskId?:string;phase?:AgentProgressPhase})=>{
+        if (closed) return;
+        if (opts?.remoteTaskId && opts.remoteTaskId !== record.remoteTaskId) {
+          record.remoteTaskId = opts.remoteTaskId;
+          saveRun(record);
+        }
+        const payload:AgentProgressPayload = {
+          phase:opts?.phase ?? 'generating',
+          percent:Math.max(1,Math.min(99,Math.round(percent))),
+          headline:opts?.label ?? '云端处理中…',
+          detail,
+          engineLabel:input.engineLabel,
+          ts:new Date().toISOString(),
+        };
+        this.latestProgress.set(runId,payload);
+        stream.emit({type:'progress',data:payload});
+        this.notify({kind:'progress',record,progress:payload});
+      },
+      finish:(status:'completed'|'failed'|'cancelled',errorMessage?:string)=>{
+        if (closed) return;
+        closed = true;
+        record.status = status;
+        record.endedAt = new Date().toISOString();
+        const durationMs = record.durationMs = Date.now() - Date.parse(startedAt);
+        if (errorMessage) record.errorMessage = errorMessage;
+        this.running.delete(runId);
+        this.slots.delete(runId);
+        this.latestProgress.delete(runId);
+        saveRun(record);
+        stream.emit({
+          type:'progress',
+          data:{
+            phase:'finalizing',
+            percent:100,
+            headline:status==='completed' ? '任务已完成' : status==='cancelled' ? '任务已取消' : '任务失败',
+            detail:errorMessage ?? `${input.episodeId} · ${input.targetAssetRef ?? input.engineLabel}`,
+            engineLabel:input.engineLabel,
+            ts:record.endedAt,
+          },
+        });
+        stream.emit({type:'done',data:{status,durationMs}});
+        resolveDone();
+        this.notify({kind:'finished',record});
+      },
+    };
   }
 }

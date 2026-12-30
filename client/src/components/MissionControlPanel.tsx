@@ -184,6 +184,23 @@ function getTaskStatusMeta(status: MissionControlTaskStatus): {
   }
 }
 
+function formatCompletedSummary(item: MissionControlTaskItem): string {
+  if (item.status === 'cancelled') return '已手动取消';
+  const label = item.taskLabel || '';
+  if (label.startsWith('补镜')) return '局部补镜出片完成 · 已归档覆轨';
+  if (/任务\s*9\d/.test(label) || label.includes('定音')) return '480P 干声定音完成 · 已抽音入库';
+  if (item.taskCategory === 'video') return '云端视频出片完成 · 已归档底片';
+  if (item.taskCategory === 'image') return '视觉资产绘制完成 · 已入库同步';
+  if (item.taskCategory === 'postEdit') return '剪映专业版多轨草稿已预装';
+  if (item.taskCategory === 'ledger') return '定稿账本与进度已回写 · 已解锁下集';
+  if (label.includes('节拍')) return '本集笑点与节拍规划已完成';
+  if (label.includes('剧本')) return '单集卡秒剧本已完成并归档';
+  if (label.includes('质检')) return '独立新会话终审质检已通过';
+  if (label.includes('分镜')) return '3D 视听分镜表已拆解归档';
+  if (label.includes('提示词')) return 'HappyWan 视频提示词已编译就绪';
+  return '执行完成并已归档 · 点击直达节点';
+}
+
 export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
   projectId,
   seasonId,
@@ -1040,6 +1057,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         {/* Col 2: Episode Pill */}
         <div className="w-[68px] shrink-0">
           <span
+            title={item.episodeTitle && item.episodeTitle !== item.episodeId ? `${item.episodeId} · ${item.episodeTitle}` : item.episodeId}
             className={cn(
               'inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
               isTaskRunning
@@ -1107,9 +1125,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </span>
           ) : (
             <span className="block truncate text-xs text-zinc-300/90">
-              {item.episodeTitle && item.episodeTitle !== item.episodeId
-                ? item.episodeTitle
-                : '已完成归档 · 点击直达节点'}
+              {formatCompletedSummary(item)}
             </span>
           )}
         </div>
