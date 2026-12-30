@@ -668,7 +668,7 @@ export async function estimatePickup(
   if (!scriptExists) return result;
 
   const output = await new Promise<{ code: number | null; text: string }>((resolve) => {
-    const child = spawn('python', [script, 'estimate', promptAbs, '--tasks', '01', '--resolution', res], {
+    const child = spawn('python', [script, 'estimate', promptAbs, '--tasks', 'all', '--resolution', res], {
       cwd: ep.root,
       windowsHide: true,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
@@ -740,7 +740,7 @@ export async function startPickupGeneration(
     'run',
     promptAbs,
     '--tasks',
-    '01',
+    'all',
     '--resolution',
     targetItem.resolution,
     '--seed',
@@ -777,7 +777,7 @@ export async function startPickupGeneration(
         }
       });
     }
-    if (/error|fail|缺失|异常|终止/i.test(line)) lastErrorLine = line.trim().slice(0, 220);
+    if (/error|fail|缺失|异常|终止|未匹配|失败/i.test(line)) lastErrorLine = line.trim().slice(0, 220);
   };
 
   for (const stream of [child.stdout, child.stderr]) {
