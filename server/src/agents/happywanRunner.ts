@@ -130,8 +130,10 @@ async function invoke(ep:Episode,job:Prepared,command:'run'|'estimate',extra:str
         const lines = createInterface({input});
         lines.on('error',reject);
         lines.on('line',line=>{
-          if (/Bearer|METASO_API_KEY|Authorization|https?:|HTTPError|Response\b|Traceback/i.test(line)) return;
-          try { onLine(line); }
+          if (/Bearer|METASO_API_KEY|Authorization|Traceback|^\s*File\s+"/i.test(line)) return;
+          const sanitized = line.replace(/https?:\/\/\S+/gi,'').replace(/\s{2,}/g,' ').trim();
+          if (!sanitized || /\bHTTPError\b|\bResponse\b/.test(sanitized)) return;
+          try { onLine(sanitized); }
           catch (error) { stop(); reject(error); }
         });
       }
@@ -408,6 +410,7 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
   }
   const dir = path.join(DATA_ROOT,'projects',record.projectId,'happywan-jobs',record.runId);
   saveHappywanJob(record,job.result);
+  const submitErrors:string[] = [];
   const code = await invoke(ep,job,'run',['--seed',String(seed),'--output-dir',dir,'--overwrite'],line=>{
     const id = line.match(/\btask_id\s*=\s*([\w.-]+)/)?.[1];
     const status = line.match(/\bstatus\s*=\s*([\w-]+)/)?.[1]?.toLowerCase();
@@ -432,6 +435,9 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
       progress(zhStatus);
     }
     if (line.includes('已下载')) progress('成片已下载，正在归档版本…');
+    if (/HTTP\s*\d{3}|RuntimeError|ValueError|网络请求失败|超时|timeout|timed out|限流|失败|错误|invalid|error|message/i.test(line)) {
+      submitErrors.push(line.slice(0,220));
+    }
   },signal);
   record.exitCode=code ?? undefined;
   if (!signal.aborted && code===0) {
@@ -502,5 +508,12 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
     }
   }
   if (signal.aborted) stderr('已停止本地轮询，若远端任务已创建（task_id）请以远端状态为准');
-  else requireInput(code===0,'HappyWan 视频生成失败');
+  else if (code!==0) {
+    const rawDetail = submitErrors.slice(-3).join(' | ').trim().slice(0,260);
+    if (!record.remoteTaskId && /\bHTTP\s*(?:400|401|403|404|413|422)\b/i.test(rawDetail)) {
+      record.remoteTerminalStatus = 'failed';
+      saveRun(record);
+    }
+    throw new Error(rawDetail ? `HappyWan 视频生成失败：${rawDetail}` : 'HappyWan 视频生成失败');
+  }
 }
