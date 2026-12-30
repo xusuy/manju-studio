@@ -27,19 +27,47 @@ type WithoutId<T> = T extends unknown ? Omit<T,'id'> : never;
 const stepActions = ['规划本集笑点与节拍','撰写单集卡秒剧本','独立新会话终审质检','拆解 3D 视听分镜',
   '编译 HappyWan 视频提示词','同步状态账本与进度','核验确权证物归档'];
 
-function selectProfile(taskKind:AgentTaskKind,profileId?:string) {
+function selectProfile(taskKind:AgentTaskKind,step:StepNumber,profileId?:string) {
   const enabled = getProfiles().filter(profile=>profile.enabled===true);
   const image = taskKind==='image_gen';
   const postEdit = taskKind==='post_edit';
-  const targetRole = postEdit ? 'post_edit' : image ? 'image_gen' : 'primary';
-  const targetRunner = (image || postEdit) ? 'codex' : 'agy';
-  const selected = profileId!==undefined ? enabled.find(profile=>profile.id===profileId) :
-    enabled.find(profile=>profile.role===targetRole && profile.runnerType===targetRunner) ??
-    enabled.find(profile=>profile.role===targetRole) ??
-    enabled.find(profile=>profile.runnerType===targetRunner) ??
-    (postEdit ? enabled.find(profile=>profile.runnerType==='dsh') : undefined);
-  if (!selected) throw new ApiError(400,'UNSUPPORTED_RUNNER',profileId!==undefined ? '指定的执行器不存在或未启用' :
-    `未检测到本机 ${postEdit ? 'Codex / DSH 后期剪辑引擎' : image ? 'Codex' : 'Neon High (agy)'}，请检查安装后点击重新自动检测`);
+  const geminiBeatOrQa = taskKind==='general' && (step===1 || step===3);
+  if (profileId!==undefined) {
+    const picked = enabled.find(profile=>profile.id===profileId);
+    if (!picked) throw new ApiError(400,'UNSUPPORTED_RUNNER','指定的执行器不存在或未启用');
+    return picked;
+  }
+  let selected;
+  if (image) {
+    selected =
+      enabled.find(profile=>profile.role==='image_gen' && profile.runnerType==='codex') ??
+      enabled.find(profile=>profile.role==='image_gen') ??
+      enabled.find(profile=>profile.runnerType==='codex');
+  } else if (geminiBeatOrQa) {
+    // 节拍规划（Step 1）与剧本质检（Step 3）专用 Gemini Neon (High)
+    selected =
+      enabled.find(profile=>profile.role==='qa' && profile.runnerType==='agy') ??
+      enabled.find(profile=>profile.role==='qa') ??
+      enabled.find(profile=>profile.runnerType==='agy') ??
+      enabled.find(profile=>profile.role==='primary');
+  } else if (postEdit) {
+    // 剪映后期预装优先走 DSH WorkBuddy 池子；若未启用 DSH 再回落 Codex 后期执行器
+    selected =
+      enabled.find(profile=>profile.id==='ai-dsh-workbuddy') ??
+      enabled.find(profile=>profile.runnerType==='dsh') ??
+      enabled.find(profile=>profile.role==='post_edit' && profile.runnerType==='codex') ??
+      enabled.find(profile=>profile.role==='post_edit') ??
+      enabled.find(profile=>profile.runnerType==='codex');
+  } else {
+    // 写剧本、质检后剧本优化、3D分镜、视频提示词、账本回写等其余全流程均走 DSH WorkBuddy 池子
+    selected =
+      enabled.find(profile=>profile.role==='primary' && profile.runnerType==='dsh') ??
+      enabled.find(profile=>profile.runnerType==='dsh') ??
+      enabled.find(profile=>profile.role==='primary') ??
+      enabled.find(profile=>profile.runnerType==='agy');
+  }
+  if (!selected) throw new ApiError(400,'UNSUPPORTED_RUNNER',
+    `未检测到本机 ${image ? 'Codex 生图引擎' : geminiBeatOrQa ? 'Gemini Neon (High) 节拍与质检引擎' : 'DSH WorkBuddy 执行器'}，请检查安装后点击重新自动检测`);
   return selected;
 }
 
@@ -227,19 +255,21 @@ export class Runner {
         targets.push('voice:'+projectId+':'+character);
       }
     }
-    const profile = mode==='cli' && !video ? selectProfile(taskKind,profileId) : undefined;
+    const profile = mode==='cli' && !video ? selectProfile(taskKind,step,profileId) : undefined;
     if (asset && profile) requireInput(profile.runnerType==='codex' && !profile.argsTemplate.some(a=>a.includes('{{outputFile}}')),
       '单资产重绘需要不含步骤输出文件的 Codex 执行器');
-    const keys:AutopilotSlotKey[] = [video ? 'video' : profile?.runnerType==='codex' ||
-      (!profile && (image || postEdit)) ? 'image' : 'text'];
+    const keys:AutopilotSlotKey[] = [video ? 'video' : image || (profile?.runnerType==='codex' && postEdit) ? 'image' : 'text'];
     if (ledgerSync) keys.push('ledger');
     if (postEdit) keys.push('postEdit');
     this.checkCapacity(keys,targets);
     const job = video ? confirmHappywanTask(ep,input) : undefined;
     if (profile && !postEdit && stage.requiresIsolatedSession) requireIsolatedSession(profile);
-    const engineLabel = video ? 'HappyWan' : postEdit ? (profile ? 'AI 后期剪辑引擎' : 'AI 后期剪辑引擎（演练预览）') :
-      profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '') :
-      image ? '本机 Codex（演练预览）' : 'Gemini Neon (High)（演练预览）';
+    const engineLabel = video ? 'HappyWan' : postEdit
+      ? (profile ? (profile.modelLabel || profile.name) : 'DSH · WorkBuddy 池子（演练预览）')
+      : profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '')
+      : image ? '本机 Codex（演练预览）'
+      : (step===1 || step===3) ? 'Gemini Neon (High)（演练预览）'
+      : 'DSH · WorkBuddy 池子（演练预览）';
     const plan = assembleMount(ep,step,taskKind);
     const runId = randomUUID();
     const staging = asset && asset.folder+'/.staging_'+runId+path.extname(asset.name);
@@ -258,7 +288,7 @@ export class Runner {
         : '剧本格式要求：头部显式声明「本集主喜剧引擎（引擎 A–E）」，正文放在 `## 二、` 之后，段落以连续时间轴（如 `0:00-0:17`、`0:17-0:44`… 从 `0:00` 连续衔接至总时长）开头，对白用 `**角色名**（动作/语气）：“台词”`，动作行以 `△ ` 开头。'
     ) : undefined;
     const step6LedgerNote = ledgerSync
-      ? `定稿账本自动回写要求（当前完成集：${seasonId} ${episodeId}，第 ${ep.detail.episodeNumber} 集）：请阅读本集定稿剧本，直接用 write_file 原地更新以下三份文件，并在完成后立即结束：① 状态库/06_实时状态账本.json（必须为合法 UTF-8 JSON，保留原有完整结构与「角色状态账本」数组，同步本集角色欠款、身份/岗位、衣着与道具变更、更新「下集开场无缝衔接」「当前单元进度」「最近更新日期」，并将「已完成集数」更新为至少 ${ep.detail.episodeNumber}）；② ${ep.seasonDir}/07_本季单元点子池与暗线排期.md（更新本集所属弧线与单元状态）；③ PROGRESS.md（更新第 ${ep.detail.episodeNumber} 集进度行与最近更新时间）。严禁修改 规则库/ 与 AGENTS.md。`
+      ? `定稿账本自动回写要求（当前完成集：${seasonId} ${episodeId}，第 ${ep.detail.episodeNumber} 集）：请阅读本集定稿剧本，直接调用文件写入工具（如 write_file / Write）原地更新以下三份文件，并在完成后立即结束：① 状态库/06_实时状态账本.json（必须为合法 UTF-8 JSON，保留原有完整结构与「角色状态账本」数组，同步本集角色欠款、身份/岗位、衣着与道具变更、更新「下集开场无缝衔接」「当前单元进度」「最近更新日期」，并将「已完成集数」更新为至少 ${ep.detail.episodeNumber}）；② ${ep.seasonDir}/07_本季单元点子池与暗线排期.md（更新本集所属弧线与单元状态）；③ PROGRESS.md（更新第 ${ep.detail.episodeNumber} 集进度行与最近更新时间）。严禁修改 规则库/ 与 AGENTS.md。`
       : undefined;
     const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp']);
     const snapshotImageAssets = (targetEp: ReturnType<typeof getEpisode>) => {
@@ -403,7 +433,7 @@ export class Runner {
       ] :
       image ? [buildImageGenPrompt(ep, plan, missingMapInitial, userInstruction)] : [stage.role,...(step <= 2 ? [] : [stage.description]),
       `工作目录：${projectAbs}`,
-      '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（read_file）读取下方挂载文件的绝对路径，再直接调用文件写入工具（write_file，overwrite=true）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
+      '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（如 read_file / Read）读取下方挂载文件的绝对路径，再直接调用文件写入工具（如 write_file / Write）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
       '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
       ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,parallelVideoGuardNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
@@ -683,7 +713,7 @@ export class Runner {
             if (missingMap.size > 0) {
               let imageProfile: ReturnType<typeof selectProfile> | undefined;
               try {
-                imageProfile = selectProfile('image_gen');
+                imageProfile = selectProfile('image_gen', 4);
               } catch (error) {
                 if (!(error instanceof ApiError && error.code==='UNSUPPORTED_RUNNER')) throw error;
                 output('stderr', `检测到 ${missingMap.size} 项缺失资产图，但未检测到已启用的视觉生图引擎，已跳过自动补图。\n`);

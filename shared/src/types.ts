@@ -589,7 +589,7 @@ export interface MountPlan {
 }
 
 export type AgentTaskKind = 'general' | 'image_gen' | 'video_gen' | 'post_edit';
-export type AgentProfileRole = 'primary' | 'image_gen' | 'post_edit' | 'custom';
+export type AgentProfileRole = 'primary' | 'qa' | 'image_gen' | 'post_edit' | 'custom';
 export type AgentProgressPhase =
   | 'mounting'
   | 'prompting'

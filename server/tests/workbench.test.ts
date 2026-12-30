@@ -695,7 +695,7 @@ it('post_edit 任务在无底片时被门禁拦截，有底片时可走演练并
   }
   try {
     const started = (await run({step:6,taskKind:'post_edit',mode:'dry-run',happywanTaskNo:undefined,postEditMode:'rough_only'}).expect(200)).body.data;
-    expect(started).toMatchObject({taskKind:'post_edit',engineLabel:'AI 后期剪辑引擎（演练预览）'});
+    expect(started).toMatchObject({taskKind:'post_edit',engineLabel:'DSH · WorkBuddy 池子（演练预览）'});
     const s = await stream(started.runId);
     expect(s.text).toContain('"status":"completed"');
   } finally {

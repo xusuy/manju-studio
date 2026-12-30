@@ -199,16 +199,18 @@ export class AutopilotManager {
     const profiles=getProfiles().filter(p=>p.enabled && (!p.autoConfigured ||
       (p.resolvedPath && fs.statSync(p.resolvedPath,{throwIfNoEntry:false})?.isFile())));
     const script=(name:string)=>fs.lstatSync(resolveSafeProjectPath(root,'工具/'+name+'.py'),{throwIfNoEntry:false})?.isFile()===true;
-    const hasTextRunner=profiles.some(p=>p.runnerType==='agy');
+    const hasTextRunner=profiles.some(p=>p.runnerType==='dsh' || p.runnerType==='agy');
+    const hasQaRunner=profiles.some(p=>p.runnerType==='agy' || p.role==='qa');
     const hasImageRunner=profiles.some(p=>p.runnerType==='codex' && p.role!=='post_edit') || hasApimartImageFallback(root);
-    const hasPostEditRunner=profiles.some(p=>(p.runnerType==='codex' && p.role==='post_edit') || p.runnerType==='dsh');
+    const hasPostEditRunner=profiles.some(p=>p.runnerType==='dsh' || (p.runnerType==='codex' && p.role==='post_edit'));
     const hasHappywanScript=script('HappyWan视频生成客户端');
     const hasHappywanKey=keyConfigured(root);
     const hasJianyingBuilder=script('剪映草稿构建工具');
     const warnings:string[]=[];
-    if (!hasTextRunner) warnings.push('未启用 agy 编剧执行器');
+    if (!hasTextRunner) warnings.push('未启用 DSH WorkBuddy 主创作执行器');
+    if (!hasQaRunner) warnings.push('未启用 Gemini（agy）节拍与剧本质检执行器');
     if (!hasImageRunner) warnings.push('未启用 Codex 补图执行器');
-    if (!hasPostEditRunner) warnings.push('未启用 Codex 后期剪辑执行器');
+    if (!hasPostEditRunner) warnings.push('未启用 DSH / Codex 后期剪辑执行器');
     if (!hasHappywanScript) warnings.push('缺少工具/HappyWan视频生成客户端.py');
     if (!hasHappywanKey) warnings.push('未配置 HappyWan 密钥');
     if (!hasJianyingBuilder) warnings.push('缺少工具/剪映草稿构建工具.py');

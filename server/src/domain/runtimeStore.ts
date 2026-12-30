@@ -83,18 +83,14 @@ export function getProfiles(): AgentProfile[] {
   const saved: AgentProfile[] = JSON.parse(fs.readFileSync(profiles, 'utf8'));
   const fresh = buildAutoProfiles();
   let result = saved;
-  const needsAgyFix = result.some(p => p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
-    (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands')));
-  if (needsAgyFix) {
-    const freshAgy = fresh.find(p => p.id === 'ai-neon-high');
-    if (freshAgy) {
-      result = result.map(p => (p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
-        (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands')))
-        ? { ...freshAgy, enabled: p.enabled && Boolean(freshAgy.resolvedPath) }
-        : p);
-    }
-  }
   const hasAuto = result.some(p => p.autoConfigured);
+  const freshAgy = fresh.find(p => p.id === 'ai-neon-high');
+  if (freshAgy) {
+    result = result.map(p => (p.id === 'ai-neon-high' && p.autoConfigured && p.runnerType === 'agy' &&
+      (p.promptMode === 'file' || !p.argsTemplate.includes('--disable-slash-commands') || p.role === 'primary'))
+      ? { ...freshAgy, enabled: p.enabled && Boolean(freshAgy.resolvedPath) }
+      : p);
+  }
   const hasPostEdit = result.some(p => p.role === 'post_edit' || p.id === 'ai-codex-post-edit');
   if (hasAuto && !hasPostEdit) {
     const freshPostEdit = fresh.find(p => p.id === 'ai-codex-post-edit');
@@ -107,10 +103,11 @@ export function getProfiles(): AgentProfile[] {
   const hasDsh = result.some(p => p.runnerType === 'dsh' || p.id === 'ai-dsh-workbuddy');
   const freshDsh = fresh.find(p => p.id === 'ai-dsh-workbuddy');
   if (hasAuto && !hasDsh) {
-    if (freshDsh) result = [...result, freshDsh];
-  } else if (freshDsh?.resolvedPath) {
-    result = result.map(p => (p.id === 'ai-dsh-workbuddy' && p.autoConfigured && p.resolvedPath !== freshDsh.resolvedPath)
-      ? { ...p, resolvedPath: freshDsh.resolvedPath }
+    if (freshDsh) result = [freshDsh, ...result];
+  } else if (freshDsh) {
+    result = result.map(p => (p.id === 'ai-dsh-workbuddy' && p.autoConfigured &&
+      (p.role !== 'primary' || (freshDsh.resolvedPath && p.resolvedPath !== freshDsh.resolvedPath)))
+      ? { ...freshDsh, enabled: p.enabled && Boolean(freshDsh.resolvedPath) }
       : p);
   }
   return result;

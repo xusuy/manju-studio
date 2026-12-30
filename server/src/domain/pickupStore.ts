@@ -624,8 +624,12 @@ export async function aiPolishPickupPrompt(
   requireInput(Boolean(instruction), '请先输入本次局部补镜需要修正的内容');
 
   const enabled = getProfiles().filter((p) => p.enabled);
-  const primary = enabled.find((p) => p.role === 'primary') ?? enabled.find((p) => p.runnerType === 'agy');
-  if (!primary) throw new ApiError(400, 'UNSUPPORTED_RUNNER', '未检测到可用的主控 AI 引擎');
+  const primary =
+    enabled.find((p) => p.role === 'primary' && p.runnerType === 'dsh') ??
+    enabled.find((p) => p.runnerType === 'dsh') ??
+    enabled.find((p) => p.role === 'primary') ??
+    enabled.find((p) => p.runnerType === 'agy');
+  if (!primary) throw new ApiError(400, 'UNSUPPORTED_RUNNER', '未检测到可用的 DSH WorkBuddy / 主控 AI 引擎');
 
   const pickupDirRel = `${pickupsRootRel(ep.episodeDir)}/${pickupId}`;
   const promptRel = `${pickupDirRel}/pickup_prompt.md`;
@@ -634,7 +638,7 @@ export async function aiPolishPickupPrompt(
 
   const aiPrompt = [
     '你是 HappyWan 局部补镜（Pickup Shot）视频提示词专家。',
-    `请直接调用 read_file 读取当前补镜提示词草案（绝对路径：${absStr}），结合导演的局部修正需求，精修其中的四段式正文（【概要】【参考素材绑定】【整体设定】【分镜设计】），然后调用 write_file（overwrite=true）原位覆写该文件。`,
+    `请直接调用文件读取工具（如 read_file / Read）读取当前补镜提示词草案（绝对路径：${absStr}），结合导演的局部修正需求，精修其中的四段式正文（【概要】【参考素材绑定】【整体设定】【分镜设计】），然后调用文件写入工具（如 write_file / Write）原位覆写该文件。`,
     `导演本次修正需求：${instruction}`,
     `硬约束：① 严禁增删或改乱「生成设置」和「上传清单」里的 @图片N / @音频N 文件名与顺序；② 正文必须逐一引用全部 @图片N 和 @音频N，严禁泄漏 16:9 / 720P / 总时长等规格参数；③ 穿戴饰物/工牌/道具归属必须写清排他约束（如「仅某角色佩戴、其余角色无该饰物」），彻底根除串挂道具；④ 防分身手/第三只手铁律：若存在 @图片1 前接帧，仅允许将其绑定为「光影色温参考」，严禁绑定为「构图锚点」；同框角色伸手拿取/递交物品时，必须明确写清该角色本人连着肩膀的手臂自然伸出并收回身前（严禁把同一角色双手写死扶在台面又描写「伸手抽走至画面边缘」，严禁画面边缘凭空伸入第三只手）；⑤ 保留原有台词逐字不改、零混响清晰干声；⑥ 严禁运行终端命令或读写项目外路径。`,
   ].join('\n');

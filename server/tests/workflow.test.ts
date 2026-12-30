@@ -183,37 +183,38 @@ it('拒绝错误的角色账本，存量异常数据不影响首页和磁盘底�
 });
 it('未配置时自动探测但不写盘，已保存空列表不被覆盖',async()=>{
   const {body:{data}} = await api.get(profiles).expect(200);
-  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['agy','codex','codex','dsh']);
+  expect(data.map((p:{runnerType:string})=>p.runnerType)).toEqual(['dsh','agy','codex','codex']);
   for (const profile of data) expect(profile.enabled).toBe(Boolean(profile.resolvedPath));
   expect(fs.existsSync(path.join(dataRoot,'agent-profiles.json'))).toBe(false);
   await api.put(profiles).send([]).expect(200);
   expect((await api.get(profiles)).body.data).toEqual([]);
 });
-it('重新自动检测持久化 Neon High、本机 Codex、Codex 6.3 后期剪辑与 DSH WorkBuddy 兜底，手动保存保留引擎字段',async()=>{
+it('重新自动检测持久化 DSH WorkBuddy 主力、Gemini 节拍与质检、Codex 视觉生图与后期备用，手动保存保留引擎字段',async()=>{
   const {body:{data}} = await api.post(profiles+'/auto-configure').expect(200);
   expect(data).toMatchObject([
-    {id:'ai-neon-high',runnerType:'agy',role:'primary',name:'Gemini Neon (High)',modelLabel:'Gemini Neon (High)',
+    {id:'ai-dsh-workbuddy',runnerType:'dsh',role:'primary',name:'DSH · WorkBuddy 池子',modelLabel:'DSH · WorkBuddy 池子',
+      promptMode:'stdin',autoConfigured:true,timeoutSec:1800,argsTemplate:['--profile','acp']},
+    {id:'ai-neon-high',runnerType:'agy',role:'qa',name:'Gemini Neon (High) · 节拍与质检',modelLabel:'Gemini Neon (High)',
       promptMode:'arg',autoConfigured:true,timeoutSec:900,argsTemplate:['-p','{{prompt}}',
         '--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',runnerType:'codex',role:'image_gen',name:'Codex 视觉生图',modelLabel:'本机 Codex',
       promptMode:'stdin',autoConfigured:true,timeoutSec:900,argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
-    {id:'ai-codex-post-edit',runnerType:'codex',role:'post_edit',name:'AI 后期剪辑',modelLabel:'GPT-6.3 Astra',
-      promptMode:'stdin',autoConfigured:true,timeoutSec:1800,argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']},
-    {id:'ai-dsh-workbuddy',runnerType:'dsh',role:'post_edit',name:'DeepSeek Harness（WorkBuddy 池子）',modelLabel:'DSH · WorkBuddy 池子',
-      promptMode:'stdin',autoConfigured:true,timeoutSec:1800,argsTemplate:['--profile','acp']}
+    {id:'ai-codex-post-edit',runnerType:'codex',role:'post_edit',name:'AI 后期剪辑（Codex 备用）',modelLabel:'GPT-6.3 Astra',
+      promptMode:'stdin',autoConfigured:true,timeoutSec:1800,argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ]);
   expect(JSON.parse(fs.readFileSync(path.join(dataRoot,'agent-profiles.json'),'utf8'))).toEqual(data);
   expect((await api.put(profiles).send(data).expect(200)).body.data).toEqual(data);
   expect((await api.get(profiles).expect(200)).body.data).toEqual(data);
-  // 旧版已保存的 2 引擎列表（无 post_edit 且 file 模板）自动平滑升级并补齐后期剪辑引擎与 DSH 兜底
-  const legacy = data.slice(0,2).map((p:Record<string,unknown>)=>p.id==='ai-neon-high'
-    ? {...p,promptMode:'file',argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high']}
-    : p);
+  // 旧版已保存的 2 引擎列表（Gemini=primary 且无 DSH）自动平滑升级：Gemini 转为 qa、补齐 DSH WorkBuddy 为 primary
+  const legacy = data.filter((p:Record<string,unknown>)=>p.id==='ai-neon-high' || p.id==='ai-codex-image')
+    .map((p:Record<string,unknown>)=>p.id==='ai-neon-high'
+      ? {...p,role:'primary',promptMode:'file',argsTemplate:['-p','请严格阅读并执行任务文件：{{promptFile}}','--model','gemini-4-neon-high']}
+      : p);
   fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify(legacy));
   const upgraded = (await api.get(profiles).expect(200)).body.data;
-  expect(upgraded[0]).toMatchObject({id:'ai-neon-high',promptMode:'arg',argsTemplate:expect.arrayContaining(['{{prompt}}'])});
+  expect(upgraded.find((p:Record<string,unknown>)=>p.id==='ai-neon-high')).toMatchObject({id:'ai-neon-high',role:'qa',promptMode:'arg',argsTemplate:expect.arrayContaining(['{{prompt}}'])});
   expect(upgraded.some((p:Record<string,unknown>)=>p.id==='ai-codex-post-edit' && p.role==='post_edit')).toBe(true);
-  expect(upgraded.some((p:Record<string,unknown>)=>p.id==='ai-dsh-workbuddy' && p.runnerType==='dsh')).toBe(true);
+  expect(upgraded.some((p:Record<string,unknown>)=>p.id==='ai-dsh-workbuddy' && p.runnerType==='dsh' && p.role==='primary')).toBe(true);
 });
 it('拒绝非法引擎字段、危险参数、未知任务类型和未就绪的自动路由',async()=>{
   const profile = {id:'test',name:'测试',runnerType:'node',promptMode:'stdin',argsTemplate:[],timeoutSec:12,enabled:false};
@@ -324,7 +325,7 @@ it('dry-run SSE 全流、断线补发、结束自动关闭，运行目录无新�
   const stream = events((await api.get(url).expect(200)).text);
   expect(stream.map(e=>e.type)).toEqual(['meta','mount','progress','progress','prompt','progress','stdout','stdout','stdout',
     'progress','validation','progress','done']);
-  expect(stream[0].data).toMatchObject({taskKind:'general',engineLabel:'Gemini Neon (High)（演练预览）'});
+  expect(stream[0].data).toMatchObject({taskKind:'general',engineLabel:'DSH · WorkBuddy 池子（演练预览）'});
   expect(stream.find(event=>event.type==='validation')?.data).toMatchObject({kind:'script',report:{passed:false}});
   expect(events((await api.get(url).set('Last-Event-ID','6')).text)).toEqual(stream.slice(6));
   expect(fs.existsSync(path.join(dataRoot,'projects',projectId,'runs'))).toBe(false);
@@ -845,14 +846,9 @@ it('Codex 额度用尽时输出可读中文报错，且 post_edit 自动降级�
   expect(errEv?.data.message).toContain('2:50 PM');
   launchQuota.mockRestore();
 
-  // 场景 B：启用 DSH WorkBuddy 兜底时，Codex 报错后自动切换至 DSH 完成导剪操作单
-  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([codexPost,dshPost]));
-  const launchFallback = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,profile,_prompt,output,validating)=>{
-    if (profile.runnerType === 'codex') {
-      output('stderr','ERROR: You’ve hit your usage limit. try again at 2:50 PM.\n');
-      validating();
-      return {stop:vi.fn(),done:Promise.resolve({exitCode:1,readonlyAuditViolation:[]})};
-    }
+  // 场景 B：启用 DSH WorkBuddy 时，post_edit 直接优先走 DSH 完成导剪操作单（不再浪费 Codex 额度）
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([dshPost,codexPost]));
+  const launchDshFirst = vi.spyOn(adapter,'runCli').mockImplementation((_ep,_step,_id,profile,_prompt,output,validating)=>{
     if (profile.runnerType === 'dsh') {
       const cutDir = path.join(epDir,'剪映成片');
       fs.mkdirSync(cutDir,{recursive:true});
@@ -864,14 +860,54 @@ it('Codex 额度用尽时输出可读中文报错，且 post_edit 自动降级�
     validating();
     return {stop:vi.fn(),done:Promise.resolve({exitCode:1,readonlyAuditViolation:[]})};
   });
-  onTestFinished(()=>{launchFallback.mockRestore();});
+  onTestFinished(()=>{launchDshFirst.mockRestore();});
   const okRun = await api.post(runs).send({projectId:id,seasonId,episodeId,step:5,mode:'cli',taskKind:'post_edit'}).expect(200);
   const okStream = events((await api.get(runs+'/'+okRun.body.data.runId+'/stream').expect(200)).text);
-  expect(launchFallback).toHaveBeenCalledTimes(2);
-  expect(launchFallback.mock.calls[0][3].runnerType).toBe('codex');
-  expect(launchFallback.mock.calls[1][3].runnerType).toBe('dsh');
+  expect(launchDshFirst).toHaveBeenCalledTimes(1);
+  expect(launchDshFirst.mock.calls[0][3].runnerType).toBe('dsh');
   expect(okStream.at(-1)?.data).toMatchObject({status:'completed'});
   expect((await api.get(runs+'/'+okRun.body.data.runId).expect(200)).body.data.profileId).toBe('ai-dsh-workbuddy');
+});
+
+it('AI 编排路由：节拍(Step1)与质检(Step3)走 Gemini，出图走 Codex，写剧本/优化/分镜/提示词/账本/后期走 DSH WorkBuddy',async()=>{
+  const adapter = await import('../src/agents/cliAdapter.js');
+  const dshPrimary = {id:'ai-dsh-workbuddy',name:'DSH · WorkBuddy 池子',runnerType:'dsh',role:'primary',modelLabel:'DSH · WorkBuddy 池子',promptMode:'stdin',argsTemplate:['--profile','acp'],timeoutSec:60,enabled:true};
+  const geminiQa = {id:'ai-neon-high',name:'Gemini Neon (High) · 节拍与质检',runnerType:'agy',role:'qa',modelLabel:'Gemini Neon (High)',promptMode:'arg',argsTemplate:['-p','{{prompt}}'],timeoutSec:60,enabled:true};
+  const codexImg = {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',promptMode:'stdin',argsTemplate:[],timeoutSec:60,enabled:true};
+  fs.writeFileSync(path.join(dataRoot,'agent-profiles.json'),JSON.stringify([dshPrimary,geminiQa,codexImg]));
+
+  const id = 'AI编排路由测试';
+  await api.post('/api/projects').send({...project,name:id}).expect(200);
+  const epDir = path.join(root,id,dir);
+  fs.writeFileSync(path.join(epDir,'第01集_节拍表.md'),'### 第 1 拍\n开场');
+  fs.writeFileSync(path.join(epDir,'第01集_剧本.md'),'## 二、正文\n### 【第1拍】00:00—01:30\n△ 起势\n**甲**（说）：“出发。”');
+  fs.writeFileSync(path.join(epDir,'第01集_质检报告.md'),'- **审核结论**：PASS');
+  fs.writeFileSync(path.join(epDir,'第01集_分镜表.md'),'|镜01|0|4|近|场景01|推进|无|无|S|');
+  fs.writeFileSync(path.join(epDir,'第01集_HappyWan提示词.md'),'### 任务 01｜对应镜号：[镜01]\n自定义时长 4 秒 分辨率 720P 音轨 关闭');
+  const pickedRunners: Record<string,string> = {};
+  const spy = vi.spyOn(adapter,'runCli').mockImplementation((_ep,step,_id,profile,_prompt,_out,validating)=>{
+    pickedRunners[`${step}:${profile.role}:${profile.runnerType}`] = profile.id;
+    validating();
+    return {stop:vi.fn(),done:Promise.resolve({exitCode:0,readonlyAuditViolation:[]})};
+  });
+  onTestFinished(()=>{spy.mockRestore();});
+
+  const cases: Array<{step:number;taskKind:'general'|'image_gen';expectRunner:string}> = [
+    {step:1,taskKind:'general',expectRunner:'agy'},
+    {step:2,taskKind:'general',expectRunner:'dsh'},
+    {step:3,taskKind:'general',expectRunner:'agy'},
+    {step:4,taskKind:'general',expectRunner:'dsh'},
+    {step:4,taskKind:'image_gen',expectRunner:'codex'},
+    {step:5,taskKind:'general',expectRunner:'dsh'},
+    {step:6,taskKind:'general',expectRunner:'dsh'},
+  ];
+  for (const c of cases) {
+    spy.mockClear();
+    const res = await api.post(runs).send({projectId:id,seasonId,episodeId,step:c.step,mode:'cli',taskKind:c.taskKind,skipAutoImageGen:true}).expect(200);
+    await api.get(runs+'/'+res.body.data.runId+'/stream').expect(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][3].runnerType).toBe(c.expectRunner);
+  }
 });
 
 it('视觉生图 Codex 失败时绝不降级到 DSH，而是自动切至本机 APIMart 生图平台完成补图',async()=>{

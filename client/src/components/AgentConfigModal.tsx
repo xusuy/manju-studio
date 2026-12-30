@@ -22,17 +22,18 @@ interface AgentConfigModalProps {
 }
 
 const PRIMARY_TASKS = [
-  '节拍规划',
   '卡秒剧本',
-  '独立质检',
+  '质检后剧本优化',
   '分镜拆解',
   '视频提示词',
   '账本回写',
+  '剪映多轨预装',
+  '补镜精修',
 ] as const;
 
-const IMAGE_TASKS = ['角色定妆', '三视图', '核心道具', '场景母图'] as const;
+const QA_TASKS = ['节拍规划', '独立新会话剧本质检'] as const;
 
-const POST_EDIT_TASKS = ['底片体检', '剪映多轨草稿', '字幕与UI对齐', '导剪路标单'] as const;
+const IMAGE_TASKS = ['角色定妆', '三视图', '核心道具', '场景母图', '失败切 APIMart'] as const;
 
 export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
   open,
@@ -95,7 +96,16 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
 
   const primaryProfile = useMemo(
     () =>
-      profiles.find((p) => p.role === 'primary') ??
+      profiles.find((p) => p.role === 'primary' && p.runnerType === 'dsh') ??
+      profiles.find((p) => p.runnerType === 'dsh') ??
+      profiles.find((p) => p.role === 'primary'),
+    [profiles]
+  );
+
+  const qaProfile = useMemo(
+    () =>
+      profiles.find((p) => p.role === 'qa' && p.runnerType === 'agy') ??
+      profiles.find((p) => p.role === 'qa') ??
       profiles.find((p) => p.runnerType === 'agy'),
     [profiles]
   );
@@ -104,14 +114,6 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
     () =>
       profiles.find((p) => p.role === 'image_gen') ??
       profiles.find((p) => p.runnerType === 'codex' && p.role !== 'post_edit'),
-    [profiles]
-  );
-
-  const postEditProfile = useMemo(
-    () =>
-      profiles.find((p) => p.role === 'post_edit') ??
-      profiles.find((p) => p.id === 'ai-codex-post-edit') ??
-      profiles.find((p) => p.runnerType === 'codex'),
     [profiles]
   );
 
@@ -124,23 +126,23 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
     return undefined;
   };
 
-  const primaryProbe = getProbeFor(primaryProfile, 'agy');
+  const primaryProbe = getProbeFor(primaryProfile, 'dsh');
+  const qaProbe = getProbeFor(qaProfile, 'agy');
   const imageProbe = getProbeFor(imageProfile, 'codex');
-  const postEditProbe = getProbeFor(postEditProfile, 'codex');
 
   const primaryReady = Boolean(
     primaryProbe ? primaryProbe.available : primaryProfile?.resolvedPath && primaryProfile.enabled
   );
+  const qaReady = Boolean(
+    qaProbe ? qaProbe.available : qaProfile?.resolvedPath && qaProfile.enabled
+  );
   const imageReady = Boolean(
     imageProbe ? imageProbe.available : imageProfile?.resolvedPath && imageProfile.enabled
   );
-  const postEditReady = Boolean(
-    postEditProbe ? postEditProbe.available : postEditProfile?.resolvedPath && postEditProfile.enabled
-  );
 
   const primaryPath = primaryProbe?.resolvedPath ?? primaryProfile?.resolvedPath;
+  const qaPath = qaProbe?.resolvedPath ?? qaProfile?.resolvedPath;
   const imagePath = imageProbe?.resolvedPath ?? imageProfile?.resolvedPath;
-  const postEditPath = postEditProbe?.resolvedPath ?? postEditProfile?.resolvedPath;
 
   const handleAutoConfigure = async () => {
     setDetecting(true);
@@ -262,10 +264,10 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       </div>
                       <div>
                         <div className="text-xs font-medium text-[#EDD08A]">
-                          主创作引擎（除生图外全流程）
+                          主力执行引擎（剧本 / 优化 / 分镜 / 剪映等全流程）
                         </div>
                         <h3 className="mt-0.5 text-base font-semibold text-white">
-                          AI 创作引擎
+                          DSH · WorkBuddy 池子
                         </h3>
                       </div>
                     </div>
@@ -328,10 +330,10 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       </div>
                       <div>
                         <div className="text-xs font-medium text-[#7DD3FC]">
-                          视觉生图引擎（生图专用）
+                          视觉生图引擎（出图专用 · 兜底 APIMart）
                         </div>
                         <h3 className="mt-0.5 text-base font-semibold text-white">
-                          AI 视觉生图引擎
+                          本机 Codex
                         </h3>
                       </div>
                     </div>
@@ -385,7 +387,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                   </div>
                 </div>
 
-                {/* Post-Edit Engine Card */}
+                {/* Beat & QA Engine Card (Gemini) */}
                 <div className="card-tactile flex flex-col rounded-2xl bg-gradient-to-b from-[#111E1D] via-[#12141B] to-[#0E0F14] p-5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
@@ -394,10 +396,10 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       </div>
                       <div>
                         <div className="text-xs font-medium text-[#5EEAD4]">
-                          后期剪辑引擎（剪映预装专用）
+                          节拍与质检引擎（仅用于节拍规划 & 剧本质检）
                         </div>
                         <h3 className="mt-0.5 text-base font-semibold text-white">
-                          AI 后期剪辑引擎
+                          Gemini Neon (High)
                         </h3>
                       </div>
                     </div>
@@ -407,7 +409,7 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                     <span
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
-                        postEditReady
+                        qaReady
                           ? 'border-[#34D399]/35 bg-[#34D399]/15 text-[#6EE7B7]'
                           : 'border-[#E2B354]/40 bg-[#E2B354]/15 text-[#F5D08A]'
                       )}
@@ -415,18 +417,18 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                       <span
                         className={cn(
                           'h-2 w-2 rounded-full',
-                          postEditReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
+                          qaReady ? 'bg-[#34D399]' : 'bg-[#E2B354]'
                         )}
                       />
-                      {postEditReady ? '已自动就绪' : '未检测到本机剪辑引擎'}
-                      {postEditReady && postEditProbe?.version && (
-                        <span className="font-mono text-zinc-200">· {postEditProbe.version}</span>
+                      {qaReady ? '已自动就绪' : '未检测到本机 Gemini (agy)'}
+                      {qaReady && qaProbe?.version && (
+                        <span className="font-mono text-zinc-200">· {qaProbe.version}</span>
                       )}
                     </span>
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-1.5">
-                    {POST_EDIT_TASKS.map((task) => (
+                    {QA_TASKS.map((task) => (
                       <span
                         key={task}
                         className="rounded-full border border-[#2DD4BF]/25 bg-[#2DD4BF]/[0.08] px-2.5 py-1 text-xs text-[#99F6E4]"
@@ -440,12 +442,12 @@ export const AgentConfigModal: React.FC<AgentConfigModalProps> = ({
                     <div className="rounded-lg border border-white/[0.08] bg-black/30 px-3 py-2 font-mono text-xs text-zinc-300">
                       <span className="text-zinc-400">路径：</span>
                       <span className="break-all">
-                        {postEditPath || (postEditReady ? '已通过 PATH 自动识别' : '未找到本机后期剪辑引擎可执行文件')}
+                        {qaPath || (qaReady ? '已通过 PATH 自动识别' : '未找到本机 agy 可执行文件')}
                       </span>
                     </div>
-                    {!postEditReady && postEditProbe?.error && (
+                    {!qaReady && qaProbe?.error && (
                       <p className="mt-2 text-xs leading-relaxed text-[#FCA5A5]">
-                        {postEditProbe.error}
+                        {qaProbe.error}
                       </p>
                     )}
                   </div>

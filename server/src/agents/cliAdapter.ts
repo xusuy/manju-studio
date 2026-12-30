@@ -120,18 +120,18 @@ export function buildAutoProfiles():AgentProfile[] {
   const codexPath = executable('codex');
   const dshPath = executable('dsh');
   return [
-    {id:'ai-neon-high',name:'Gemini Neon (High)',runnerType:'agy',role:'primary',modelLabel:'Gemini Neon (High)',
+    {id:'ai-dsh-workbuddy',name:'DSH · WorkBuddy 池子',runnerType:'dsh',role:'primary',modelLabel:'DSH · WorkBuddy 池子',
+      autoConfigured:true,resolvedPath:dshPath,enabled:Boolean(dshPath),promptMode:'stdin',timeoutSec:1800,
+      argsTemplate:['--profile','acp']},
+    {id:'ai-neon-high',name:'Gemini Neon (High) · 节拍与质检',runnerType:'agy',role:'qa',modelLabel:'Gemini Neon (High)',
       autoConfigured:true,resolvedPath:agyPath,enabled:Boolean(agyPath),promptMode:'arg',timeoutSec:900,
       argsTemplate:['-p','{{prompt}}','--model','gemini-4-neon-high','--mode','accept-edits','--disable-slash-commands','--print-timeout','15m']},
     {id:'ai-codex-image',name:'Codex 视觉生图',runnerType:'codex',role:'image_gen',modelLabel:'本机 Codex',
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:900,
       argsTemplate:['exec','--skip-git-repo-check','--sandbox','workspace-write','-']},
-    {id:'ai-codex-post-edit',name:'AI 后期剪辑',runnerType:'codex',role:'post_edit',modelLabel:'GPT-6.3 Astra',
+    {id:'ai-codex-post-edit',name:'AI 后期剪辑（Codex 备用）',runnerType:'codex',role:'post_edit',modelLabel:'GPT-6.3 Astra',
       autoConfigured:true,resolvedPath:codexPath,enabled:Boolean(codexPath),promptMode:'stdin',timeoutSec:1800,
-      argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']},
-    {id:'ai-dsh-workbuddy',name:'DeepSeek Harness（WorkBuddy 池子）',runnerType:'dsh',role:'post_edit',modelLabel:'DSH · WorkBuddy 池子',
-      autoConfigured:true,resolvedPath:dshPath,enabled:Boolean(dshPath),promptMode:'stdin',timeoutSec:1800,
-      argsTemplate:['--profile','acp']}
+      argsTemplate:['exec','--model','gpt-6.3-astra','--skip-git-repo-check','--sandbox','workspace-write','-']}
   ];
 }
 
@@ -164,7 +164,7 @@ export function requireIsolatedSession(profile:AgentProfile) {
 
 export function checkProfile(p:AgentProfile):AgentProfile {
   requireInput(p && typeof p.id==='string' && p.id.trim() && typeof p.name==='string' && typeof p.enabled==='boolean' &&
-    (p.role===undefined || ['primary','image_gen','post_edit','custom'].includes(p.role)) &&
+    (p.role===undefined || ['primary','qa','image_gen','post_edit','custom'].includes(p.role)) &&
     (p.modelLabel===undefined || typeof p.modelLabel==='string') &&
     (p.autoConfigured===undefined || typeof p.autoConfigured==='boolean') &&
     ['stdin','file','arg'].includes(p.promptMode) && Number.isSafeInteger(p.timeoutSec) && p.timeoutSec>0 &&
@@ -408,6 +408,131 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
   return {stop,done};
 }
 
+async function runOneShotDshAcp(cwd:string, checked:AgentProfile, args:string[], prompt:string, timeoutMs:number) {
+  const cmd = dshDirectCommand(checked.resolvedPath!, args);
+  const child = spawn(cmd.file, cmd.args, {
+    cwd,
+    env: environment(),
+    shell: false,
+    windowsHide: true,
+    windowsVerbatimArguments: cmd.verbatim,
+    detached: !windows,
+  });
+  let stdout = '';
+  let stderr = '';
+  const cleanup = () => {
+    try { child.stdin.end(); } catch { /* ignore */ }
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+    if (windows) spawnSync(system('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, shell: false, stdio: 'ignore' });
+    else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* ignore */ }
+  };
+  let rpcId = 0;
+  const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+  const rejectAll = (err: Error) => {
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+  };
+  const send = (payload: Record<string, unknown>) => {
+    if (!child.stdin.writable) throw new Error('DSH ACP 通道已关闭');
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n');
+  };
+  const request = (method: string, params: Record<string, unknown>) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const id = ++rpcId;
+      pending.set(id, { resolve, reject });
+      try { send({ id, method, params }); }
+      catch (err) { pending.delete(id); reject(err instanceof Error ? err : new Error(String(err))); }
+    });
+  const rl = createInterface({ input: child.stdout });
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg: Record<string, unknown>;
+    try { msg = JSON.parse(trimmed); } catch { stdout = (stdout + trimmed + '\n').slice(-4000); return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (typeof msg.id === 'number' && !('method' in msg)) {
+      const waiter = pending.get(msg.id);
+      if (!waiter) return;
+      pending.delete(msg.id);
+      if ('error' in msg && msg.error) {
+        const e = msg.error as Record<string, unknown>;
+        waiter.reject(new Error(`DSH ACP 调用失败：${typeof e === 'object' ? String(e.message ?? JSON.stringify(e)) : String(e)}`));
+      } else {
+        waiter.resolve((msg.result && typeof msg.result === 'object' ? msg.result : {}) as Record<string, unknown>);
+      }
+      return;
+    }
+    const method = typeof msg.method === 'string' ? msg.method : '';
+    const params = (msg.params && typeof msg.params === 'object' ? msg.params : {}) as Record<string, unknown>;
+    if (method === 'session/update') {
+      const upd = (params.update && typeof params.update === 'object' ? params.update : {}) as Record<string, unknown>;
+      if (upd.sessionUpdate === 'agent_message_chunk') {
+        const content = (upd.content && typeof upd.content === 'object' ? upd.content : {}) as Record<string, unknown>;
+        if (content.type === 'text' && typeof content.text === 'string') stdout = (stdout + content.text).slice(-4000);
+      }
+    } else if (method === 'session/request_permission' && typeof msg.id === 'number') {
+      const opts = Array.isArray(params.options) ? params.options as Array<Record<string, unknown>> : [];
+      const chosen = opts.find(o => o.kind === 'allow_once') ?? opts.find(o => o.kind === 'allow_always') ?? opts[0];
+      const outcome = chosen?.optionId ? { outcome: 'selected', optionId: chosen.optionId } : { outcome: 'cancelled' };
+      try { send({ id: msg.id, result: { outcome } }); } catch { /* ignore */ }
+    } else if (method && typeof msg.id === 'number') {
+      try { send({ id: msg.id, error: { code: -32601, message: 'not offered by manju-studio' } }); } catch { /* ignore */ }
+    }
+  });
+  child.stderr?.setEncoding('utf8').on('data', d => { stderr = (stderr + d).slice(-2000); });
+  child.on('error', err => rejectAll(err));
+  child.once('close', code => rejectAll(new Error(`DSH 进程提前退出（退出码 ${code ?? '未知'}）`)));
+
+  let exitCode: number | null = 0;
+  const timer = setTimeout(() => {
+    stderr = (stderr + '\n执行超时').slice(-2000);
+    exitCode = 1;
+    rejectAll(new Error('执行超时'));
+    cleanup();
+  }, timeoutMs);
+  try {
+    await request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: 'manju-studio', version: '1.0.0' },
+    });
+    const opened = await request('session/new', { cwd, mcpServers: [] });
+    const sessionId = String(opened.sessionId ?? '');
+    if (!sessionId) throw new Error('DSH 未返回 sessionId');
+    const configOpts = Array.isArray(opened.configOptions) ? opened.configOptions as Array<Record<string, unknown>> : [];
+    const modelOpt = configOpts.find(o => o.category === 'model' || o.id === 'model');
+    const flatten = (opt?: Record<string, unknown>) => {
+      const raw = Array.isArray(opt?.options) ? opt.options as Array<Record<string, unknown>> : [];
+      return raw.flatMap(item => Array.isArray(item.options) ? item.options as Array<Record<string, unknown>> : [item]);
+    };
+    const candidates = modelOpt
+      ? flatten(modelOpt).map(c => String(c.value ?? ''))
+      : ((opened.models as Record<string, unknown> | undefined)?.availableModels as Array<Record<string, unknown>> | undefined ?? [])
+          .map(m => String(m.modelId ?? ''));
+    const preferred =
+      candidates.find(v => v === '["workbuddy","deepseek-v4.1-flash"]') ??
+      candidates.find(v => /workbuddy/i.test(v) && /deepseek/i.test(v)) ??
+      candidates.find(v => /workbuddy/i.test(v));
+    if (preferred) {
+      if (modelOpt) await request('session/set_config_option', { sessionId, configId: modelOpt.id, value: preferred });
+      else await request('session/set_model', { sessionId, modelId: preferred });
+    }
+    const res = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
+    if (res.stopReason && res.stopReason !== 'end_turn') {
+      stderr = (stderr + `\nDSH 未正常完成（${String(res.stopReason)}）`).slice(-2000);
+      exitCode = 1;
+    }
+  } catch (err) {
+    stderr = (stderr + '\n' + (err instanceof Error ? err.message : String(err))).slice(-2000);
+    exitCode = 1;
+  } finally {
+    clearTimeout(timer);
+    rl.close();
+    cleanup();
+  }
+  return { exitCode, stdout, stderr };
+}
+
 export async function runOneShotCli(cwd:string, profile:AgentProfile, prompt:string, timeoutMs = 180_000) {
   const checked = checkProfile(profile);
   requireInput(checked.enabled && checked.resolvedPath);
@@ -421,6 +546,9 @@ export async function runOneShotCli(cwd:string, profile:AgentProfile, prompt:str
     '{{outputFile}}': cwd,
   };
   const args = checked.argsTemplate.map(a => a.replace(/\{\{\w+\}\}/g, key => values[key as keyof typeof values] ?? a));
+  if (checked.runnerType === 'dsh') {
+    return runOneShotDshAcp(cwd, checked, args, prompt, timeoutMs);
+  }
   if (checked.runnerType === 'agy' && !args.includes('--disable-slash-commands')) {
     args.push('--disable-slash-commands');
   }
