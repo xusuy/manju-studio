@@ -414,17 +414,20 @@ export class Runner {
     const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
     const postEditPlanRel = `${ep.episodeDir}/剪映成片/${episodeId}_剪映编排单.json`;
     const postEditCueRel = `${ep.episodeDir}/剪映成片/${episodeId}_导剪操作单.json`;
+    const postEditAuditStep = profile?.runnerType === 'dsh'
+      ? '2) 极速声画对齐（DSH 纯文本高速通道，严禁循环折腾与生成拼图）：当前引擎为纯文本模型，**禁止生成关键帧拼图，也禁止尝试调用 view_image 或反复写检测脚本**。请直接读取已挂载的定稿剧本、分镜表、HappyWan 视频提示词与第 1 步生成的底片体检报告（其中已给出每条主视频实测精确时长、画面左右构图、安全区坐标与路线 A 全息停留窗口）；最多允许执行 **1 次** 轻量 Python/FFmpeg 音频响度检测脚本（耗时 ≤ 15 秒，只输出每条主视频每 0.5 秒的 RMS dB / 静音与瞬态冲击点摘要，若 `_声画快检/快检数据.json` 已存在可直接读取复用），然后立即进入第 3 步写盘（全流程控制在 5 轮工具调用内完成）。'
+      : '2) 声画核对（极速零卡死方案，严禁阻塞与大包）：**本机网络对 OpenAI 云端文件上传（oaiusercontent.com）会触发 300 秒死等超时，因此禁止调用 video_understanding，也禁止在工具输出里一次性塞入 input_audio 音频二进制或超过 4 张大图（单轮图片总 base64 超过 500KB 会卡死 WebSocket 连接）**。请直接用 1 次本机 Python + FFmpeg 脚本同时完成两件事：① 为每条当前生效主视频生成轻量化 1fps 关键帧缩略拼图（单张 JPEG 严格压缩至 ≤ 80KB，例如单帧宽 240px、4 列、quality=75，逐张或每 2 张分批调用 view_image 亲眼核对动作落点、构图与避脸空域）；② 对每条主视频提取每 0.5 秒的音频响度（RMS dB、峰值 dB、静音区间与高频瞬态冲击点），结合已挂载的定稿剧本/分镜表/提示词，精确判定每句台词真实起止秒数、原片已自带哪些环境/动作音效、以及哪些关键卡点缺失必须人工补音。整个声画核对须在 60 秒内完成，随后立即进入第 3 步写盘。';
     const prompt = (job ? ['HappyWan 任务 '+happywanTaskNo,job.result.resolution,mode==='dry-run'?'仅本地预检':'已确认估价'] :
       asset ? [plan.role,'仅重绘单张资产：'+asset.rel,...files,userInstruction,
         '防热门 IP 视觉撞型铁律：坚持原创东方仙侠剪裁与克制配色，严禁模仿或撞型热门动漫/游戏 IP 角色特征，确保通过视频平台版权审核。',
         '必须保持原图文件格式，禁止改写原图或其他任何文件。唯一允许的输出路径：'+staging] :
       postEdit ? [
-        '你是漫剧后期导剪与剪映草稿预装引擎（具备原生音视频理解能力）。目标：亲眼看画面、亲耳听每条 AI 底片的原生音轨，帮后期剪辑师在剪映专业版中生成「纯净未切主轨 + 精修透明全息 UI 合成卡 + 全时长 BGM 配乐规划轨 + 精简必补音效规划轨（彻底过滤原片自带音效）」，绝不越权乱切视频、绝不混入旧版本废片、绝不生成粗糙字幕。',
+        '你是漫剧后期导剪与剪映草稿预装引擎。目标：结合底片实测时长、音频响度包络与定稿剧本/分镜/提示词，帮后期剪辑师在剪映专业版中生成「纯净未切主轨 + 精修透明全息 UI 合成卡 + 全时长 BGM 配乐规划轨 + 精简必补音效规划轨（彻底过滤原片自带音效）」，绝不越权乱切视频、绝不混入旧版本废片、绝不生成粗糙字幕。',
         `工作目录：${projectAbs}`,
         `当前集：${seasonId} ${episodeId}（${episodeKey}），构建模式：${postEditMode === 'rough_only' ? 'rough_only（仅纯净未切主轨+隐藏规划轨）' : 'full（纯净主轨+精修全息UI卡+全时长BGM规划轨+必补音效规划轨+库音自动铺轨）'}`,
         '请按以下 3 步顺序执行：',
         `1) 在项目根目录运行：python 工具/剪映草稿构建工具.py probe "${ep.episodeDir}" --skip-asr，读取生成的「${ep.episodeDir}/剪映成片/${episodeId}_底片体检报告.json」，获取每条当前生效主视频底片的实测时长、路线A 全息UI/绿幕图以及「共享资产库/05_音效与配乐库/」清单。`,
-        '2) 声画核对（极速零卡死方案，严禁阻塞与大包）：**本机网络对 OpenAI 云端文件上传（oaiusercontent.com）会触发 300 秒死等超时，因此禁止调用 video_understanding，也禁止在工具输出里一次性塞入 input_audio 音频二进制或超过 4 张大图（单轮图片总 base64 超过 500KB 会卡死 WebSocket 连接）**。请直接用 1 次本机 Python + FFmpeg 脚本同时完成两件事：① 为每条当前生效主视频生成轻量化 1fps 关键帧缩略拼图（单张 JPEG 严格压缩至 ≤ 80KB，例如单帧宽 240px、4 列、quality=75，逐张或每 2 张分批调用 view_image 亲眼核对动作落点、构图与避脸空域）；② 对每条主视频提取每 0.5 秒的音频响度（RMS dB、峰值 dB、静音区间与高频瞬态冲击点），结合已挂载的定稿剧本/分镜表/提示词，精确判定每句台词真实起止秒数、原片已自带哪些环境/动作音效、以及哪些关键卡点缺失必须人工补音。整个声画核对须在 60 秒内完成，随后立即进入第 3 步写盘。',
+        postEditAuditStep,
         `3) 结合亲耳听音看画的结果、已挂载定稿剧本/分镜表/提示词与《10_音色混响与剪辑规范.md》，编写/更新编排单 JSON：${postEditPlanRel}（写完即可结束，片场宿主机后端会自动执行 剪映草稿构建工具.py build 将草稿注册到剪映专业版草稿箱，无需在沙箱内跨盘写入剪映目录）。硬规范：① mainClips 只列当前生效实拍主视频，一刀不切、严禁挂载 .versions 备选轨、严禁在集末追加 SKIP 纯黑屏镜（若本集已有已采纳的局部补镜，宿主机脚本会自动铺设「01B_补镜覆轨」并在对应区间静音主轨，无需改动 mainClips）；② 严禁生成字幕轨（字幕交剪映自带识别字幕）；③ uiOverlays 只放剧情需要的全息 UI 与花字卡片（统一走「天道征信终端 · 新中式玄玉全息玻璃风」预设：scroll_debt 玉金契约/估价、warning_modal 朱砂限高/定损、pink_bill 绯霞玫金曝光账单、ad_popup 暖金普法插播、hologram_notice 通用公告并可指定 accent: gold|crimson|rose|amber），每张 UI 文案必须遵守「大字报 3 锚点、正文核心汉字 ≤ 22 字」瘦身铁律，且同一时间画面最多只允许出现 1 张简洁 UI（严禁左右并排或同时叠放多张 UI 卡，如需合并信息请浓缩为单卡），全剧风格严格统一、严禁混用花哨割裂画风，由工具向量合成透明 RGBA 卡并避开画面实测人脸空域、配剪映进出场动画，严禁生成「本内容由AI辅助生成」水印标识；④ nativeAudioAudit 逐任务记录你亲耳听出的原片自带音效与台词区间，标明哪些原声保留不动；⑤ bgmArcs 按真实完整起止时长（startSec→endSec）输出全集配乐情绪段落（mode:"music" 含 mood/title/entryExit/volumeHint/assetStem/jianyingKeyword/dialogueDuckRanges；喜剧冷场或真空死寂段显式用 mode:"silence" 标明禁铺BGM）；⑥ cueMarkers 严控数量，只放亲耳听完确认缺失或偏弱的 🔴 必补招牌音效/UI音/混响切断/死寂切点（标明 priority:"must"|"optional" 与 volumeHint），严禁把原片已自带的风雷/环境/普通动作声塞进轨道；⑦ broadcastTexts（按需输出，无则省略或空数组）：若本集剧本包含需要剪映后期「文本朗读」的系统广播/天道广播/玉质POS机播报/普法广告语音，必须逐条写入 broadcastTexts（字段：startSec、endSec、speaker、voiceHint、text），其中 text 必须是 100% 纯净可直接点朗读的播报原文（严禁掺入 [系统广播] 或任何括号备注，防止剪映朗读出备注），宿主机工具会自动创建默认闭眼的「07_系统播报待朗读_点朗读即可」轨供剪辑师一键点朗读并挂大喇叭音效！`,
         '硬铁律：严禁修改 规则库/ 与 AGENTS.md；剪映草稿由宿主机脚本按单一同名最新版直接覆盖并清理历史 _vN 副本；禁止修改剧本/分镜/提示词文档。',
         ...files,
@@ -492,7 +495,7 @@ export class Runner {
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
       const beforeImages = image ? snapshotImageAssets(ep) : undefined;
       if (staging) fs.mkdirSync(path.dirname(resolveSafeProjectPath(ep.root,staging,{forWrite:true})),{recursive:true});
-      const cli = runCli(ep,step,runId,profile,prompt,output,validating);
+      const cli = runCli(ep,step,runId,profile,prompt,output,validating,{reasoningEffort:ledgerSync ? 'low' : undefined});
       const details = postEdit
         ? ['正在对本集视频底片做帧率/切镜/语音时间轴体检…','正在对齐剧本零错字字幕与路线 A 全息/绿幕叠加…','正在写入剪映专业版多轨草稿与导剪路标操作单…']
         : image

@@ -196,6 +196,7 @@ export interface CliResult {
   readonlyAuditViolation:string[];
   error?:string;
 }
+export type DshReasoningEffort = 'low' | 'high' | 'max';
 function dshDirectCommand(resolvedPath:string,args:string[]) {
   if (windows && /\.(cmd|bat)$/i.test(resolvedPath)) {
     const dir = dshAcpDir(resolvedPath) ?? path.dirname(resolvedPath);
@@ -210,7 +211,7 @@ function dshDirectCommand(resolvedPath:string,args:string[]) {
 }
 
 function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:string,
-  output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void) {
+  output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void,reasoningEffort?:DshReasoningEffort) {
   const cmd = dshDirectCommand(checked.resolvedPath!,args);
   const before = snapshot(ep.root);
   const child = spawn(cmd.file,cmd.args,{cwd:ep.root,env:environment(),shell:false,windowsHide:true,
@@ -328,10 +329,23 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
         candidates.find(v=>v==='["workbuddy","deepseek-v4.1-flash"]') ??
         candidates.find(v=>/workbuddy/i.test(v) && /deepseek/i.test(v)) ??
         candidates.find(v=>/workbuddy/i.test(v));
+      let activeConfigOpts = configOpts;
       if (preferred) {
         output('stdout',`[DSH 模型] 已切换至 WorkBuddy 池子：${preferred}\n`);
-        if (modelOpt) await request('session/set_config_option',{sessionId,configId:modelOpt.id,value:preferred});
-        else await request('session/set_model',{sessionId,modelId:preferred});
+        if (modelOpt) {
+          const switched = await request('session/set_config_option',{sessionId,configId:modelOpt.id,value:preferred});
+          if (Array.isArray(switched.configOptions)) activeConfigOpts = switched.configOptions as Array<Record<string,unknown>>;
+        } else {
+          await request('session/set_model',{sessionId,modelId:preferred});
+        }
+      }
+      if (reasoningEffort) {
+        const effortOpt = activeConfigOpts.find(o=>o.id==='reasoning_effort' || o.category==='thought_level');
+        const effortValues = flatten(effortOpt).map(c=>String(c.value ?? ''));
+        if (effortOpt && (!effortValues.length || effortValues.includes(reasoningEffort))) {
+          await request('session/set_config_option',{sessionId,configId:effortOpt.id,value:reasoningEffort});
+          output('stdout',`[DSH 推理强度] 已切换为 ${reasoningEffort}\n`);
+        }
       }
       const res = await request('session/prompt',{sessionId,prompt:[{type:'text',text:prompt}]});
       if (res.stopReason && res.stopReason !== 'end_turn') {
@@ -355,7 +369,7 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
 }
 
 export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,prompt:string,
-  output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void) {
+  output:(channel:'stdout'|'stderr',chunk:string)=>void,onValidating:()=>void,options?:{reasoningEffort?:DshReasoningEffort}) {
   const checked = checkProfile(profile);
   requireInput(checked.enabled && checked.resolvedPath);
   const promptFile = path.join(DATA_ROOT,runId+'.txt');
@@ -366,7 +380,7 @@ export function runCli(ep:Episode,step:number,runId:string,profile:AgentProfile,
   };
   const args = checked.argsTemplate.map(a=>a.replace(/\{\{\w+\}\}/g,key=>values[key as keyof typeof values]));
   if (checked.runnerType==='dsh') {
-    return runDshAcpCli(ep,checked,args,prompt,output,onValidating);
+    return runDshAcpCli(ep,checked,args,prompt,output,onValidating,options?.reasoningEffort);
   }
   if (checked.runnerType==='agy' && !args.includes('--disable-slash-commands')) {
     args.push('--disable-slash-commands');
