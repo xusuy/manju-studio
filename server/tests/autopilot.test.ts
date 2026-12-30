@@ -842,3 +842,52 @@ it('已完结历史集豁免新规追溯降级与共享账本待复核，未完�
   expect((validateEpisode(finished, 'storyboard', undefined, undefined, undefined, { allowHistoricalExempt: true }) as { passed: boolean }).passed).toBe(true);
   expect((validateEpisode(finished, 'storyboard', '|镜01|0|4|近|本季限定道具·防蓝光千里眼|走|无|无|A|', undefined, undefined, { allowHistoricalExempt: true }) as { passed: boolean }).passed).toBe(false);
 });
+
+it('历史流水线接口自动归档停止批次、支持按 batchId 查任务明细并回填历史运行记录',async()=>{
+  ready();
+  // 模拟一个早期未写入 autopilot-batches.json 的历史批次（仅存在于 runs 记录中）
+  const legacyBatchId = 'legacy-batch-001';
+  const legacyRun: AgentRunRecord = {
+    runId: 'legacy-run-1',
+    projectId: id,
+    seasonId,
+    episodeId,
+    episodeKey,
+    step: 5,
+    stageCode: '4B',
+    mode: 'cli',
+    taskKind: 'video_gen',
+    source: 'autopilot',
+    batchId: legacyBatchId,
+    happywanTaskNo: '01',
+    engineLabel: 'HappyWan',
+    nonSandboxedCli: false,
+    estimatedCreditsCents: 15912,
+    status: 'completed',
+    startedAt: '2026-12-28T01:00:00.000Z',
+    endedAt: '2026-12-28T01:05:00.000Z',
+    durationMs: 300000,
+  };
+  runner.records.set(legacyRun.runId, legacyRun);
+
+  // 启动并停止一个新批次
+  const s = start({ videoResolutionPolicy: '720p', maxBatchCredits: 5000 });
+  const activeBatchId = s.batchId!;
+  await manager.stop(id, false);
+
+  const batches = manager.getBatches(id);
+  expect(batches.length).toBeGreaterThanOrEqual(2);
+  const stoppedBatch = batches.find(b => b.batchId === activeBatchId);
+  const legacyBatch = batches.find(b => b.batchId === legacyBatchId);
+  expect(stoppedBatch).toBeDefined();
+  expect(stoppedBatch?.status).toBe('stopped');
+  expect(stoppedBatch?.config?.videoResolutionPolicy).toBe('720p');
+  expect(legacyBatch).toBeDefined();
+  expect(legacyBatch?.inferredFromRuns).toBe(true);
+  expect(legacyBatch?.batchSpentCreditsCents).toBe(15912);
+
+  // 按 batchId 过滤任务明细
+  const legacyHistory = manager.getHistory(id, { batchId: legacyBatchId });
+  expect(legacyHistory.items).toHaveLength(1);
+  expect(legacyHistory.items[0].batchId).toBe(legacyBatchId);
+});

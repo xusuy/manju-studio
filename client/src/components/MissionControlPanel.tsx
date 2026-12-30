@@ -1368,6 +1368,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <>
               <button
                 type="button"
+                onClick={onOpenConfig}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#38BDF8]/15 px-3 text-xs font-semibold text-[#E0F2FE] transition hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/25"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] animate-pulse" />
+                自动流水线
+              </button>
+              <button
+                type="button"
                 disabled={actionBusy}
                 onClick={() => void handlePause()}
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
@@ -1387,6 +1395,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </>
           ) : autopilot?.status === 'paused' ? (
             <>
+              <button
+                type="button"
+                onClick={onOpenConfig}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/[0.14] bg-white/[0.05] px-3 text-xs font-medium text-zinc-100 transition hover:border-[#E2B354]/50 hover:text-white"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                自动流水线
+              </button>
               <button
                 type="button"
                 disabled={actionBusy}
@@ -1412,7 +1428,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/60 bg-gradient-to-b from-[#E2B354]/25 to-[#E2B354]/15 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_22px_-8px_rgba(226,179,84,0.8)] transition hover:border-[#E2B354]/90 hover:from-[#E2B354]/35 active:scale-[0.98]"
             >
               <Play className="h-3 w-3 fill-current text-[#E2B354]" />
-              启动自动流水线
+              自动流水线
             </button>
           )}
         </div>
@@ -1667,7 +1683,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                     ))}
                   </div>
                   <p className="mt-3 text-center text-xs text-zinc-400">
-                    全自动流水线已就绪 · 点击右上角「启动自动流水线」开启无人值守生产
+                    全自动流水线已就绪 · 点击右上角「自动流水线」开启无人值守生产或查看历史批次
                   </p>
                 </div>
               ) : (

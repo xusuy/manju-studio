@@ -5,6 +5,7 @@ export function autopilotRoutes(manager:AutopilotManager) {
   const router=Router();
   const base='/:projectId/autopilot' as const;
   router.get(base,(req,res)=>res.json({ok:true,data:manager.getSnapshot(req.params.projectId)}));
+  router.get(base+'/batches',(req,res)=>res.json({ok:true,data:manager.getBatches(req.params.projectId)}));
   router.get(base+'/history',(req,res)=>res.json({ok:true,data:manager.getHistory(req.params.projectId,req.query)}));
   router.get(base+'/stream',(req,res)=>manager.subscribe(req.params.projectId,res));
   router.post(base+'/start',(req,res)=>res.json({ok:true,data:manager.start(req.params.projectId,req.body)}));

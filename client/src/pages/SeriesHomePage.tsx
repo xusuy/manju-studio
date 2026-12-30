@@ -2058,6 +2058,8 @@ export const SeriesHomePage: React.FC = () => {
         project={project}
         season={selectedSeason}
         capabilities={missionSnapshot?.capabilities ?? null}
+        snapshot={missionSnapshot}
+        onSnapshotChange={(next) => setMissionSnapshot(next)}
         onClose={() => setAutopilotConfigOpen(false)}
         onStarted={() => {
           void api

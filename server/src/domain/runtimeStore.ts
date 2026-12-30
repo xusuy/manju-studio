@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentProfile, AgentRunRecord, AutopilotState, RhythmMode, ScriptSpec, StepNumber } from '@manju/shared';
+import type { AgentProfile, AgentRunRecord, AutopilotBatchRecord, AutopilotState, RhythmMode, ScriptSpec, StepNumber } from '@manju/shared';
 import { DATA_ROOT } from '../config.js';
 import { buildAutoProfiles } from '../agents/cliAdapter.js';
 import { checkSegment, projectRoot } from '../security/pathGuard.js';
@@ -41,6 +41,12 @@ function autopilotFile(id:string) {
   return path.join(projects,id,'autopilot.json');
 }
 
+function autopilotBatchesFile(id:string) {
+  projectRoot(id);
+  checkSegment(id);
+  return path.join(projects,id,'autopilot-batches.json');
+}
+
 export function readAutopilotState(id:string):AutopilotState | undefined {
   const file = autopilotFile(id);
   if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file,'utf8'));
@@ -48,6 +54,21 @@ export function readAutopilotState(id:string):AutopilotState | undefined {
 
 export function saveAutopilotState(id:string,state:AutopilotState) {
   atomicWrite(autopilotFile(id),state);
+}
+
+export function readAutopilotBatches(id:string):AutopilotBatchRecord[] {
+  const file = autopilotBatchesFile(id);
+  if (!fs.existsSync(file)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file,'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveAutopilotBatches(id:string,batches:AutopilotBatchRecord[]) {
+  atomicWrite(autopilotBatchesFile(id),batches.slice(0,100));
 }
 
 export function readState(id: string): Record<string, EpisodeState> {

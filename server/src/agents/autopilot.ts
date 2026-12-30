@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import { MAX_QA_RETRIES, PIPELINE_STAGES, SSE_HEARTBEAT_MS, type AgentRunRecord, type AutopilotBatchConfig,
-  type AutopilotCapabilityCheck, type AutopilotEpisodeState, type AutopilotHistoryPage, type AutopilotSlotKey,
-  type AutopilotState, type EpisodeDetail, type HappyWanValidationReport, type MissionControlSnapshot,
-  type MissionControlTaskItem, type RecoverInterruptedRunResult, type StartAgentRunReq, type StartAutopilotReq,
+  type AutopilotBatchEpisodeSummary, type AutopilotBatchRecord, type AutopilotCapabilityCheck,
+  type AutopilotEpisodeState, type AutopilotHistoryPage, type AutopilotSlotKey, type AutopilotState,
+  type EpisodeDetail, type HappyWanValidationReport, type MissionControlSnapshot, type MissionControlTaskItem,
+  type RecoverInterruptedRunResult, type StartAgentRunReq, type StartAutopilotReq,
   type StoryboardValidationReport } from '@manju/shared';
 import { ApiError, found, requireInput } from '../errors.js';
 import { projectRoot, resolveSafeProjectPath } from '../security/pathGuard.js';
-import { getProfiles, readAutopilotState, saveAutopilotState, saveRun } from '../domain/runtimeStore.js';
+import { getProfiles, readAutopilotBatches, readAutopilotState, saveAutopilotBatches, saveAutopilotState, saveRun } from '../domain/runtimeStore.js';
 import { getEpisode, scanProject } from '../domain/projectScanner.js';
 import { createEpisode } from '../domain/projectScaffolder.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
@@ -26,8 +27,28 @@ type Work = AutopilotEpisodeState & {
   retryAfter?:number;
   retryStep?:Task['step']; // 旧批次加载时迁入 pendingRetrySteps
 };
-type HistoryQuery = Partial<Record<'cursor'|'limit'|'days'|'seasonId'|'episodeKey'|'status'|'q',string|number>>;
+type HistoryQuery = Partial<Record<'cursor'|'limit'|'days'|'seasonId'|'episodeKey'|'batchId'|'status'|'q',string|number>>;
 const now = ()=>new Date().toISOString();
+
+function mergeIntervalsMs(runs:AgentRunRecord[]) {
+  const intervals = runs
+    .map(r => {
+      const s = Date.parse(r.startedAt);
+      const e = r.endedAt ? Date.parse(r.endedAt) : r.durationMs ? s + r.durationMs : Date.now();
+      return Number.isFinite(s) && Number.isFinite(e) && e > s ? [s, e] as [number, number] : null;
+    })
+    .filter((v): v is [number, number] => v !== null)
+    .sort((a, b) => a[0] - b[0]);
+  if (!intervals.length) return 0;
+  let total = 0;
+  let [curS, curE] = intervals[0];
+  for (let i = 1; i < intervals.length; i++) {
+    const [ns, ne] = intervals[i];
+    if (ns <= curE) curE = Math.max(curE, ne);
+    else { total += curE - curS; curS = ns; curE = ne; }
+  }
+  return total + (curE - curS);
+}
 const runnable = (w:Work)=>w.status==='running' || w.status==='queued';
 const taskKey = (t:Task)=>t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.happywanTaskNo :
   t.taskKind==='post_edit' ? 'postEdit' : 'step:'+t.step);
@@ -124,9 +145,52 @@ export class AutopilotManager {
     return state;
   }
 
-  private save(s:AutopilotState) {
+  private buildBatchRecord(s:AutopilotState,statusOverride?:AutopilotBatchRecord['status']):AutopilotBatchRecord|null {
+    if (!s.batchId) return null;
+    const batchRuns=[...this.runner.records.values()].filter(r=>r.projectId===s.projectId && r.batchId===s.batchId);
+    const startedAt=s.startedAt ?? batchRuns.map(r=>r.startedAt).sort()[0] ?? s.updatedAt;
+    const status=statusOverride ?? s.status;
+    const terminal=status==='completed' || status==='failed' || status==='stopped' || status==='idle';
+    const endedAt=terminal ? (batchRuns.map(r=>r.endedAt).filter(Boolean).sort().at(-1) ?? s.updatedAt) : undefined;
+    const episodes:AutopilotBatchEpisodeSummary[]=s.episodes.map(ep=>{
+      const epRuns=batchRuns.filter(r=>r.episodeKey===ep.episodeKey);
+      return {
+        episodeKey:ep.episodeKey,seasonId:ep.seasonId,episodeId:ep.episodeId,
+        episodeNumber:ep.episodeNumber,title:ep.title,status:ep.status,
+        spentCreditsCents:ep.spentCreditsCents,ledgerDone:ep.ledgerDone,postEditDone:ep.postEditDone,
+        lastError:ep.lastError,taskCount:epRuns.length,
+        completedTaskCount:epRuns.filter(r=>r.status==='completed').length,
+        failedTaskCount:epRuns.filter(r=>r.status==='failed').length,
+        durationMs:mergeIntervalsMs(epRuns),
+      };
+    });
+    const runDuration=mergeIntervalsMs(batchRuns);
+    const wallDuration=startedAt ? Math.max(0,(endedAt ? Date.parse(endedAt) : Date.now())-Date.parse(startedAt)) : 0;
+    return {
+      batchId:s.batchId,projectId:s.projectId,seasonId:s.seasonId,status,
+      pauseReason:s.pauseReason,config:s.config,startedAt,endedAt,updatedAt:s.updatedAt,
+      durationMs:runDuration || wallDuration,
+      batchSpentCreditsCents:s.batchSpentCreditsCents,
+      totalTasks:batchRuns.length,
+      completedTasks:batchRuns.filter(r=>r.status==='completed').length,
+      failedTasks:batchRuns.filter(r=>r.status==='failed').length,
+      episodes,
+    };
+  }
+
+  private archiveBatch(s:AutopilotState,statusOverride?:AutopilotBatchRecord['status']) {
+    const rec=this.buildBatchRecord(s,statusOverride);
+    if (!rec) return;
+    const list=readAutopilotBatches(s.projectId).filter(b=>b.batchId!==rec.batchId);
+    list.unshift(rec);
+    list.sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
+    saveAutopilotBatches(s.projectId,list);
+  }
+
+  private save(s:AutopilotState,statusOverride?:AutopilotBatchRecord['status']) {
     s.updatedAt=now();
     saveAutopilotState(s.projectId,s);
+    if (s.batchId) this.archiveBatch(s,statusOverride);
     this.broadcast(s.projectId);
   }
 
@@ -242,7 +306,7 @@ export class AutopilotManager {
     s.pauseReason=undefined;
     for (const w of s.episodes) if (w.status!=='completed' && w.status!=='skipped') w.status='cancelled';
     this.queued.delete(id);
-    this.save(s);
+    this.save(s,'stopped');
     this.syncLimits();
     if (cancelRunning) await Promise.all(this.runner.active().filter(r=>r.projectId===id && r.batchId===s.batchId)
       .map(r=>this.runner.cancel(r.runId)));
@@ -796,7 +860,7 @@ export class AutopilotManager {
     return [...this.runner.records.values()].filter(r=>r.projectId===s.projectId).map((r):MissionControlTaskItem=>{
       const progress=this.runner.latestProgress.get(r.runId);
       const w=s.episodes.find(e=>e.episodeKey===r.episodeKey);
-      return {id:r.runId,runId:r.runId,projectId:r.projectId,seasonId:r.seasonId,episodeId:r.episodeId,
+      return {id:r.runId,runId:r.runId,batchId:r.batchId,projectId:r.projectId,seasonId:r.seasonId,episodeId:r.episodeId,
         episodeKey:r.episodeKey,episodeNumber:w?.episodeNumber ?? Number(r.episodeKey.split('E')[1]),
         episodeTitle:w?.title ?? r.episodeId,...describe(r),status:r.status,source:r.source ?? 'manual',
         startedAt:r.startedAt,endedAt:r.endedAt,durationMs:r.durationMs ?? Date.now()-Date.parse(r.startedAt),
@@ -806,13 +870,100 @@ export class AutopilotManager {
     }).sort((a,b)=>b.startedAt!.localeCompare(a.startedAt!) || b.id.localeCompare(a.id));
   }
 
+  getBatches(id:string):AutopilotBatchRecord[] {
+    const current=this.load(id);
+    const map=new Map<string,AutopilotBatchRecord>();
+    for (const rec of readAutopilotBatches(id)) map.set(rec.batchId,rec);
+    if (current.batchId) {
+      const liveRec=this.buildBatchRecord(current,current.status==='idle' ? 'stopped' : current.status);
+      if (liveRec) map.set(liveRec.batchId,liveRec);
+    }
+    // 从历史 runs/*.json 自动回填尚未归档进 autopilot-batches.json 的旧批次
+    const byBatch=new Map<string,AgentRunRecord[]>();
+    for (const r of this.runner.records.values()) {
+      if (r.projectId!==id || !r.batchId) continue;
+      const arr=byBatch.get(r.batchId) ?? [];
+      arr.push(r);
+      byBatch.set(r.batchId,arr);
+    }
+    let episodeTitleMap:Map<string,string>|null=null;
+    const resolveTitle=(epKey:string,fallback:string)=>{
+      if (!episodeTitleMap) {
+        episodeTitleMap=new Map();
+        try {
+          const {detail}=scanProject(id);
+          for (const se of detail.seasons) for (const ep of se.episodes) episodeTitleMap.set(ep.episodeKey,ep.title);
+        } catch { /* ignore */ }
+      }
+      return episodeTitleMap.get(epKey) ?? fallback;
+    };
+    for (const [batchId,runs] of byBatch.entries()) {
+      const existing=map.get(batchId);
+      if (existing) {
+        // 用最新运行记录刷新任务计数与实际耗时
+        existing.totalTasks=Math.max(existing.totalTasks,runs.length);
+        existing.completedTasks=runs.filter(r=>r.status==='completed').length;
+        existing.failedTasks=runs.filter(r=>r.status==='failed').length;
+        const mergedMs=mergeIntervalsMs(runs);
+        if (mergedMs>0) existing.durationMs=mergedMs;
+        continue;
+      }
+      const sorted=[...runs].sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
+      const startedAt=sorted[0].startedAt;
+      const endedAt=sorted.map(r=>r.endedAt ?? r.startedAt).sort().at(-1);
+      const epMap=new Map<string,AgentRunRecord[]>();
+      for (const r of sorted) {
+        const list=epMap.get(r.episodeKey) ?? [];
+        list.push(r);
+        epMap.set(r.episodeKey,list);
+      }
+      const episodes:AutopilotBatchEpisodeSummary[]=[...epMap.entries()].map(([epKey,epRuns])=>{
+        const sample=epRuns[0];
+        const epNum=Number(epKey.split('E')[1]) || Number(sample.episodeId.replace(/\D/g,'')) || 1;
+        const spent=epRuns.filter(r=>r.status==='completed').reduce((n,r)=>n+(r.estimatedCreditsCents ?? 0),0);
+        const hasFail=epRuns.some(r=>r.status==='failed');
+        const hasRunning=epRuns.some(r=>r.status==='running');
+        const ledgerDone=epRuns.some(r=>r.step===6 && r.status==='completed');
+        const postEditDone=epRuns.some(r=>r.taskKind==='post_edit' && r.status==='completed');
+        const epStatus:AutopilotBatchEpisodeSummary['status'] = hasRunning ? 'running' : (postEditDone || ledgerDone) ? 'completed' : hasFail ? 'paused_error' : 'completed';
+        return {
+          episodeKey:epKey,seasonId:sample.seasonId,episodeId:sample.episodeId,episodeNumber:epNum,
+          title:resolveTitle(epKey,sample.episodeId),
+          status:epStatus,
+          spentCreditsCents:spent,ledgerDone,postEditDone,
+          lastError:epRuns.filter(r=>r.errorMessage).at(-1)?.errorMessage,
+          taskCount:epRuns.length,
+          completedTaskCount:epRuns.filter(r=>r.status==='completed').length,
+          failedTaskCount:epRuns.filter(r=>r.status==='failed').length,
+          durationMs:mergeIntervalsMs(epRuns),
+        };
+      }).sort((a,b)=>a.episodeNumber-b.episodeNumber);
+      const totalSpent=episodes.reduce((n,e)=>n+e.spentCreditsCents,0);
+      const allCompleted=episodes.every(e=>e.status==='completed');
+      map.set(batchId,{
+        batchId,projectId:id,seasonId:sorted[0].seasonId,
+        status:allCompleted ? 'completed' : 'stopped',
+        config:null,startedAt,endedAt,updatedAt:endedAt ?? startedAt,
+        durationMs:mergeIntervalsMs(sorted),
+        batchSpentCreditsCents:totalSpent,
+        totalTasks:sorted.length,
+        completedTasks:sorted.filter(r=>r.status==='completed').length,
+        failedTasks:sorted.filter(r=>r.status==='failed').length,
+        episodes,
+        inferredFromRuns:true,
+      });
+    }
+    return [...map.values()].sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
+  }
+
   getHistory(id:string,query:HistoryQuery={}):AutopilotHistoryPage {
-    const {seasonId,episodeKey,status}=query;
+    const {seasonId,episodeKey,batchId,status}=query;
     const limit=Number(query.limit ?? 30), days=Number(query.days ?? 0);
     requireInput(Number.isSafeInteger(limit) && limit>0 && Number.isSafeInteger(days) && days>=0);
     const q=String(query.q ?? '').trim().toLowerCase();
     const matches=this.items(this.load(id)).filter(t=>
       (!seasonId || t.seasonId===seasonId) && (!episodeKey || t.episodeKey===episodeKey) &&
+      (!batchId || t.batchId===batchId) &&
       (!status || status==='all' || t.status===status) && (!days || Date.parse(t.startedAt!)>=Date.now()-days*86400000) &&
       (!q || [t.taskLabel,t.episodeTitle,t.episodeKey,t.episodeId,t.runId,t.errorMessage].join(' ').toLowerCase().includes(q)));
     const start=query.cursor ? matches.findIndex(t=>t.id===query.cursor)+1 : 0;

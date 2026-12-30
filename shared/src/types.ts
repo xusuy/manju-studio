@@ -777,6 +777,42 @@ export interface AutopilotState {
   reservations: Record<string, AutopilotBudgetReservation>;
 }
 
+export interface AutopilotBatchEpisodeSummary {
+  episodeKey: string;
+  seasonId: string;
+  episodeId: string;
+  episodeNumber: number;
+  title: string;
+  status: AutopilotEpisodeStatus;
+  spentCreditsCents: number;
+  ledgerDone: boolean;
+  postEditDone: boolean;
+  lastError?: string;
+  taskCount: number;
+  completedTaskCount: number;
+  failedTaskCount: number;
+  durationMs: number;
+}
+
+export interface AutopilotBatchRecord {
+  batchId: string;
+  projectId: string;
+  seasonId: string;
+  status: AutopilotStatus | 'stopped';
+  pauseReason?: string;
+  config: AutopilotBatchConfig | null;
+  startedAt: string;
+  endedAt?: string;
+  updatedAt: string;
+  durationMs: number;
+  batchSpentCreditsCents: number;
+  totalTasks: number;
+  completedTasks: number;
+  failedTasks: number;
+  episodes: AutopilotBatchEpisodeSummary[];
+  inferredFromRuns?: boolean;
+}
+
 export type MissionControlTaskStatus =
   | 'running'
   | 'queued'
@@ -790,6 +826,7 @@ export type MissionControlTaskStatus =
 export interface MissionControlTaskItem {
   id: string;
   runId?: string;
+  batchId?: string;
   projectId: string;
   seasonId: string;
   episodeId: string;

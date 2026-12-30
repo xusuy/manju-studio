@@ -7,6 +7,7 @@ import type {
   ApiResponse,
   AutoBeatReq,
   AutoBeatResult,
+  AutopilotBatchRecord,
   AutopilotHistoryPage,
   AutopilotState,
   CreateProjectReq,
@@ -591,11 +592,15 @@ export const api = {
   getAutopilotSnapshot: (projectId: string) =>
     apiFetch<MissionControlSnapshot>(`/projects/${enc(projectId)}/autopilot`),
 
+  listAutopilotBatches: (projectId: string) =>
+    apiFetch<AutopilotBatchRecord[]>(`/projects/${enc(projectId)}/autopilot/batches`),
+
   listAutopilotHistory: (
     projectId: string,
     params?: {
       seasonId?: string;
       episodeKey?: string;
+      batchId?: string;
       status?: string;
       q?: string;
       days?: number;
@@ -606,6 +611,7 @@ export const api = {
     const search = new URLSearchParams();
     if (params?.seasonId) search.set('seasonId', params.seasonId);
     if (params?.episodeKey) search.set('episodeKey', params.episodeKey);
+    if (params?.batchId) search.set('batchId', params.batchId);
     if (params?.status) search.set('status', params.status);
     if (params?.q) search.set('q', params.q);
     if (typeof params?.days === 'number') search.set('days', String(params.days));
