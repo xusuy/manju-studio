@@ -313,3 +313,34 @@ it('台词含压缩书面公文拗口词时发出 SPOKEN_CLARITY 提醒，改大
   const rClean = validateScript(plainScript, 70, 'four_beat');
   expect(rClean.issues.some((i) => i.rule === 'SPOKEN_CLARITY')).toBe(false);
 });
+
+it('G2 时长汇总解析支持「合计提交 X 秒」且不跨过 480P 定音段误报不一致',()=>{
+  const doc = [
+    '- **全局成片规格**：4 个全 `720P` 正片连续戏段合计提交 `12` 秒 + 2 个前置 `480P` 定音任务合计 `6` 秒不计入正片时长',
+    '### 任务 91｜对应镜号：[音色定音·甲]',
+    '自定义时长 6 秒 分辨率 480P 音轨 开启',
+    '- @图片1：场景01.png',
+    '```text',
+    '【概要】试音',
+    '【参考素材绑定】@图片1',
+    '【整体设定】3D国漫CG，非真人摄影，非2D手绘，绝对安静无背景音零混响纯干声。',
+    '【分镜设计】平静说出：「试音。」',
+    '```',
+    '### 任务 01｜对应镜号：[镜01]',
+    '自定义时长 12 秒 分辨率 720P 音轨 开启',
+    '- @图片1：场景01.png',
+    '```text',
+    '【概要】正片',
+    '【参考素材绑定】@图片1',
+    '【整体设定】3D国漫CG，非真人摄影，非2D手绘，保留环境声。',
+    '【分镜设计】平静说出：「核实身份。」',
+    '```',
+  ].join('\n');
+  const assets = [{id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,ext:'.png'}];
+  const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
+  const report = validateHappywan(doc, assets, lines, [], []);
+  expect(report.passed).toBe(true);
+  expect(report.resolutionSummary.declared720Sec).toBe(12);
+  expect(report.resolutionSummary.hasSummaryMismatch).toBe(false);
+  expect(report.gates[1].status).toBe('pass');
+});

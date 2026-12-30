@@ -213,7 +213,8 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   const sum = (res?:string) => tasks.reduce((n,t) => n + (!voiceSeedTaskNos.has(t.taskNo) && (!res || t.resolution === res) ? t.durationSec : 0),0);
   const res1080Sec = sum('1080P'), res720Sec = sum('720P'), skipSec = sum('SKIP'), totalSec = sum();
   function declared(res:string) {
-    const value = header.match(new RegExp(res+'[^；\\n]*?合计\\s*([\\d.]+)\\s*秒','i'))?.[1];
+    const pattern = new RegExp(res + '(?:(?!(?:480|720|1080)P)[^；+\\n])*?合计(?:提交)?\\s*([\\d.]+)\\s*秒', 'i');
+    const value = header.match(pattern)?.[1];
     return value === undefined ? undefined : Number(value);
   }
   const declared1080Sec = declared('1080P'), declared720Sec = declared('720P');
