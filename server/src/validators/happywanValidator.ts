@@ -180,7 +180,7 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
         else if (!audioOn) fail(5,prefix+'首次开声直出音色时必须开启音轨：'+line.speaker);
       }
       const before = design.slice(0,quote.index).split('\n').at(-1)!;
-      const span = before.match(/([\d.]+)\s*[–—-]\s*([\d.]+)秒/);
+      const span = [...before.matchAll(/([\d.]+)\s*[–—-]\s*([\d.]+)秒/g)].at(-1);
       if (span && countChars(q) > 10*(+span[2]- +span[1])) fail(7,prefix+'单句超出发声窗口');
     }
     if (chars > durationSec*10 || (voices.length && !chars) ||

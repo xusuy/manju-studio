@@ -366,3 +366,29 @@ it('分镜表备注中的否定提及（严禁散挂 道具10、不掏出 道具
   expect(r.shots[0].assetRefs).not.toContain('道具10');
   expect(r.shots[0].assetRefs).not.toContain('道具15');
 });
+
+it('G7 单句发声窗口取紧邻台词的最后一个时间区间，不误用行首镜号区间导致误报',()=>{
+  const doc = [
+    '### 任务 03｜对应镜号：[镜09+镜10]',
+    '自定义时长 14 秒 分辨率 720P 音轨 开启',
+    '- @图片1：场景01.png',
+    '- @音频1：音色_沧海龙王.wav',
+    '```text',
+    '【概要】画外龙王咆哮。',
+    '【参考素材绑定】',
+    '@图片1 场景',
+    '@音频1 用于沧海龙王的音色参考，按分镜中的新台词生成对白。',
+    '【整体设定】3D国漫CG，非真人摄影，非2D手绘，保留环境声。',
+    '【分镜设计】',
+    '0–1.8秒，急切特写锁定传音螺；0.3–5.4秒画外传出 @音频1 沧海龙王咆哮喊道：「谁敢欺负我闺女？！报上名来，本王这就掀翻沧海淹了他！」',
+    '```',
+  ].join('\n');
+  const assets = [
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,ext:'.png'},
+    {id:'2',name:'音色_沧海龙王.wav',relPath:'音色_沧海龙王.wav',category:'voice' as const,url:'/2',size:1,ext:'.wav'},
+  ];
+  const lines = [{lineNo:1,beat:1,speaker:'沧海龙王',text:'谁敢欺负我闺女？！报上名来，本王这就掀翻沧海淹了他！',chars:21}];
+  const report = validateHappywan(doc, assets, lines, [], []);
+  expect(report.passed).toBe(true);
+  expect(report.gates[6].status).toBe('pass');
+});
