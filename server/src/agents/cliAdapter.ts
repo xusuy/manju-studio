@@ -245,6 +245,7 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
     try { send({id,method,params}); }
     catch (err) { pending.delete(id); reject(err instanceof Error ? err : new Error(String(err))); }
   });
+  let lastThoughtBeat = 0;
   const rl = createInterface({input:child.stdout});
   rl.on('line',line=>{
     const trimmed = line.trim();
@@ -272,6 +273,12 @@ function runDshAcpCli(ep:Episode,checked:AgentProfile,args:string[],prompt:strin
       if (upd.sessionUpdate === 'agent_message_chunk') {
         const content = (upd.content && typeof upd.content === 'object' ? upd.content : {}) as Record<string,unknown>;
         if (content.type === 'text' && typeof content.text === 'string') output('stdout',content.text);
+      } else if (upd.sessionUpdate === 'agent_thought_chunk') {
+        const nowMs = Date.now();
+        if (nowMs - lastThoughtBeat >= 12000) {
+          lastThoughtBeat = nowMs;
+          output('stdout','[DSH WorkBuddy] 正在深度推理与组织稿件…\n');
+        }
       } else if (upd.sessionUpdate === 'tool_call') {
         output('stdout',`\n[DSH 工具] ${String(upd.kind ?? '')} ${String(upd.title ?? '')}\n`);
       }
