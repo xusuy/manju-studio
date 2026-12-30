@@ -21,7 +21,11 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
     const durationSec = parseFloat(duration) || 0;
     if (cells.length !== 9 || cells.some(c => !c) || durationSec <= 0 || /^(?:无|[-—]+)$/.test(actionPrompt))
       issues.push({rule:'FIELDS', severity:'error',lineNo:i+1,message:shotNo+' 九列字段或动作提示不完整'});
-    const assetRefs = [...new Set(refs.match(assetCode))];
+    const positiveRefs = refs.replace(
+      /(?:严禁|禁止|不得|勿|不要|不掏出|不出现|不挂载|不散挂|不携带|停用|禁用|冷却)[^+＋,，;；（）()|]{0,12}(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?/g,
+      ''
+    );
+    const assetRefs = [...new Set(positiveRefs.match(assetCode))];
     const unnumberedMatches = [
       ...refs.matchAll(/(?:本季)?限定道具[·・_\-\s：:]+([^\s+＋,，;；（）()|]+)|(?<![A-Za-z0-9])道具_([^\s+＋,，;；（）()|]+)/g),
     ];

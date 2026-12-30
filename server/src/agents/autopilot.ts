@@ -523,12 +523,38 @@ export class AutopilotManager {
       w.status='running';
       w.title=ep.detail.title;
       w.updatedAt=now();
+      const retryFeedback=(step:number):string|undefined=>{
+        if (!needsRetry(step)) return undefined;
+        try {
+          if (step===2 && ep.files[1].content.trim()) {
+            const rep=validateEpisode(ep,'script') as {passed:boolean;issues:Array<{severity:string;rule:string;lineNo?:number;message:string;snippet?:string}>};
+            const errs=rep.issues.filter(i=>i.severity==='error').slice(0,8);
+            if (errs.length) return '【自动返修指示】上轮剧本校验未通过，请务必逐条修正以下问题后重新保存：\n'+
+              errs.map(i=>`- [${i.rule}${i.lineNo ? ' L'+i.lineNo : ''}] ${i.message}${i.snippet ? '（原句：'+i.snippet.slice(0,60)+'）' : ''}`).join('\n');
+          }
+          if (step===4 && ep.files[3].content.trim()) {
+            const rep=validateEpisode(ep,'storyboard') as StoryboardValidationReport;
+            const errs=rep.issues.filter(i=>i.severity==='error').slice(0,8);
+            if (errs.length) return '【自动返修指示】上轮分镜校验未通过，请务必逐条修正以下问题后重新保存：\n'+
+              errs.map(i=>`- [${i.rule}${i.lineNo ? ' L'+i.lineNo : ''}] ${i.message}`).join('\n');
+          }
+          if (step===5 && ep.files[4].content.trim()) {
+            const rep=validateEpisode(ep,'happywan') as HappyWanValidationReport;
+            const lines:string[]=[];
+            for (const g of rep.gates.filter(x=>x.status==='fail')) lines.push(`- 门禁${g.id} ${g.name}：${g.details.join('；') || g.summary}`);
+            for (const m of rep.assetReadiness.missingImages.slice(0,6)) lines.push(`- 缺图/文件名不匹配：${m.fileName}（影响任务 ${m.affectedTasks.join(',')}，请严格核对磁盘真实文件名）`);
+            if (lines.length) return '【自动返修指示】上轮视频提示词门禁未通过，请务必逐条修正以下问题并确保所有引用文件名与磁盘完全一致后重新保存：\n'+lines.join('\n');
+          }
+        } catch { /* ignore */ }
+        return undefined;
+      };
       const dispatch=(t:Task)=>{
         if (!this.live(s,w) || running(t)) return;
         w.currentStageLabel=describe(t).taskLabel;
+        const userInstruction = !t.taskKind ? retryFeedback(t.step) : undefined;
         try {
           const run=this.runner.start({...t,mode:'cli',source:'autopilot',batchId:s.batchId!,projectId:id,
-            seasonId:w.seasonId,episodeId:w.episodeId,skipAutoImageGen:t.step===4 && !t.taskKind,
+            seasonId:w.seasonId,episodeId:w.episodeId,userInstruction,skipAutoImageGen:t.step===4 && !t.taskKind,
             postEditMode:config.postEditMode},undefined,!t.taskKind && needsRetry(t.step));
           if (t.taskKind==='post_edit') w.postStartedAt=run.startedAt;
           active.push(run);

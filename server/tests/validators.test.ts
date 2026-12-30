@@ -356,3 +356,13 @@ it('分镜表出现未编号限定道具（如 本季限定道具·防蓝光千�
   expect(rGood.issues.some((i) => i.rule === 'UNNUMBERED_ASSET')).toBe(false);
   expect(rGood.shots[0].assetRefs).toContain('道具15');
 });
+
+it('分镜表备注中的否定提及（严禁散挂 道具10、不掏出 道具15）不误判为本镜必需道具',()=>{
+  const sb = '| 镜03 | 00:09—00:13 | 4s | 中景 | 场景02 + 角色03B(严禁散挂 道具10，腰佩收鞘 道具07 严禁触碰，不掏出 道具15) + 道具07 | 缩手背身后 | 无 | 干咳 | S |';
+  const r = validateStoryboard(sb, [], {});
+  expect(r.shots[0].assetRefs).toContain('场景02');
+  expect(r.shots[0].assetRefs).toContain('角色03B');
+  expect(r.shots[0].assetRefs).toContain('道具07');
+  expect(r.shots[0].assetRefs).not.toContain('道具10');
+  expect(r.shots[0].assetRefs).not.toContain('道具15');
+});
