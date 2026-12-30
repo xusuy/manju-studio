@@ -11,15 +11,16 @@ import {
   Maximize2,
   Mic,
   Play,
+  Scissors,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
 import type { EpisodeBrief, EpisodeDetail, MediaAssetItem, SeasonSummary } from '@manju/shared';
 import { cn, formatBytes, pad2 } from '../utils/format';
-import { formatCredits, getClipVideoCredits } from '../utils/credits';
+import { formatCredits, getClipVideoCredits, getPickupVideoCredits } from '../utils/credits';
 
-export type ClipCategory = 'final' | 'main' | 'voice';
+export type ClipCategory = 'final' | 'main' | 'pickup' | 'voice';
 type ClipFilter = 'all' | ClipCategory;
 
 export interface ClassifiedClip {
@@ -29,6 +30,8 @@ export interface ClassifiedClip {
   subLabel: string;
   resolution: string | null;
   creditCost?: number;
+  durationSec?: number;
+  adopted?: boolean;
   episodeId: string;
   episodeNumber: number;
   episodeKey: string;
@@ -126,6 +129,52 @@ export function classifyEpisodeClips(detail: EpisodeDetail): ClassifiedClip[] {
   }
 
   mainClips.forEach((clip, idx) => result.push(buildItem(clip, 'main', idx)));
+
+  // 3. Ready pickup shots (局部补镜 -> 01B_补镜覆轨)
+  for (const pk of detail.pickups ?? []) {
+    if (pk.status !== 'ready' || !pk.videoUrl || seen.has(pk.videoUrl)) continue;
+    seen.add(pk.videoUrl);
+    const relPath = pk.videoRelPath || pk.pickupId;
+    const rawName = relPath.split('/').pop() || `${pk.pickupId}.mp4`;
+    const shotsText =
+      pk.shotNos && pk.shotNos.length > 0
+        ? pk.shotNos.join('+')
+        : pk.shotNo || '';
+    const rangeText = `${pk.startSec.toFixed(1)}–${pk.endSec.toFixed(1)}s`;
+    const shortLabel = shotsText
+      ? `补镜 · 任务${pk.taskNo} · ${shotsText}（${rangeText}）`
+      : `补镜 · 任务${pk.taskNo}（${rangeText}）`;
+    const subLabel = pk.instruction?.trim()
+      ? `${pk.adopted ? '已覆轨' : '未采用'} · ${pk.instruction.trim()}`
+      : pk.adopted
+      ? '已采用覆轨（01B_补镜覆轨）'
+      : '候选补镜（未采用）';
+    const syntheticClip: MediaAssetItem = {
+      id: `pickup:${pk.pickupId}`,
+      name: rawName,
+      relPath,
+      url: pk.videoUrl,
+      posterUrl: pk.videoPosterUrl,
+      category: 'video_clip',
+      size: 0,
+      ext: '.mp4',
+    };
+    result.push({
+      clip: syntheticClip,
+      kind: 'pickup',
+      shortLabel,
+      subLabel,
+      resolution: pk.resolution ? pk.resolution.toUpperCase() : null,
+      creditCost: getPickupVideoCredits(pk),
+      durationSec: pk.actualDurationSec ?? pk.durationSec,
+      adopted: pk.adopted,
+      episodeId: detail.episodeId,
+      episodeNumber: detail.episodeNumber,
+      episodeKey: detail.episodeKey,
+      episodeTitle: detail.title,
+    });
+  }
+
   voiceClips.forEach((clip, idx) => result.push(buildItem(clip, 'voice', idx)));
 
   return result;
@@ -245,13 +294,21 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
   const counts = useMemo(() => {
     let finalCount = 0;
     let mainCount = 0;
+    let pickupCount = 0;
     let voiceCount = 0;
     for (const c of allEpisodeClips) {
       if (c.kind === 'final') finalCount += 1;
       else if (c.kind === 'main') mainCount += 1;
+      else if (c.kind === 'pickup') pickupCount += 1;
       else voiceCount += 1;
     }
-    return { total: allEpisodeClips.length, final: finalCount, main: mainCount, voice: voiceCount };
+    return {
+      total: allEpisodeClips.length,
+      final: finalCount,
+      main: mainCount,
+      pickup: pickupCount,
+      voice: voiceCount,
+    };
   }, [allEpisodeClips]);
 
   // Search filtering: smartly matches both episode index & current episode clips
@@ -630,6 +687,8 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                               'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-xs font-medium',
                               activeClip.kind === 'final'
                                 ? 'border-[#E2B354]/45 bg-[#E2B354]/15 text-[#FFF0C2]'
+                                : activeClip.kind === 'pickup'
+                                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
                                 : activeClip.kind === 'voice'
                                 ? 'border-[#A78BFA]/45 bg-[#A78BFA]/15 text-[#DDD6FE]'
                                 : 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#BAE6FD]'
@@ -637,6 +696,8 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                           >
                             {activeClip.kind === 'final' ? (
                               <Sparkles className="h-3 w-3" />
+                            ) : activeClip.kind === 'pickup' ? (
+                              <Scissors className="h-3 w-3" />
                             ) : activeClip.kind === 'voice' ? (
                               <Mic className="h-3 w-3" />
                             ) : (
@@ -644,6 +705,10 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                             )}
                             {activeClip.kind === 'final'
                               ? '成片'
+                              : activeClip.kind === 'pickup'
+                              ? activeClip.adopted
+                                ? '局部补镜 · 已覆轨'
+                                : '局部补镜'
                               : activeClip.kind === 'voice'
                               ? '音色定音'
                               : '主线片段'}
@@ -670,9 +735,14 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                         </div>
                         <div
                           className="mt-1 truncate font-mono text-xs text-zinc-400"
-                          title={activeClip.clip.name}
+                          title={activeClip.subLabel || activeClip.clip.name}
                         >
-                          {activeClip.subLabel} · {formatBytes(activeClip.clip.size)}
+                          {activeClip.subLabel}
+                          {activeClip.clip.size > 0
+                            ? ` · ${formatBytes(activeClip.clip.size)}`
+                            : activeClip.durationSec
+                            ? ` · ${activeClip.durationSec.toFixed(1)}s`
+                            : ''}
                         </div>
                       </div>
 
@@ -729,6 +799,9 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                           ? [{ id: 'final' as const, label: '1080P 成片', count: counts.final }]
                           : []),
                         { id: 'main', label: '主线片段', count: counts.main },
+                        ...(counts.pickup > 0
+                          ? [{ id: 'pickup' as const, label: '局部补镜', count: counts.pickup }]
+                          : []),
                         ...(counts.voice > 0
                           ? [{ id: 'voice' as const, label: '音色定音', count: counts.voice }]
                           : []),
@@ -797,6 +870,8 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                                     'rounded-full px-2 py-0.5 font-mono text-xs font-medium',
                                     item.kind === 'final'
                                       ? 'bg-[#E2B354]/20 text-[#FFF0C2]'
+                                      : item.kind === 'pickup'
+                                      ? 'bg-emerald-500/20 text-emerald-200'
                                       : item.kind === 'voice'
                                       ? 'bg-[#A78BFA]/20 text-[#DDD6FE]'
                                       : 'bg-[#38BDF8]/15 text-[#BAE6FD]'
@@ -804,6 +879,10 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                                 >
                                   {item.kind === 'final'
                                     ? '成片'
+                                    : item.kind === 'pickup'
+                                    ? item.adopted
+                                      ? '补镜 · 已覆轨'
+                                      : '补镜'
                                     : item.kind === 'voice'
                                     ? '定音'
                                     : '主线'}
@@ -852,11 +931,15 @@ export const SeasonScreeningDrawer: React.FC<SeasonScreeningDrawerProps> = ({
                             </div>
 
                             <div className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-zinc-400">
-                              <span className="truncate" title={item.clip.name}>
+                              <span className="truncate" title={item.subLabel || item.clip.name}>
                                 {item.subLabel}
                               </span>
                               <span className="shrink-0 tabular-nums text-zinc-500">
-                                {formatBytes(item.clip.size)}
+                                {item.clip.size > 0
+                                  ? formatBytes(item.clip.size)
+                                  : item.durationSec
+                                  ? `${item.durationSec.toFixed(1)}s`
+                                  : '—'}
                               </span>
                             </div>
                           </button>
