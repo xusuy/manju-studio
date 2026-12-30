@@ -344,3 +344,15 @@ it('G2 时长汇总解析支持「合计提交 X 秒」且不跨过 480P 定音�
   expect(report.resolutionSummary.hasSummaryMismatch).toBe(false);
   expect(report.gates[1].status).toBe('pass');
 });
+
+it('分镜表出现未编号限定道具（如 本季限定道具·防蓝光千里眼）时直接报 UNNUMBERED_ASSET 错误拦截',()=>{
+  const badBoard = '| 镜01 | 00:00—00:05 | 5s | 中景 | 场景01 + 角色03B + 本季限定道具·防蓝光千里眼 | 举镜对准高台 | 无 | 咔嗒 | S |';
+  const rBad = validateStoryboard(badBoard, [], {});
+  expect(rBad.passed).toBe(false);
+  expect(rBad.issues.some((i) => i.rule === 'UNNUMBERED_ASSET' && i.severity === 'error')).toBe(true);
+
+  const goodBoard = badBoard.replace('本季限定道具·防蓝光千里眼', '道具15');
+  const rGood = validateStoryboard(goodBoard, [], {});
+  expect(rGood.issues.some((i) => i.rule === 'UNNUMBERED_ASSET')).toBe(false);
+  expect(rGood.shots[0].assetRefs).toContain('道具15');
+});

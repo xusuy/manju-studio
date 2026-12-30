@@ -22,6 +22,18 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
     if (cells.length !== 9 || cells.some(c => !c) || durationSec <= 0 || /^(?:无|[-—]+)$/.test(actionPrompt))
       issues.push({rule:'FIELDS', severity:'error',lineNo:i+1,message:shotNo+' 九列字段或动作提示不完整'});
     const assetRefs = [...new Set(refs.match(assetCode))];
+    const unnumberedMatches = [
+      ...refs.matchAll(/(?:本季)?限定道具[·・_\-\s：:]+([^\s+＋,，;；（）()|]+)|(?<![A-Za-z0-9])道具_([^\s+＋,，;；（）()|]+)/g),
+    ];
+    for (const um of unnumberedMatches) {
+      const label = (um[1] ?? um[2] ?? um[0]).trim();
+      issues.push({
+        severity: 'error',
+        rule: 'UNNUMBERED_ASSET',
+        lineNo: i + 1,
+        message: `${shotNo} 存在未分配正式编号的道具「${label}」，必须分配规范编号（如 道具15）以便自动补图锁形，严禁无编号文字直出`,
+      });
+    }
     const resolvedAssets = assetRefs.map(ref => {
       const matches = assets.filter(a => matchesAssetRef(a.name, ref));
       const sheet = matches.find(isTurnaroundSheet);
