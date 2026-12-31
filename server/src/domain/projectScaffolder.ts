@@ -87,6 +87,10 @@ export function createEpisode(id:string,seasonId:string,force?:boolean,reason?:s
   if (blocked && !(force === true && typeof reason === 'string' && reason.trim()))
     throw new ApiError(409,'STEP_GATE_BLOCKED','上一集尚未确认回写，人工覆盖需要理由');
   const number = (last?.episodeNumber ?? 0)+1;
+  const targetEpisodes = project.detail.targetEpisodes;
+  if (season.seasonNumber === project.detail.currentSeason && targetEpisodes > 0 && number > targetEpisodes)
+    throw new ApiError(409,'TARGET_EPISODES_REACHED',
+      `本季目标集数为 ${targetEpisodes} 集，不能继续新建第 ${number} 集`);
   const root = projectRoot(id);
   const {title:plannedTitle,beats,unit,arc} = readEpisodeOutline(root,'分季生产/'+season.seasonId,number);
   const episode = makeEpisode(root,season.seasonId,number);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { imageVersion } from '../domain/feishuImages.js';
 import { mediaTarget, commitGeneratedVersion } from '../domain/mediaVersions.js';
 import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
 import { resolveSafeProjectPath } from '../security/pathGuard.js';
@@ -179,7 +180,7 @@ export class Runner {
     return {runId:id,status:this.records.get(id)!.status};
   }
 
-  start(input:StartAgentRunReq,estimatedCreditsCents?:number,retryingStep=false,requireImageApproval=false) {
+  start(input:StartAgentRunReq,estimatedCreditsCents?:number,retryingStep=false,requireImageApproval=input.source==='autopilot') {
     const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general',postEditMode='full'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
     const {targetAssetRelPath,happywanTaskNo,targetAssetRef,source='manual',batchId,skipAutoImageGen} = input;
@@ -255,7 +256,13 @@ export class Runner {
         targets.push('voice:'+projectId+':'+character);
       }
     }
-    const profile = mode==='cli' && !video ? selectProfile(taskKind,step,profileId) : undefined;
+    const noCodex=mode==='cli'&&source==='autopilot'&&image&&!profileId&&
+      !getProfiles().some(p=>p.enabled&&p.runnerType==='codex'&&p.role!=='post_edit'&&
+        (!p.autoConfigured||!!p.resolvedPath&&fs.statSync(p.resolvedPath,{throwIfNoEntry:false})?.isFile()));
+    const apiOnly=noCodex&&!requireImageApproval&&!asset&&!!targetAssetRef&&hasApimartImageFallback(ep.root);
+    requireInput(!noCodex||apiOnly,'Codex 生图执行器不可用，未调用 API');
+    const profile = mode==='cli' && !video && !apiOnly ? selectProfile(taskKind,step,profileId) : undefined;
+    if(image&&profile&&source==='autopilot')requireInput(profile.runnerType==='codex','补图只允许使用 Codex 或本集已授权的 API');
     if (asset && profile) requireInput(profile.runnerType==='codex' && !profile.argsTemplate.some(a=>a.includes('{{outputFile}}')),
       '单资产重绘需要不含步骤输出文件的 Codex 执行器');
     const keys:AutopilotSlotKey[] = [video ? 'video' : image || (profile?.runnerType==='codex' && postEdit) ? 'image' : 'text'];
@@ -264,7 +271,7 @@ export class Runner {
     this.checkCapacity(keys,targets);
     const job = video ? confirmHappywanTask(ep,input) : undefined;
     if (profile && !postEdit && stage.requiresIsolatedSession) requireIsolatedSession(profile);
-    const engineLabel = video ? 'HappyWan' : postEdit
+    const engineLabel = apiOnly?'APIMart 生图平台（本集已授权）':video ? 'HappyWan' : postEdit
       ? (profile ? (profile.modelLabel || profile.name) : 'DSH · WorkBuddy 池子（演练预览）')
       : profile ? (profile.modelLabel || profile.name)+(image ? '（视觉生图）' : '')
       : image ? '本机 Codex（演练预览）'
@@ -272,6 +279,7 @@ export class Runner {
       : 'DSH · WorkBuddy 池子（演练预览）';
     const plan = assembleMount(ep,step,taskKind);
     const runId = randomUUID();
+    const originalVersion=asset&&source==='autopilot'?imageVersion(ep.root,asset.rel):undefined;
     const staging = asset && asset.folder+'/.staging_'+runId+path.extname(asset.name);
     if (asset) {
       const stat = fs.statSync(resolveSafeProjectPath(ep.root,asset.rel),{throwIfNoEntry:false});
@@ -412,6 +420,12 @@ export class Runner {
       ? `并行生片保护铁律：当前任务 ${activeVideoTasks.join('、')} 正在云端生成视频，本次只允许原地修订「任务 ${promptTargetTaskNo}」区块正文，严禁删改、合并或重排其他任何任务的编号与内容。`
       : undefined;
     const outputNote = plan.outputRelPath ? `输出：${plan.outputRelPath}（绝对路径：${absPath(plan.outputRelPath)}）` : undefined;
+    const beatReviewNote = !image && !postEdit && !job && step === 1
+      ? '【主创拍板摘要 · 必写】在本集节拍表主标题之后、正文之前加入「## 主创审批摘要」，只写两项：'
+        + '「本集概要：」不超过 160 字，交代本集主角目标、主要冲突、反转和结尾钩子；'
+        + '「设计思路：」不超过 120 字，交代主喜剧机制、四拍为何这样安排以及如何收尾。'
+        + '这是给主创拍板的简明摘要，不复制时间轴、字数配额、镜头清单或完整节拍表；节拍表正文仍须完整保留。'
+      : undefined;
     const postEditPlanRel = `${ep.episodeDir}/剪映成片/${episodeId}_剪映编排单.json`;
     const postEditCueRel = `${ep.episodeDir}/剪映成片/${episodeId}_导剪操作单.json`;
     const postEditAuditStep = profile?.runnerType === 'dsh'
@@ -438,7 +452,7 @@ export class Runner {
       `工作目录：${projectAbs}`,
       '你正在当前项目工作目录内执行无交互任务：请直接调用文件读取工具（如 read_file / Read）读取下方挂载文件的绝对路径，再直接调用文件写入工具（如 write_file / Write）将完整 Markdown 成果写入目标输出绝对路径（不要只在对话里输出文本而不写盘）。',
       '工具铁律：严禁调用任何终端/Shell/命令执行工具（如 run_command、bash、powershell、ls、python 等）；严禁读取当前工作目录之外的任何外部文件（严禁读取用户目录下的 .agents/skills、SKILL.md、happywan-pe 等全局技能文件，读取工作目录外路径会被无交互模式直接拦截导致失败）；本项目所有编写与编译规范均已挂载在上方工作目录内，严禁改写规则库与 AGENTS.md。',
-      ...files,...plan.extraNotes,step2FormatNote,step6LedgerNote,parallelVideoGuardNote,outputNote,userInstruction]).filter(Boolean).join('\n');
+      ...files,...plan.extraNotes,beatReviewNote,step2FormatNote,step6LedgerNote,parallelVideoGuardNote,outputNote,userInstruction]).filter(Boolean).join('\n');
     const startedAt = new Date().toISOString();
     const meta = {runId,mode,step,taskKind,engineLabel,stageCode:stage.stageCode,nonSandboxedCli:mode==='cli',startedAt};
     const record:AgentRunRecord = {...meta,source,batchId,skipAutoImageGen,targetAssetRef,estimatedCreditsCents,projectId,seasonId,episodeId,episodeKey,targetAssetRelPath,happywanTaskNo:video ? happywanTaskNo : promptTargetTaskNo,profileId:video ? undefined : profile?.id ?? profileId,status:'running'};
@@ -491,6 +505,16 @@ export class Runner {
         validating();
         return;
       }
+      if(apiOnly&&targetAssetRef){
+        const before=snapshotImageAssets(ep);
+        await runApimartImageFallback({ep,missingRefs:[targetAssetRef],userInstruction,signal:abort.signal,
+          onLog:msg=>output('stdout',msg),onProgress:(pct,detail)=>progress('generating',pct,'APIMart 生图',detail)});
+        const {generated,afterBoard}=collectDiffGeneratedAssets(getEpisode(projectId,seasonId,episodeId),before);
+        record.generatedAssets=generated;
+        requireInput(generated.length&&afterBoard&&!collectMissingStoryboardAssets(afterBoard).has(targetAssetRef),'未补齐指定资产：'+targetAssetRef);
+        validating();
+        return;
+      }
       if (!profile) return dryRun(ep,step,abort.signal,chunk=>output('stdout',chunk),validating,
         (kind,report)=>stream.emit({type:'validation',data:{kind,report}}));
       const beforeImages = image ? snapshotImageAssets(ep) : undefined;
@@ -521,9 +545,19 @@ export class Runner {
       } else if (!abort.signal.aborted && (result.error || result.exitCode!==0)) {
         result.error = formatCliError(profile.modelLabel || profile.name,result.exitCode,stderrTail,result.error);
       }
+      // Re-scan before fallback. A CLI can exit successfully without producing the requested file,
+      // or fail after writing one of a character's two images. Never pay to regenerate an existing one.
+      let fallbackEpisode=ep;
+      if(source==='autopilot'&&targetAssetRef&&!abort.signal.aborted&&!result.readonlyAuditViolation.length){
+        fallbackEpisode=getEpisode(projectId,seasonId,episodeId);
+        requireInput(ep.files[3].sha256===fallbackEpisode.files[3].sha256,'分镜已变化，请重新核对补图范围');
+        const missing=collectMissingStoryboardAssets(validateEpisode(fallbackEpisode,'storyboard') as StoryboardValidationReport);
+        if(missing.has(targetAssetRef))result.error||='未补齐指定资产：'+targetAssetRef;
+        else if(result.error||result.exitCode!==0)throw Error('执行器异常但目标已落盘，请复核当前文件，未调用备用接口');
+      }
       // Codex 失败（非只读违规、非手动取消）时按职责精准降级：
       // - 剪映后期（post_edit）→ 自动切第 2 引擎 DSH（WorkBuddy 池子）
-      // - 视觉生图（image_gen / 单图重绘）→ 自动切本机对接的 APIMart 生图平台（严禁切给 DSH）
+      // - 飞书自动补图仅在本集已授权后可切 APIMart，选图返修始终使用 Codex。
       const codexFailed = !abort.signal.aborted &&
         profile.runnerType==='codex' &&
         profileId===undefined &&
@@ -592,7 +626,7 @@ export class Runner {
         });
         try {
           await runApimartImageFallback({
-            ep,
+            ep:fallbackEpisode,
             missingRefs: targetAssetRef ? [targetAssetRef] : [...missingMapInitial.keys()],
             singleStagingRel: staging,
             singleOriginalRel: asset?.rel,
@@ -617,6 +651,7 @@ export class Runner {
           try {
             if (!abort.signal.aborted && !result.error && result.exitCode===0) {
               requireInput(fs.existsSync(file),'未生成暂存图片');
+              requireInput(!originalVersion||originalVersion===imageVersion(ep.root,asset.rel),'返修期间原图已变更，保留当前版本，请重新审图');
               commitGeneratedVersion(asset,fs.readFileSync(file),{source:'codex'});
             }
           } finally {
@@ -780,7 +815,7 @@ export class Runner {
                 }
                 let finalImgRes = imgRes;
                 let finalImgStderr = imgStderrTail;
-                if (!abort.signal.aborted && imageProfile.runnerType==='codex' && !imgRes.readonlyAuditViolation.length && (imgRes.error || imgRes.exitCode !== 0) && hasApimartImageFallback(current.root)) {
+                if (!requireImageApproval && !abort.signal.aborted && imageProfile.runnerType==='codex' && !imgRes.readonlyAuditViolation.length && (imgRes.error || imgRes.exitCode !== 0) && hasApimartImageFallback(current.root)) {
                   const primaryReason = formatCliError(imageProfile.modelLabel || 'Codex', imgRes.exitCode, imgStderrTail, imgRes.error);
                   output('stdout', `\n[自动补图降级] ${primaryReason}，自动切换至本机对接的 APIMart 生图平台继续补图…\n`);
                   imgProgress('generating', imgPercent, 'Codex 不可用，已切换 APIMart 生图平台补图…', primaryReason);

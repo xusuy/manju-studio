@@ -4,7 +4,7 @@ import {checkDialogue,FeishuTestCard,requestTestCard,resumeTestCard} from '../sr
 import path from 'node:path';
 import {render,account,decisionReceipt} from '../src/domain/feishuCards.js';
 import {Outbox,type Transport} from '../src/domain/feishuQueue.js';
-import {billed,choices,scrub,type Snapshot} from '../src/domain/feishu.js';
+import {billed,captions,choices,scrub,type Snapshot} from '../src/domain/feishu.js';
 import {takeConfig} from '../src/agents/feishuBridge.js';
 import {freeTextModel,modelId} from '../src/agents/feishuAdvisor.js';
 import {FeishuTransport,dispatcherFor} from '../src/agents/feishuWorker.js';
@@ -34,6 +34,142 @@ function fixture(){
   return {q,s,make,dir,deliver,dispatch,cb};
 }
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
+function galleryFixture(){
+  const f=fixture(),w=f.s.state.episodes[0];
+  w.incident={id:'inc',at:w.updatedAt,step:4,kind:'image_gen',review:{revision:'original',items:
+    Array.from({length:7},(_,n)=>({ref:'场景0'+n,label:'黄昏 · 石桥 '+n,source:'Codex',version:'version'+n,rel:'资产目录/'+n+'.png'}))}};
+  const latest=()=>f.deliver.mock.calls.filter(([d])=>d.key==='issue-inc').at(-1)![0];
+  function click(action:string,index?:number,note?:string){
+    const id=Object.keys(latest().commands).find(k=>latest().commands[k].action===action&&latest().commands[k].index===index)!;
+    expect(id).toBeTruthy();
+    return {...f.cb('retry'),action:{value:{id},form_value:{note}}};
+  }
+  f.q.accept(f.s);
+  return {...f,latest,click};
+}
+it('试审返修失败后服务重启暂停，总览可恢复整批；试审待审批时仍只允许刷新',()=>{
+  const s=snapshot().state,w=s.episodes[0];
+  s.status='paused';w.status='paused_error';w.trialImages=['a'];
+  w.incident={id:'fail',at:w.updatedAt,step:4,kind:'image_gen'};
+  expect(choices(s)).toEqual(['resume']);
+  w.incident={...w.incident,review:{revision:'v',items:[]}};
+  expect(choices(s)).toEqual(['refresh']);
+});
+it('新集节拍卡只展示概要与设计，拍板或按意见返修都要明确操作',async()=>{
+  const {q,s,deliver,dispatch}=fixture(),w=s.state.episodes[0];
+  w.status='paused_error';
+  w.incident={id:'inc',at:w.updatedAt,step:1,beat:{revision:'beat-v1',title:'第01集 节拍表',
+    synopsis:'主角为守住体面签下担保，反被一张旧账单当众揭穿。',design:'身份反差开场，四拍递进到当众社死再留钩子。'}};
+  expect(choices(s.state,w)).toEqual(['approveBeat','reviseBeat','defer']);
+  q.accept(s);await q.flush();
+  const card=deliver.mock.calls.find(([d])=>d.key==='issue-inc')![0];
+  const actions=Object.values(card.commands).map(c=>c.action);
+  expect(actions.filter(a=>a==='approveBeat')).toHaveLength(1);
+  expect(actions.filter(a=>a==='reviseBeat')).toHaveLength(1);
+  expect(JSON.stringify(card.body)).toContain('本集剧情概要');
+  expect(JSON.stringify(card.body)).toContain('设计思路');
+  expect(JSON.stringify(card.body)).toContain('主角为守住体面签下担保');
+  expect(Buffer.byteLength(JSON.stringify(card.body))).toBeLessThan(5000);
+  const reviseId=Object.keys(card.commands).find(k=>card.commands[k].action==='reviseBeat')!;
+  const event=(note:string)=>({...fixtureEventBase(),action:{value:{id:reviseId},form_value:{note}}});
+  expect(q.receive(event(''))).toMatchObject({ok:false});
+  expect(q.receive(event('https://invalid.example'))).toMatchObject({ok:false});
+  expect(q.receive(event('第三拍的反转再狠一点'))).toMatchObject({ok:true});
+  expect(q.receive(event('第三拍的反转再狠一点'))).toMatchObject({ok:false});
+  expect(dispatch).not.toHaveBeenCalled();
+  q.pump();
+  expect(dispatch).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({action:'reviseBeat',note:'第三拍的反转再狠一点'}));
+  function fixtureEventBase(){
+    return {app_id:cfg.appId,tenant_key:cfg.tenant,operator:{open_id:cfg.owner},
+      context:{open_message_id:'issue-inc',open_chat_id:'oc_mock'}};
+  }
+});
+it('节拍卡拍板通过后动作才入队，重复点击和旧卡都由原卡与状态绑定拦截',async()=>{
+  const {q,s,cb,dispatch}=fixture(),w=s.state.episodes[0];
+  w.status='paused_error';
+  w.incident={id:'inc',at:w.updatedAt,step:1,beat:{revision:'beat-v1',title:'第01集 节拍表',
+    synopsis:'主角签下担保后反被追债。',design:'先扬后抑，最后把旁观者拉下水。'}};
+  q.accept(s);await q.flush();
+  const event=cb('approveBeat');
+  expect(q.receive(event)).toMatchObject({ok:true});
+  expect(q.receive(event)).toMatchObject({ok:false});
+  expect(dispatch).not.toHaveBeenCalled();
+  q.pump();
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls[0][1]).toMatchObject({action:'approveBeat',episode:'S01E01'});
+});
+it('后续自动创建的新集节拍另发新卡消息，不翻回上一集的旧卡',async()=>{
+  const {q,s,deliver}=fixture(),old=s.state.episodes[0];
+  old.status='paused_error';
+  old.incident={id:'beat-old',at:old.updatedAt,step:1,beat:{revision:'beat-old',title:'第01集 节拍表',
+    synopsis:'旧集概要。',design:'旧集设计。'}};
+  q.accept(s);
+  for(let i=0;i<8;i++)await q.flush();
+  const first=deliver.mock.calls.find(([d])=>d.key==='issue-beat-old');
+  expect(first).toBeTruthy();
+  expect(first![2]).toBeUndefined();
+  old.status='completed';
+  old.decision={id:'beat-old',at:old.updatedAt,label:captions.approveBeat,outcome:'resolved'};
+  delete old.incident;
+  const next={...old,episodeKey:'S01E02',episodeId:'第02集',episodeNumber:2,status:'paused_error',
+    incident:{id:'beat-new',at:old.updatedAt,step:1,beat:{revision:'beat-new',title:'第02集 节拍表',
+      synopsis:'新集概要。',design:'新集设计。'}}};
+  delete next.decision;
+  s.state.episodes.push(next);
+  q.accept(s);
+  for(let i=0;i<10;i++)await q.flush();
+  const fresh=deliver.mock.calls.find(([d])=>d.key==='issue-beat-new');
+  expect(fresh).toBeTruthy();
+  expect(fresh![0].body.header.title.content).toContain('第 02 集');
+  expect(fresh![2]).toBeUndefined();
+  expect(deliver.mock.calls.some(([d,_uuid,existing])=>d.key==='issue-beat-old'&&existing==='issue-beat-old')).toBe(true);
+});
+it('图审原卡跨页勾选可恢复，拒绝旧视图与重复提交，选填意见绑定选择',async()=>{
+  const {q,make,latest,click,dispatch}=galleryFixture();
+  await q.flush();
+  expect(latest().images?.items).toHaveLength(4);
+  expect(JSON.stringify(latest().body)).not.toContain('资产目录');
+  expect(Object.values(latest().commands).some(c=>c.action==='approveImages')).toBe(false);
+  const choose=click('selectImage',1);
+  expect(q.receive(choose).ok).toBe(true);
+  expect(q.receive(choose).ok).toBe(false);
+  await q.flush();
+  const old=click('repairImages');
+  expect(q.receive(click('imagePage',1)).ok).toBe(true);
+  await q.flush();
+  expect(latest().images?.items).toHaveLength(3);
+  const reloaded=make();
+  expect(reloaded.receive(click('selectImage',6)).ok).toBe(true);await reloaded.flush();
+  expect(reloaded.receive(old).ok).toBe(false);
+  expect(JSON.stringify(latest().body)).toContain('退回 2 张');
+  expect(reloaded.receive(click('repairImages',undefined,'长'.repeat(501))).ok).toBe(false);
+  expect(reloaded.receive(click('repairImages',undefined,'https://invalid.example')).ok).toBe(false);
+  const c=click('repairImages',undefined,'石桥保留，调整日照');
+  expect(reloaded.receive(c).ok).toBe(true);
+  expect(reloaded.receive(c).ok).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();reloaded.pump();
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls[0][1]).toMatchObject({action:'repairImages',selected:[1,6],note:'石桥保留，调整日照'});
+});
+it('图审末页看完可整集通过，暂停后原按钮不能放行',async()=>{
+  const {q,s,click,latest}=galleryFixture();await q.flush();
+  expect(q.receive(click('imagePage',1)).ok).toBe(true);await q.flush();
+  const ok=click('approveImages');s.state.status='paused';q.accept(s);
+  expect(q.receive(ok).ok).toBe(false);await q.flush();
+  expect(latest().commands).toEqual({});
+});
+it('图审慢上传和失败不阻塞普通卡，重试时不重发普通通知',async()=>{
+  const {q,deliver}=galleryFixture();
+  let reject!:(e:Error)=>void;
+  deliver.mockImplementationOnce(()=>new Promise((_,r)=>{reject=r;}));
+  const pending=q.flush();await q.flush();await q.flush();
+  expect(deliver.mock.calls.map(([d])=>d.key)).toEqual(['issue-inc','overview']);
+  reject(Error('upload rejected'));await pending;
+  expect(q.status().lastError).toContain('im:resource');
+  expect(q.status().pending).toBe(1);
+  vi.useFakeTimers();vi.advanceTimersByTime(2000);await q.flush();
+  expect(q.status().pending).toBe(0);expect(q.status().lastError).toBeUndefined();
+});
 it('飞书 SDK 2.0 原始回调扁平化后返回 Toast，指令稍后执行',async()=>{
   const {q,s,cb,dispatch}=fixture();q.accept(s);await q.flush();
   const {app_id,tenant_key,...event}=cb('repair');

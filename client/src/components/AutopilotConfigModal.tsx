@@ -223,6 +223,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     if (!latestEpisode) return false;
     const latestLedgerDone = latestEpisode.stepStatuses[5] === 'completed';
     if (!latestLedgerDone) return false;
+    // 账本回写只是解锁条件之一；本季计划集数是硬上限，达到后本季完结，不能再加集。
     if (knownSeasonTarget && latestEpisode.episodeNumber >= knownSeasonTarget) return false;
     return true;
   }, [latestEpisode, knownSeasonTarget]);
@@ -549,6 +550,10 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         setFormError(`目标结束集号需为大于等于第 ${pad2(startEpNum)} 集的正整数。`);
         return;
       }
+      if (knownSeasonTarget && n > knownSeasonTarget) {
+        setFormError(`目标结束集号不能超过本季目标集数 ${knownSeasonTarget} 集。`);
+        return;
+      }
       parsedTarget = n;
     } else {
       parsedTarget = startEpNum;
@@ -796,9 +801,9 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                         const active = mode === opt.id;
                         return (
                           <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setMode(opt.id)}
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMode(opt.id)}
                             className={cn(
                               'group relative rounded-xl border p-3.5 text-left transition',
                               active
@@ -943,11 +948,11 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                                           const curT = Number(targetEpisodeInput.trim());
                                           if (!Number.isInteger(curT) || curT < ep.episodeNumber) {
                                             setTargetEpisodeInput(
-                                              String(
-                                                knownSeasonTarget
-                                                  ? Math.min(knownSeasonTarget, ep.episodeNumber + 2)
-                                                  : ep.episodeNumber + 2
-                                              )
+                                            String(
+                                              knownSeasonTarget
+                                                ? Math.min(knownSeasonTarget, ep.episodeNumber + 2)
+                                                : ep.episodeNumber + 2
+                                            )
                                             );
                                           }
                                         }
@@ -1014,6 +1019,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                             <input
                               type="number"
                               min={startEpNum}
+                              max={knownSeasonTarget ?? undefined}
                               step={1}
                               value={targetEpisodeInput}
                               onChange={(e) => setTargetEpisodeInput(e.target.value)}
@@ -1060,7 +1066,9 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                       <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-amber-300/90">
                         <AlertTriangle className="h-3 w-3 shrink-0" />
                         <span>
-                          第 {pad2(selectedStartEp.episodeNumber)} 集已完结；如需产出新剧集，请切换起始剧集为「自动新建并启动 第 {pad2(nextEpisodeNumber)} 集」。
+                           {knownSeasonTarget && latestEpisode && latestEpisode.episodeNumber >= knownSeasonTarget
+                             ? `本季目标集数 ${knownSeasonTarget} 集已完结，不能继续新建下一集。`
+                             : `第 ${pad2(selectedStartEp.episodeNumber)} 集已完结；如需产出新剧集，请切换起始剧集为「自动新建并启动 第 ${pad2(nextEpisodeNumber)} 集」。`}
                         </span>
                       </p>
                     )}

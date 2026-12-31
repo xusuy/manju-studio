@@ -22,6 +22,7 @@ export type ErrorCode =
   | 'BEAT_APPROVAL_REQUIRED'
   | 'CIRCUIT_BREAKER_TRIPPED'
   | 'STEP_GATE_BLOCKED'
+  | 'TARGET_EPISODES_REACHED'
   | 'RUN_ALREADY_ACTIVE'
   | 'FILE_CONFLICT'
   | 'UNSUPPORTED_RUNNER'
@@ -740,6 +741,16 @@ export interface AutopilotBudgetReservation {
   updatedAt: string;
 }
 
+export interface ImageReviewItem {
+  ref:string;
+  label:string;
+  rel:string;
+  version:string;
+  source:'Codex'|'API'|'已有';
+}
+export interface ImageReview {revision:string;items:ImageReviewItem[]}
+/** 节拍审批卡只保存摘要；revision 绑定节拍表版本，不发送整份节拍表。 */
+export interface BeatReview {revision:string;title:string;synopsis:string;design:string}
 export interface AutopilotEpisodeState {
   milestone?: {
     done: string[];
@@ -747,6 +758,12 @@ export interface AutopilotEpisodeState {
     images?: [number,number];
     clips?: [number,number];
   };
+  /** 单集一次授权：本集 Codex 生图失败后允许切 APIMart，直至本集结束 / 新批次失效。 */
+  apiImageConsent?: {at:string;batch:string;episode:string};
+  trialImages?:string[];
+  /** trial=true 表示沿用试审通过结论：后续补图不再要求整集复审，视频仍单独确认。 */
+  imageApproval?:{revision:string;at:string;count:number;trial?:boolean};
+  imageRepairs?:{items:ImageReviewItem[];note:string;total:number;board:string};
   incident?: {
     id:string;
     at:string;
@@ -755,6 +772,9 @@ export interface AutopilotEpisodeState {
     taskNo?:string;
     runId?:string;
     asset?:string;
+    review?:ImageReview;
+    beat?:BeatReview;
+    imagePlan?:{refs:string[];count:number;board:string};
     fingerprint?:string;
     held?:boolean;
     budget?:{episode:number;batch:number};

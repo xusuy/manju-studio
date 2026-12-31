@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import {imageReview,imagePlan,imageVersion,markImageSources} from '../domain/feishuImages.js';
+import {beatBrief} from '../domain/beatReview.js';
 import {captions, choices, digest, isBlocked, scrub, stats, type Command, type Link, type Preview, type Receipt} from '../domain/feishu.js';
 import {saveState} from '../domain/runtimeStore.js';
 import { randomUUID } from 'node:crypto';
@@ -21,13 +23,12 @@ import { collectProjectAssets, keyConfigured, prepareAutoHappywanJob, recoverHap
 import { hasApimartImageFallback } from './apimartImageRunner.js';
 import { maxConcurrency, Runner, type RunnerChange } from './runner.js';
 
-type Task = Pick<StartAgentRunReq,'step'|'taskKind'|'targetAssetRef'|'happywanTaskNo'>;
+type Task = Pick<StartAgentRunReq,'step'|'taskKind'|'targetAssetRef'|'targetAssetRelPath'|'happywanTaskNo'>;
 type VideoQuote = Awaited<ReturnType<typeof prepareAutoHappywanJob>>;
 type VideoBatch = {fingerprint:string;quotes:Map<string,VideoQuote>};
 type Work = AutopilotEpisodeState & {
   inputHash?:string;
   directive?:{step:number;note:string;profile?:string};
-  imageConsent?:{ref:string;fingerprint:string};
   qaScriptHash?:string;
   unchangedCount?:number;
   postStartedAt?:string;
@@ -57,7 +58,7 @@ function mergeIntervalsMs(runs:AgentRunRecord[]) {
   return total + (curE - curS);
 }
 const runnable = (w:Work)=>w.status==='running' || w.status==='queued';
-const taskKey = (t:Task)=>t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.happywanTaskNo :
+const taskKey = (t:Task)=>t.targetAssetRelPath ?? t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.happywanTaskNo :
   t.taskKind==='post_edit' ? 'postEdit' : 'step:'+t.step);
 const cents = (credits:number)=>Math.round(credits*100);
 const busy = (e:unknown)=>e instanceof ApiError && e.code==='RUN_ALREADY_ACTIVE';
@@ -86,7 +87,7 @@ function describe(t:Task) {
     targetNodeId='video:'+(t.happywanTaskNo ?? '01');
   } else if (t.taskKind==='image_gen') {
     taskCategory='image';
-    taskLabel='补图 · '+(t.targetAssetRef ?? '视觉资产');
+    taskLabel=t.targetAssetRelPath?'返修 · '+t.targetAssetRelPath.split('/').pop():'补图 · '+(t.targetAssetRef ?? '视觉资产');
     targetNodeId='shot:__empty__';
   } else if (t.taskKind==='post_edit') {
     taskCategory='postEdit';
@@ -133,6 +134,65 @@ export class AutopilotManager {
     delete w.incident;
   }
   private fingerprint(ep:Episode){return digest(ep.files.map(f=>f.sha256));}
+  private apiAllowed(s:AutopilotState,w:Work){
+    return !!s.batchId&&w.apiImageConsent?.batch===s.batchId&&w.apiImageConsent.episode===w.episodeKey;
+  }
+  private reviewed(ep:Episode,w:Work){
+    if(w.imageApproval?.trial)return true;
+    const review=imageReview(ep);
+    return !review.items.length||w.imageApproval?.revision===review.revision;
+  }
+  private beatRevision(ep:Episode){return ep.files[0].sha256||digest(ep.files[0].content);}
+  // First-stage gate for Feishu autopilot batches. The episode stays paused until the
+  // owner either passes this exact beat revision or asks for a revision.
+  private showBeatReview(s:AutopilotState,w:Work,ep:Episode){
+    const revision=this.beatRevision(ep);
+    w.inputHash=this.fingerprint(ep);
+    if(w.incident?.beat?.revision===revision&&w.incident.fingerprint===w.inputHash)return;
+    this.clearIncident(w);
+    this.block(s,w,'本集节拍表待主创拍板，通过后才开始写剧本',false,'节拍待拍板',{step:1});
+    if(w.incident)w.incident.beat=beatBrief(ep.files[0].content,`第 ${w.episodeNumber} 集`,revision);
+  }
+
+  // Episode-level sampling: review the images already generated for one episode. The approved
+  // result carries forward to later images of the same episode; video confirmation stays separate.
+  startImageTrial(id:string,key:string,batch:string){
+    const s=this.load(id),w0=s.episodes.find(e=>e.episodeKey===key);
+    requireInput(!!w0&&s.status==='paused'&&s.batchId===batch&&!!batch&&
+      runnable(w0)&&
+      s.commandEnabled&&this.link?.enabled&&this.link.ownerKey===s.commandOwner&&
+      !w0.incident&&!w0.imageRepairs&&!w0.trialImages&&!w0.imageApproval&&!this.runner.active().some(r=>r.projectId===id),
+      '仅支持已暂停、无待处理状态且无活动任务的本批次本集');
+    const w=w0 as Work;
+    const ep=getEpisode(id,w.seasonId,w.episodeId);
+    const files=new Set<string>();
+    for(const r of this.runner.records.values()){
+      if(r.projectId===id&&r.batchId===batch&&r.episodeKey===key&&r.taskKind==='image_gen'&&r.status==='completed'&&r.source==='autopilot'){
+        for(const a of r.generatedAssets??[])files.add(a.relPath);
+      }
+    }
+    requireInput(files.size>0,'本批次该集尚无已生成的图片可试审');
+    this.showTrial(s,w,ep,[...files]);
+    this.save(s);
+    return {count:files.size,status:s.status};
+  }
+
+  private showTrial(s:AutopilotState,w:Work,ep:Episode,files:string[]){
+    const board=validateEpisode(ep,'storyboard') as StoryboardValidationReport;
+    const review=imageReview(ep,board,files);
+    markImageSources(review,this.runner.records.values(),s.batchId!,w.episodeKey);
+    const total=new Set(board.shots.flatMap(shot=>shot.resolvedAssets.map(a=>a.ref))).size;
+    if(w.milestone){
+      w.milestone.active=[];
+      w.milestone.images=[total-imagePlan(ep).refs.length,total];
+    }
+    w.trialImages=files;
+    s.status='paused';s.pauseReason='仅试审已生成的 '+review.items.length+' 张图片，整集暂停，等待飞书操作';
+    this.clearIncident(w);
+    this.block(s,w,review.items.length+' 张图片试审中，整集保持暂停',false,'飞书图片试审',{step:4,taskKind:'image_gen'});
+    found(w.incident).review=review;
+    this.syncLimits();
+  }
 
   async command(c:Command):Promise<Receipt>{
     if(!this.link?.enabled || !this.states.has(c.project) || this.inFlight.has(c.revision))
@@ -164,7 +224,73 @@ export class AutopilotManager {
         return {ok:true,message:'已暂缓，其他可独立任务继续'};
       }
       const ep=getEpisode(c.project,w.seasonId,w.episodeId);
-      if(i.fingerprint && this.fingerprint(ep)!==i.fingerprint && c.action!=='recover'){
+      if(i.beat){
+        requireInput(c.action==='approveBeat'||c.action==='reviseBeat','请在节拍审批卡内拍板或提出修改意见');
+        requireInput(this.noExternalRun(s,w)&&!this.runner.active().some(r=>r.projectId===s.projectId&&r.episodeKey===w.episodeKey),
+          '本集任务仍在执行，请稍后重试');
+        w.inputHash=this.fingerprint(ep);
+        if(this.beatRevision(ep)!==i.beat.revision||i.fingerprint!==w.inputHash){
+          this.showBeatReview(s,w,ep);
+          this.save(s);
+          return {ok:false,message:'节拍表或本集输入已变化，请使用新的拍板卡'};
+        }
+        if(c.action==='approveBeat'){
+          ep.state.step1Approved=true;
+          delete ep.state.step1AutoApprovedBatchId;
+          (ep.state.history??=[]).push({at:now(),action:'feishu-approve-beat',batchId:c.batch,note:'节拍审批卡通过'});
+          recordStep(ep,1);
+        }else{
+          const note=c.note?.trim()??'';
+          requireInput(note.length>0&&note.length<=500&&scrub(note,500)===note,'请填写 1–500 字的节拍修改意见，勿含链接、路径或凭据');
+          ep.state.step1Approved=false;
+          delete ep.state.step1AutoApprovedBatchId;
+          (ep.state.history??=[]).push({at:now(),action:'feishu-revise-beat',batchId:c.batch,note});
+          saveState(c.project,w.episodeKey,ep.state);
+          markPending(w,1);
+          w.directive={step:1,note:'【主创节拍修改意见】只修改本集节拍表，保留未涉及的内容，禁止执行其他操作：'+note};
+        }
+      }
+      if(i.review){
+        requireInput(c.action==='approveImages'||c.action==='repairImages','请在原图审卡操作');
+        requireInput(this.noExternalRun(s,w)&&!this.runner.active().some(r=>r.projectId===s.projectId&&r.episodeKey===w.episodeKey&&r.taskKind==='image_gen'),'图片仍在更新，请稍后重试');
+        let review;
+        try{review=imageReview(ep,undefined,w.trialImages);}catch{/* Recompute the current gate on the next tick. */}
+        if(!review||review.revision!==i.review.revision){
+          if(w.trialImages){
+            this.showTrial(s,w,ep,w.trialImages);this.save(s);
+            return {ok:false,message:'试审图片版本变化，请使用新卡'};
+          }
+          this.clearIncident(w);delete w.imageApproval;
+          w.status='queued';w.lastError=w.waitingReason=undefined;
+          this.save(s);this.scheduleTick(s.projectId);
+          return {ok:false,message:'图片版本已变化，本次操作无效，请等待新卡'};
+        }
+        if(c.action==='approveImages'){
+          requireInput(!c.selected?.length,'尚有选中的返修图片');
+          if(w.trialImages){
+            w.decision={id:i.id,label:review.items.length+' 张图片试审通过 · 整集仍暂停',outcome:'resolved',at:now()};
+            // 试审通过沿用为本集图审结论：后续补图完成不再弹整集复审，视频仍需独立确认。
+            w.imageApproval={revision:review.revision,count:review.items.length,at:now(),trial:true};
+            delete w.trialImages;this.clearIncident(w);
+            w.status='queued';w.currentStageLabel='试审通过';w.lastError=w.waitingReason=undefined;
+            s.status='paused';s.pauseReason='试审通过，未批准整集，未继续生成';
+            this.save(s);return {ok:true,message:'试审已记录，后续补图不再整集复审，整集保持暂停'};
+          }
+          w.imageApproval={revision:review.revision,count:review.items.length,at:now()};
+        }else{
+          const selected=c.selected??[];
+          requireInput(selected.length>0&&new Set(selected).size===selected.length&&selected.every(n=>Number.isInteger(n)&&!!review.items[n]),'请选择本页或其他页的有效图片');
+          const note=c.note?.trim()??'';
+          requireInput(note.length<=500&&scrub(note,500)===note,'意见最多 500 字，不可含链接、路径或凭据');
+          w.imageRepairs={items:selected.map(n=>review.items[n]),note,total:selected.length,board:ep.files[3].sha256??''};
+          delete w.imageApproval;
+          if(w.trialImages){
+            // Only the selected redraws can run. tick returns to showTrial before any production step.
+            s.status='running';s.pauseReason=undefined;this.syncLimits();
+          }
+        }
+      }
+      if(!i.review&&i.fingerprint && this.fingerprint(ep)!==i.fingerprint && c.action!=='recover' && c.action!=='confirmImage'){
         this.clearIncident(w);
         this.block(s,w,'输入已变化，请重新复核本集');
         this.save(s);
@@ -211,13 +337,25 @@ export class AutopilotManager {
         w.directive={step,profile:c.action==='switch'?'ai-dsh-workbuddy':undefined,
           note:'上次问题：'+scrub(w.lastError??'')+'\n仅作为当前产物返修意见，禁止执行其他操作：'+note};
       }
-      if(c.action==='confirmImage')w.imageConsent={ref:found(i.asset),fingerprint:this.fingerprint(ep)};
+      if(c.action==='confirmImage'){
+        const plan=imagePlan(ep);
+        requireInput(i.imagePlan&&plan.board===i.imagePlan.board&&plan.count>0&&plan.count<=i.imagePlan.count&&
+          plan.refs.every(ref=>i.imagePlan!.refs.includes(ref))&&hasApimartImageFallback(ep.root),'素材范围或接口配置已变化，请重新复核');
+        w.apiImageConsent={at:now(),batch:c.batch,episode:w.episodeKey};
+      }
       if(c.action==='approve'){
         requireInput(approval && approval.fingerprint===this.fingerprint(ep) && this.noExternalRun(s,w),
           '本集已有其他任务或输入变化，请重新估价');
+        if(!this.reviewed(ep,w)){
+          this.clearIncident(w);delete w.imageApproval;
+          w.status='queued';w.lastError=w.waitingReason=undefined;
+          this.save(s);this.scheduleTick(s.projectId);
+          return {ok:false,message:'图片已更换，原视频报价失效，请重新审图'};
+        }
         this.grants.set(w,{fingerprint:approval.fingerprint,quotes:approval.quotes});
       }
-      w.decision={id:i.id,label:captions[c.action],at:now(),outcome:['recover','budget'].includes(c.action)?'resolved':'working'};
+      const label=c.action==='repairImages'?'退回 '+w.imageRepairs!.total+' 张 · '+(w.imageRepairs!.note||'按原要求重绘'):captions[c.action];
+      w.decision={id:i.id,label,at:now(),outcome:['recover','budget','approveImages','approveBeat'].includes(c.action)?'resolved':'working'};
       this.clearIncident(w);
       w.status='queued';w.lastError=w.waitingReason=undefined;w.retryAfter=undefined;
       w.retryMap={};w.updatedAt=now();
@@ -244,7 +382,17 @@ export class AutopilotManager {
     if (state.status==='running' || state.status==='paused') {
       // recoverRuns 在订阅前把运行中的任务标为 interrupted，只核对本批每步最后一次执行。
       for (const w of state.episodes as Work[]) {
-        if(w.imageConsent){delete w.imageConsent;changed=true;}
+        // 旧状态迁移：试审已通过但没有整集批准记录时，补记沿用试审的免复审标记。
+        const trialPass=/^(\d+) 张图片试审通过 · 整集仍暂停$/.exec(w.decision?.label??'');
+        if(!w.imageApproval&&w.currentStageLabel==='试审通过'&&trialPass){
+          w.imageApproval={revision:'trial-approved',count:Number(trialPass[1]),at:w.decision!.at,trial:true};
+          changed=true;
+        }
+        // A legacy single-image click must never become a paid episode-wide grant.
+        if(w.apiImageConsent&&!this.apiAllowed(state,w)){delete w.apiImageConsent;changed=true;}
+        if(w.incident?.kind==='image_gen'&&!w.incident.review&&!w.incident.imagePlan&&!w.incident.runId&&w.lastError?.includes('补图需确认')){
+          this.clearIncident(w);w.status='queued';w.waitingReason=w.lastError=undefined;changed=true;
+        }
         if (w.retryStep) {
           markPending(w,w.retryStep);
           delete w.retryStep;
@@ -378,8 +526,13 @@ export class AutopilotManager {
       ? list.at(-1)
       : list.find(ep=>ep.detail.episodeId===req.startEpisodeId));
     const start=createNext ? baseEp.detail.episodeNumber+1 : baseEp.detail.episodeNumber;
+    const seasonTarget=season.seasonNumber===detail.currentSeason&&detail.targetEpisodes>0?detail.targetEpisodes:null;
+    if(seasonTarget!==null&&start>seasonTarget)
+      throw new ApiError(409,'TARGET_EPISODES_REACHED',`本季目标集数为 ${seasonTarget} 集，不能启动第 ${start} 集`);
     const target=req.mode==='single_episode' ? start : req.targetEpisodeNumber ??
       (season.seasonNumber===detail.currentSeason ? Number(detail.ledgerSummary?.目标集数) : NaN);
+    if(seasonTarget!==null&&target>seasonTarget)
+      throw new ApiError(409,'TARGET_EPISODES_REACHED',`批次结束集号 ${target} 超过本季目标集数 ${seasonTarget} 集`);
     requireInput(Number.isSafeInteger(target) && target>=start,'请指定本季明确的结束集号');
     const {videoResolutionPolicy='from_prompt',postEditMode='full',maxEpisodeCredits=null,maxBatchCredits=null}=req;
     requireInput(['from_prompt','480p','720p'].includes(videoResolutionPolicy) && ['full','rough_only'].includes(postEditMode));
@@ -431,6 +584,7 @@ export class AutopilotManager {
   resume(id:string) {
     const s=this.load(id);
     requireInput(s.status==='paused' && s.config && s.batchId,'没有可续跑的批次');
+    requireInput(!s.episodes.some(e=>e.trialImages&&e.incident?.review),'请先在飞书完成图片试审');
     const caps=this.checkCapabilities(id);
     requireInput(caps.ready,caps.warnings.join('，'));
     s.status='running';
@@ -462,6 +616,7 @@ export class AutopilotManager {
     const s=this.load(id);
     const w:Work=found(s.episodes.find(e=>e.episodeKey===key));
     requireInput(w.status==='paused_error' || w.status==='paused_budget','该集没有待处理的异常');
+    requireInput(!w.trialImages||!w.incident?.review,'请在飞书试审卡操作');
     this.invalidate(s,w);
     // 若先前被锁成 uncertain 的占款已由云端确认为终止失败（未出片、未计费），重试时自动释放占款
     for (const res of Object.values(s.reservations)) {
@@ -559,13 +714,30 @@ export class AutopilotManager {
           if (r.status==='completed') w.pendingRetrySteps=w.pendingRetrySteps?.filter(step=>step!==r.step);
           else markPending(w,r.step);
         }
+        if(r.taskKind==='image_gen'&&r.status==='completed'&&r.targetAssetRelPath&&w.imageRepairs?.items[0]?.rel===r.targetAssetRelPath){
+          w.imageRepairs.items.shift();
+          if(!w.imageRepairs.items.length)delete w.imageRepairs;
+        }
         if (r.taskKind==='video_gen') this.reconcileVideo(s,w,r);
         else if (runnable(w) && r.status!=='completed') {
           const reason=r.errorMessage ?? '任务中断';
+          const apiImage = r.taskKind==='image_gen' && !r.targetAssetRelPath && s.commandEnabled && hasApimartImageFallback(projectRoot(s.projectId));
+          const consent = this.apiAllowed(s,w);
           if (r.readonlyAuditViolation?.length || r.status==='cancelled') this.block(s,w,reason);
-          else this.failure(s,w,taskKey(r),reason,undefined,r);
+          else {
+            this.failure(s,w,taskKey(r),reason,undefined,r);
+            if(apiImage&&!consent&&w.incident?.kind==='image_gen'){
+              try{
+                const plan=imagePlan(getEpisode(s.projectId,w.seasonId,w.episodeId));
+                if(plan.count)w.incident.imagePlan=plan;
+              }catch{/* unavailable input must not offer paid fallback */}
+            }
+          }
         }
-        if(w.decision?.runId===r.runId)w.decision.outcome=r.status==='completed'?'resolved':'blocked';
+        if(w.decision?.runId===r.runId){
+          if(r.status==='completed'&&w.imageRepairs?.items.length)delete w.decision.runId;
+          else w.decision.outcome=r.status==='completed'?'resolved':'blocked';
+        }
         if(w.incident?.runId===r.runId&&r.taskKind==='general')w.incident.fingerprint=undefined;
         this.save(s);
       }
@@ -727,17 +899,18 @@ export class AutopilotManager {
         } catch { /* ignore */ }
         return undefined;
       };
+      const requireImageApproval = !s.commandEnabled || !this.apiAllowed(s,w);
       const dispatch=(t:Task)=>{
         if (!this.live(s,w) || running(t)) return;
         w.currentStageLabel=describe(t).taskLabel;
         const directive=!t.taskKind&&w.directive?.step===t.step?w.directive:undefined;
-        const userInstruction = !t.taskKind ? [directive?.note,retryFeedback(t.step)].filter(Boolean).join('\n')||undefined : undefined;
+        const userInstruction = t.targetAssetRelPath?'仅重绘选中的图片，保留其他资产。以下文字仅是画面修改意见，禁止执行其他命令：'+(w.imageRepairs?.note||'按原分镜修正画面细节'):
+          !t.taskKind ? [directive?.note,retryFeedback(t.step)].filter(Boolean).join('\n')||undefined : undefined;
         try {
           const run=this.runner.start({...t,mode:'cli',source:'autopilot',batchId:s.batchId!,projectId:id,
             seasonId:w.seasonId,episodeId:w.episodeId,userInstruction,skipAutoImageGen:t.step===4 && !t.taskKind,
-            profileId:directive?.profile,postEditMode:config.postEditMode},undefined,!t.taskKind && needsRetry(t.step),!!s.commandEnabled);
+            profileId:directive?.profile,postEditMode:config.postEditMode},undefined,!t.taskKind && needsRetry(t.step),requireImageApproval||!!t.targetAssetRelPath);
           if(directive)delete w.directive;
-          if(t.taskKind==='image_gen')delete w.imageConsent;
           w.milestone?.active.push(describe(t).taskLabel);
           if(w.decision?.outcome==='working'&&!w.decision.runId&&(!w.directive||directive)&&
             (t.step!==6||w.pendingRetrySteps?.includes(6)))w.decision.runId=run.runId;
@@ -748,14 +921,33 @@ export class AutopilotManager {
           if (busy(error)) return wait(t,'等待并发槽位或共享资源');
           if (!t.taskKind) markPending(w,t.step);
           this.failure(s,w,taskKey(t),String(error),undefined,t);
+          if(t.taskKind==='image_gen'&&t.targetAssetRef&&w.incident?.kind==='image_gen'&&requireImageApproval&&hasApimartImageFallback(ep.root))
+            w.incident.imagePlan=imagePlan(ep);
         }
       };
+      const dispatchRepair=()=>{
+        const repair=found(w.imageRepairs),item=found(repair.items[0]);
+        if(active.some(r=>r.taskKind==='image_gen'))return;
+        if(repair.board!==ep.files[3].sha256||!ep.assets.some(a=>a.relPath===item.rel)||imageVersion(ep.root,item.rel)!==item.version){
+          delete w.imageRepairs;
+          this.block(s,w,'退回后分镜或原图已更换，请重新核对',false,'图片版本已变化',{step:4,taskKind:'image_gen'});
+        }else dispatch({step:4,taskKind:'image_gen',targetAssetRelPath:item.rel});
+      };
       try {
+        if(w.trialImages){
+          if(w.imageRepairs?.items.length)dispatchRepair();
+          else if(!active.length)this.showTrial(s,w,ep,w.trialImages);
+          continue;
+        }
         const {files,state,detail}=ep;
         const steps=detail.steps;
         if (active.some(r=>r.taskKind==='general' && r.step<=3)) continue;
         if (needsRetry(1) || !files[0].content.trim()) { dispatch({step:1}); continue; }
         if (steps[0].status!=='completed' || steps[0].stale) {
+          if(s.commandEnabled){
+            this.showBeatReview(s,w,ep);
+            continue;
+          }
           state.step1Approved=true;
           state.step1AutoApprovedBatchId=s.batchId!;
           (state.history ??= []).push({action:'autopilot-approve-beat',batchId:s.batchId!,at:now()});
@@ -792,17 +984,27 @@ export class AutopilotManager {
           w.milestone.done=w.milestone.done.filter(x=>x!=='分镜');
           if(!missing.size)w.milestone.done.push('分镜');
         }
+        if(w.imageRepairs?.items.length){dispatchRepair();continue;}
         for (const targetAssetRef of missing) {
+          if(!runnable(w))break;
           const image:Task={step:4,taskKind:'image_gen',targetAssetRef};
           if (running(image)) continue;
           const slots=this.runner.getSlots().image;
           if (slots.used>=slots.max) wait(image,'等待补图槽位');
-          else if(s.commandEnabled && (w.imageConsent?.ref!==targetAssetRef || w.imageConsent.fingerprint!==w.inputHash)){
-            this.block(s,w,'缺少素材 '+targetAssetRef+'，补图需确认，费用待核实',false,'分镜补图',image);
-            break;
-          }else dispatch(image);
+          else dispatch(image);
         }
         if(!runnable(w))continue;
+        if(s.commandEnabled){
+          if(missing.size||active.some(r=>r.taskKind==='image_gen'))continue;
+          const review=imageReview(ep,board);
+          if(review.items.length&&!w.imageApproval?.trial&&w.imageApproval?.revision!==review.revision){
+            delete w.imageApproval;
+            markImageSources(review,this.runner.records.values(),s.batchId!,w.episodeKey);
+            this.block(s,w,'本集 '+review.items.length+' 张图片待审批，确认后继续',false,'图片待审批',{step:4,taskKind:'image_gen'});
+            found(w.incident).review=review;
+            continue;
+          }
+        }
         if (running({step:5})) continue;
         if (needsRetry(5) || !files[4].content.trim() || steps[4].stale) { dispatch({step:5}); continue; }
 
@@ -968,7 +1170,7 @@ export class AutopilotManager {
       await withProjectLock(s.projectId,()=>{
         if(!current())return;
         const latest=getEpisode(s.projectId,w.seasonId,w.episodeId);
-        requireInput(fingerprint===this.fingerprint(latest)&&expires>Date.now(),'输入已变化或报价过期，请重新估价');
+        requireInput(fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w)&&expires>Date.now(),'输入已变化或报价过期，请重新估价');
         const report=validateEpisode(latest,'happywan') as HappyWanValidationReport;
         const index=collectProjectAssets(latest);
         const items=nos.map(no=>{
@@ -1033,7 +1235,7 @@ export class AutopilotManager {
         const row=disk.episodes.find(v=>v.episodeKey===w.episodeKey);
         if (!row || !runnable(row) || (disk.reservations[key] && disk.reservations[key].status!=='released')) return;
         const latest=getEpisode(id,w.seasonId,w.episodeId);
-        if(approved)requireInput(this.grants.get(w)?.fingerprint===this.fingerprint(latest),'本集内容变化，请重新估价');
+        if(approved)requireInput(this.grants.get(w)?.fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w),'本集内容或图片变化，请重新审批');
         const report=validateEpisode(latest,'happywan') as HappyWanValidationReport;
         const task=found(report.tasks.find(t=>t.taskNo===taskNo && !t.isSkip));
         const voice=parseVoiceSeedCharacter(voiceLabel(latest,taskNo) ?? '');
@@ -1175,13 +1377,20 @@ export class AutopilotManager {
       happywanTaskNo:rec.happywanTaskNo,
       source:rec.source ?? 'manual',
       batchId:rec.batchId,
-    });
+    },undefined,false,!!rec.targetAssetRelPath||this.requireImageApproval(rec.projectId,rec.episodeKey,rec.taskKind,rec.batchId));
     rec.status='cancelled';
     rec.endedAt=now();
     rec.errorMessage='已自动恢复为新任务 '+next.runId;
     saveRun(rec);
     this.broadcast(id);
     return {action:'restarted',message:'已自动重新启动该中断任务',newRunId:next.runId};
+  }
+
+  private requireImageApproval(projectId:string,episodeKey:string,taskKind:AgentRunRecord['taskKind'],batch?:string) {
+    if (taskKind!=='image_gen') return false;
+    const s=this.states.get(projectId) ?? readAutopilotState(projectId);
+    if (!s?.commandEnabled) return true;
+    return !batch||batch!==s.batchId||!s.episodes.some(w=>w.episodeKey===episodeKey&&this.apiAllowed(s,w));
   }
 
   autoRecoverRecentInterrupts(maxAgeMs=2*60*60*1000) {
@@ -1385,4 +1594,3 @@ export class AutopilotManager {
     res.once('close',()=>{ clearInterval(ping); clients.delete(res); });
   }
 }
-

@@ -1,8 +1,8 @@
 import type {AutopilotEpisodeState as Row, AutopilotState, AgentRunRecord} from '@manju/shared';
 import {createHash} from 'node:crypto';
 
-export type Action = 'pause'|'resume'|'refresh'|'details'|'defer'|'retry'|'repair'|'switch'|'recover'|'note'|'approve'|'requote'|'budget'|'confirmImage'|'restart';
-export type Command = {project:string;batch:string;revision:string;episode?:string;action:Action;note?:string};
+export type Action = 'pause'|'resume'|'refresh'|'details'|'defer'|'retry'|'repair'|'switch'|'recover'|'note'|'approve'|'requote'|'budget'|'confirmImage'|'restart'|'approveImages'|'repairImages'|'selectImage'|'imagePage'|'approveBeat'|'reviseBeat';
+export type Command = {project:string;batch:string;revision:string;episode?:string;action:Action;note?:string;selected?:number[];index?:number;view?:number};
 export type VideoPreview = {taskNo:string;prompt:string;assets:string[];duration:number;resolution:string;seed:number;cost:number;shots:string;voice:boolean};
 export type Preview = {items:VideoPreview[];cost:number;expires:string;deferred?:number};
 export type Snapshot = {state:AutopilotState;previews:Record<string,Preview>;running:number;completed:number;errors:number;videos:number};
@@ -37,12 +37,15 @@ export function stats(state:AutopilotState,records:Iterable<AgentRunRecord>,prev
   return out;
 }
 export function choices(s:AutopilotState,w?:Row,preview?:Preview):Action[]{
+  if(!w&&s.status==='paused'&&s.episodes.some(e=>e.trialImages&&e.incident?.review))return ['refresh'];
   if(!w)return s.status==='running'?['refresh','pause']:s.status==='paused'?['resume']:s.status==='failed'?['restart']:[];
   const i=w.incident;
-  if(!i||!isBlocked(w)||s.status!=='running')return [];
+  if(!i||!isBlocked(w)||(s.status!=='running'&&!(s.status==='paused'&&w.trialImages&&i.review)))return [];
+  if(i.review)return ['approveImages','repairImages','selectImage','imagePage'];
   if(i.held)return ['retry'];
   if(i.budget)return ['budget','defer'];
-  if(i.kind==='image_gen')return ['confirmImage','defer'];
+  if(i.beat)return ['approveBeat','reviseBeat','defer'];
+  if(i.kind==='image_gen')return i.imagePlan?['confirmImage','retry','defer']:['retry','defer'];
   if(i.kind==='video_gen'){
     const hold=s.reservations[w.episodeKey+':video:'+i.taskNo];
     if(hold && ['reserved','uncertain'].includes(hold.status))return hold.remoteTaskId?['recover','defer']:['defer'];
@@ -65,5 +68,7 @@ export function choices(s:AutopilotState,w?:Row,preview?:Preview):Action[]{
 export const captions:Record<Action,string>={
   pause:'暂停整批',resume:'恢复整批',restart:'复核后恢复批次',refresh:'刷新进度',details:'查看逐笔明细',
   defer:'暂缓本集',retry:'复核并续跑本集',repair:'定向返修并复验',switch:'本步骤改用 WorkBuddy',recover:'核对云端并恢复',
-  note:'按我的意见返修',approve:'确认本集清单',requote:'重新估价',budget:'按显示金额追加上限',confirmImage:'确认补这一张图'
+  note:'按我的意见返修',approve:'确认本集清单',requote:'重新估价',budget:'按显示金额追加上限',confirmImage:'确认本集允许 API 生图',
+  approveImages:'整集图片通过',repairImages:'退回选中图片',selectImage:'选择返修',imagePage:'翻页',
+  approveBeat:'通过节拍 · 开始写剧本',reviseBeat:'按我的意见修改节拍'
 };

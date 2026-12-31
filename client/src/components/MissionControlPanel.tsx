@@ -58,7 +58,7 @@ const SLOT_META: Array<{ key: AutopilotSlotKey; label: string }> = [
 ];
 
 const PIPELINE_SCHEMATIC = [
-  { step: '01', name: '节拍策划', desc: '自动拍板' },
+  { step: '01', name: '节拍策划', desc: '人工拍板' },
   { step: '02', name: '剧本 × 质检', desc: '双审闭环' },
   { step: '03', name: '分镜 ∥ 补图 ∥ 提示词', desc: '双轨并发' },
   { step: '04', name: '云端生片', desc: '单任务流式' },
@@ -1508,11 +1508,17 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       {snapshot?.feishu?.test?.text&&<TextDrill test={snapshot.feishu.test}/>}
       {/* Compact Single-Line Intervention Dock (1 episode inline; ≥2 episodes collapse into 1 slim summary bar + floating glass overlay so laptop screens never lose list height) */}
       {autopilot?.commandEnabled && <div className="flex flex-col gap-1.5" aria-live="polite">
-        {autopilot.episodes.filter(ep=>ep.incident || ep.decision).map(ep=>
+        {snapshot?.feishu?.lastError && autopilot.episodes.some(ep=>ep.incident?.review) &&
+          <span className="text-xs text-amber-300">{snapshot.feishu.lastError}</span>}
+        {autopilot.episodes.filter(ep=>ep.incident || ep.decision || ep.imageRepairs).map(ep=>
           <div key={ep.episodeKey} className="flex flex-wrap items-center gap-x-3 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs">
             <span className="text-zinc-300">第 {ep.episodeNumber} 集</span>
-            {ep.incident && <span className="text-amber-300">{ep.incident.held?'已暂缓':ep.incident.budget?'待确认预算':'待决策'} · {ep.currentStageLabel}</span>}
-            {ep.decision && <span className="text-zinc-400">飞书 · {ep.decision.label} · {{working:'执行与复验中',resolved:'本次步骤已通过',blocked:'仍需处理'}[ep.decision.outcome]}</span>}
+            {ep.trialImages && <span className="text-sky-300">仅试审 {ep.trialImages.length} 张 · 不放行整集</span>}
+            {ep.apiImageConsent && <span className="text-sky-300">本集 API 补图已授权</span>}
+            {ep.imageApproval && <span className="text-emerald-300">{ep.imageApproval.trial?'试审通过 · 本集图片不再整集复审':`${ep.imageApproval.count} 张图片已通过`}</span>}
+            {ep.imageRepairs && <span className="text-sky-300">选图返修 {ep.imageRepairs.total-ep.imageRepairs.items.length} / {ep.imageRepairs.total}</span>}
+            {ep.incident && <span className="text-amber-300">{ep.incident.held?'已暂缓':ep.incident.review?'待飞书审批 · '+ep.incident.review.items.length+' 张':ep.incident.imagePlan?'本集 API 待授权 · '+ep.incident.imagePlan.count+' 张':ep.incident.budget?'待确认预算':'待决策'} · {ep.currentStageLabel}</span>}
+            {ep.decision && <span className="min-w-0 truncate text-zinc-400" title={ep.decision.label}>飞书 · {ep.decision.label} · {{working:'执行与复验中',resolved:'本次步骤已通过',blocked:'仍需处理'}[ep.decision.outcome]}</span>}
           </div>)}
       </div>}
       {(pausedEpisodes.length > 0 || (autopilot?.status === 'paused' && autopilot.pauseReason)) && (

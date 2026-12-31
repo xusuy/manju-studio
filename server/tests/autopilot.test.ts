@@ -192,6 +192,559 @@ it('飞书一条缺素材时不把其他正片拆成零散确认',async()=>{
   expect(quote).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
+it('飞书补图先走 Codex，不需逐张确认，成功后不调用 API',async()=>{
+  ready(task('01'));
+  output('分镜表','|镜01|0|4|近|客串01|走|无|无|A|');
+  const apimart=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(apimart,'hasApimartImageFallback').mockReturnValue(true);
+  const runApi=vi.spyOn(apimart,'runApimartImageFallback');
+  videos();remoteManager();
+  const s=start();await tick(100);
+  const image=runner.active().find(r=>r.taskKind==='image_gen');
+  expect(image?.targetAssetRef).toBe('客串01');
+  expect(s.episodes[0].apiImageConsent).toBeUndefined();
+  expect(s.episodes[0].status).not.toBe('paused_error');
+  write(guest+'客串01_甲.png','image');
+  finish(image!);await tick(100);
+  expect(runner.records.get(image!.runId)?.status).toBe('completed');
+  expect(runApi).not.toHaveBeenCalled();
+});
+it('飞书 Codex 失败先确认本集 API 生图一次，确认后同集另一张缺图不再询问',async()=>{
+  ready(task('01'));output('分镜表',board);
+  const apimart=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(apimart,'hasApimartImageFallback').mockReturnValue(true);
+  const runApi=vi.spyOn(apimart,'runApimartImageFallback').mockImplementation(async ({ep:targetEp,missingRefs})=>{
+    const written:string[]=[];
+    for(const ref of missingRefs){
+      const rel=guest+(ref==='客串01'?'客串01_甲.png':'客串02_乙.png');
+      fs.mkdirSync(path.dirname(path.join(targetEp.root,rel)),{recursive:true});
+      fs.writeFileSync(path.join(targetEp.root,rel),Buffer.from('89504e470d0a1a0a','hex'));
+      written.push(rel);
+    }
+    return {createdPaths:written};
+  });
+  videos();remoteManager();
+  const s=start({concurrency:{image:1}});await tick(100);
+  const quota='本机 Codex 额度已达上限（预计 12:04 PM 恢复）';
+  const first=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(first.targetAssetRef).toBe('客串01');
+  finish(first,{exitCode:1,readonlyAuditViolation:[],error:quota});await tick(50);
+  expect(s.episodes[0].status).toBe('paused_error');
+  expect(s.episodes[0].incident).toMatchObject({kind:'image_gen',asset:'客串01'});
+  expect(s.episodes[0].apiImageConsent).toBeUndefined();
+  expect(runApi).not.toHaveBeenCalled();
+  const confirm=await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:s.episodes[0].incident!.id,action:'confirmImage'});
+  expect(confirm.ok).toBe(true);
+  await tick(100);
+  expect(s.episodes[0].apiImageConsent).toBeDefined();
+  expect(s.episodes[0].status).toBe('running');
+  const retry=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(retry.runId).not.toBe(first.runId);
+  finish(retry,{exitCode:1,readonlyAuditViolation:[],error:quota});await tick(200);
+  expect(runApi).toHaveBeenCalledTimes(1);
+  expect(runApi.mock.calls[0][0].missingRefs).toEqual(['客串01']);
+  expect(runner.records.get(retry.runId)?.status).toBe('completed');
+  expect(s.episodes[0].incident).toBeUndefined();
+  const second=runner.active().find(r=>r.taskKind==='image_gen');
+  expect(second?.targetAssetRef).toBe('客串02');
+  expect(s.episodes[0].apiImageConsent).toBeDefined();
+  finish(second!,{exitCode:1,readonlyAuditViolation:[],error:quota});await tick(200);
+  expect(runApi).toHaveBeenCalledTimes(2);
+  expect(runApi.mock.calls[1][0].missingRefs).toEqual(['客串02']);
+  expect(runner.records.get(second!.runId)?.status).toBe('completed');
+  expect(s.episodes[0].apiImageConsent).toBeDefined();
+  expect(s.episodes[0].incident?.review?.items.map(i=>i.source)).toEqual(['API','API']);
+  expect(s.episodes[0].incident?.imagePlan).toBeUndefined();
+});
+it('单集 API 生图授权不继承到新批次或另一集',async()=>{
+  ready(task('01'));output('分镜表','|镜01|0|4|近|客串01|走|无|无|A|');
+  const apimart=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(apimart,'hasApimartImageFallback').mockReturnValue(true);
+  videos();remoteManager();
+  const s=start();await tick(100);
+  finish(runner.active().find(r=>r.taskKind==='image_gen')!,{exitCode:1,readonlyAuditViolation:[],error:'额度上限'});
+  await tick(50);
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:s.episodes[0].incident!.id,action:'confirmImage'})).ok).toBe(true);
+  expect(s.episodes[0].apiImageConsent).toBeDefined();
+  await manager.stop(id);
+  fs.mkdirSync(file(dir+'第02集'),{recursive:true});
+  const next=start({startEpisodeId:'第02集'});
+  expect(next.episodes[0].episodeKey).toBe('S01E02');
+  expect(next.episodes[0].apiImageConsent).toBeUndefined();
+});
+const png=(n:number)=>Buffer.from('89504e470d0a1a0a0'+n,'hex');
+it('图审上传图片仅发送飞书图片键，同一文件复用，变更后拒绝发旧卡',async()=>{
+  const {s}=reviewFixture();await tick(150);
+  const {render}=await import('../src/domain/feishuCards.js');
+  const {FeishuTransport}=await import('../src/agents/feishuWorker.js');
+  const d=render({state:s,previews:{},running:0,completed:0,errors:0,videos:0}).find(d=>d.images)!;
+  const calls=vi.fn(async (url:string,init:RequestInit)=>{
+    if(url.includes('tenant_access_token'))return Response.json({code:0,expire:7200,tenant_access_token:'mock'});
+    if(url.endsWith('/images')){
+      const form=init.body as FormData;
+      expect(form.get('image_type')).toBe('message');expect(form.get('image')).toBeInstanceOf(Blob);
+      return Response.json({code:0,data:{image_key:'img_mock'}});
+    }
+    const body=JSON.parse(String(init.body));
+    expect(body.content).toContain('img_mock');expect(body.content).not.toContain('review:');
+    expect(body.content).not.toContain('分季生产');
+    return Response.json({code:0,data:{message_id:'mid',chat_id:'cid'}});
+  });
+  vi.stubGlobal('fetch',calls);
+  try{
+    const t=new FeishuTransport({appId:'demo',secret:'mock',tenant:'test',owner:'test'});
+    await t.deliver(d,'first');await t.deliver(d,'second','mid');
+    expect(calls.mock.calls.filter(([u])=>u.endsWith('/images'))).toHaveLength(2);
+    write(guest+'客串02_乙.png',Buffer.concat([png(1),png(2)]));
+    await expect(t.deliver(d,'third','mid')).rejects.toThrow('Review image unavailable');
+    expect(calls.mock.calls.filter(([u])=>u.includes('/messages'))).toHaveLength(2);
+  }finally{vi.unstubAllGlobals();}
+});
+it('图审按本集分镜收齐主角正面和三视图，不夹带其他角色',async()=>{
+  const {imagePlan,imageReview}=await import('../src/domain/feishuImages.js');
+  ready();output('分镜表',board.replace('客串01 客串02','角色01 角色01'));
+  const folder='共享资产库/01_角色定妆与三视图/';
+  expect(imagePlan(ep()).count).toBe(2);
+  write(folder+'角色01_甲_正面定妆.png',png(1));
+  expect(imagePlan(ep()).count).toBe(1);
+  write(folder+'角色01_甲_三视图.png',png(2));write(folder+'角色02_乙_三视图.png',png(3));
+  expect(imageReview(ep()).items.map(v=>v.label)).toEqual(['角色01 · 正面定妆','角色01 · 三视图']);
+});
+function reviewFixture(){
+  ready();output('分镜表',board);
+  write(guest+'客串01_甲.png',png(1));write(guest+'客串02_乙.png',png(2));
+  const v=videos();remoteManager();
+  const s=start(),w=s.episodes[0];
+  return {...v,s,w,cmd:()=>({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id})};
+}
+it('图审前禁止估价，网页重试不放行，整集通过后仍须视频确认',async()=>{
+  const {quote,submit,w,cmd}=reviewFixture();await tick(150);
+  expect(w.incident?.review?.items).toHaveLength(2);
+  const old=cmd();
+  manager.retryEpisode(id,episodeKey);await tick(150);
+  expect(w.incident?.review?.items).toHaveLength(2);
+  expect((await manager.command({...old,action:'approveImages'})).ok).toBe(false);
+  expect(quote).not.toHaveBeenCalled();
+  const approve={...cmd(),action:'approveImages' as const};
+  expect((await manager.command(approve)).ok).toBe(true);
+  expect((await manager.command(approve)).ok).toBe(false);await tick(200);
+  expect(w.imageApproval?.count).toBe(2);expect(quote).toHaveBeenCalledTimes(1);
+  expect(w.incident?.kind).toBe('video_gen');expect(submit).not.toHaveBeenCalled();
+});
+it('更换原图后旧版审批失效，派发最新版本且没有视频订单',async()=>{
+  const {w,cmd,quote}=reviewFixture();await tick(150);
+  const old=w.incident!.review!.revision;
+  write(guest+'客串01_甲.png',Buffer.concat([png(3),png(4)]));
+  expect((await manager.command({...cmd(),action:'approveImages'})).ok).toBe(false);
+  await tick(150);
+  expect(w.incident?.review?.revision).toBeTruthy();
+  expect(w.incident?.review?.revision).not.toBe(old);expect(quote).not.toHaveBeenCalled();
+});
+it('勾选返修意见只传给指定单图，保留旧版本，返修后重新审批',async()=>{
+  const {w,cmd,quote}=reviewFixture();await tick(150);
+  const old=w.incident!.review!.revision;
+  expect((await manager.command({...cmd(),action:'repairImages',selected:[2]})).ok).toBe(false);
+  expect((await manager.command({...cmd(),action:'repairImages',selected:[1],note:'保留盔甲，改成夜景'})).ok).toBe(true);
+  await tick(150);
+  const img=runner.active().find(r=>r.taskKind==='image_gen')!;
+  const target=guest+'客串02_乙.png';
+  expect(img?.targetAssetRelPath).toBe(target);
+  expect(vi.mocked(cli.runCli).mock.calls.at(-1)![4]).toContain('保留盔甲，改成夜景');
+  write(guest+'.versions/客串02_乙.png/.staging_'+img.runId+'.png',png(3));
+  finish(img);await tick(200);
+  expect(w.imageRepairs).toBeUndefined();
+  expect(w.incident?.review?.revision).toBeTruthy();expect(w.incident?.review?.revision).not.toBe(old);
+  expect(fs.readFileSync(file(target))).toEqual(png(3));
+  expect(fs.readFileSync(file(guest+'客串01_甲.png'))).toEqual(png(1));
+  expect(ep().assets.find(a=>a.relPath===target)?.versionCount).toBeGreaterThanOrEqual(2);
+  expect(quote).not.toHaveBeenCalled();
+});
+it('图审后替换原图，旧视频确认失效且自动返回审图',async()=>{
+  const {w,cmd,submit}=reviewFixture();await tick(150);
+  expect((await manager.command({...cmd(),action:'approveImages'})).ok).toBe(true);await tick(180);
+  expect(w.incident?.kind).toBe('video_gen');
+  write(guest+'客串01_甲.png',Buffer.concat([png(3),png(2)]));
+  expect((await manager.command({...cmd(),action:'approve'})).ok).toBe(false);await tick(180);
+  expect(submit).not.toHaveBeenCalled();expect(w.incident?.review?.items).toHaveLength(2);
+  expect(w.imageApproval).toBeUndefined();
+});
+it('图审返修过程中换图时禁止晋升过时结果',async()=>{
+  const {w,cmd,quote}=reviewFixture();await tick(150);
+  expect((await manager.command({...cmd(),action:'repairImages',selected:[1]})).ok).toBe(true);await tick(150);
+  const img=runner.active().find(r=>r.taskKind==='image_gen')!;
+  const newer=Buffer.concat([png(3),png(2)]);
+  write(guest+'客串02_乙.png',newer);
+  write(guest+'.versions/客串02_乙.png/.staging_'+img.runId+'.png',png(4));
+  finish(img);await tick(200);
+  expect(w.status).toBe('paused_error');
+  expect(fs.readFileSync(file(guest+'客串02_乙.png'))).toEqual(newer);
+  expect(quote).not.toHaveBeenCalled();
+});
+it('退回返修即便本集曾授权也不能自动降级到付费 API',async()=>{
+  const {w,s,cmd}=reviewFixture();await tick(150);
+  w.apiImageConsent={at:new Date().toISOString(),batch:s.batchId!,episode:episodeKey};
+  const a=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(a,'hasApimartImageFallback').mockReturnValue(true);
+  const api=vi.spyOn(a,'runApimartImageFallback').mockRejectedValue(Error('unexpected API'));
+  expect((await manager.command({...cmd(),action:'repairImages',selected:[0,1]})).ok).toBe(true);
+  await tick(150);
+  finish(runner.active().find(r=>r.taskKind==='image_gen')!,{exitCode:1,error:'限额',readonlyAuditViolation:[]});
+  await tick(150);
+  expect(api).not.toHaveBeenCalled();expect(w.imageRepairs?.items).toHaveLength(2);
+  expect(w.status).toBe('paused_error');expect(w.incident?.imagePlan).toBeUndefined();
+});
+it('没有可用 Codex 也必须等待本集授权后才能直接用 API',async()=>{
+  ready();output('分镜表',board.replace('客串01 客串02','客串01'));
+  const a=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(a,'hasApimartImageFallback').mockReturnValue(true);
+  const api=vi.spyOn(a,'runApimartImageFallback').mockImplementation(async()=>{
+    const rel=guest+'客串01_甲.png';write(rel,png(1));return {createdPaths:[rel]};
+  });
+  const available=store.getProfiles().filter(p=>p.role!=='image_gen');
+  vi.mocked(store.getProfiles).mockReturnValue(available);
+  videos();remoteManager();const s=start();await tick(150);
+  const w=s.episodes[0];
+  expect(w.incident?.imagePlan?.count).toBe(1);expect(api).not.toHaveBeenCalled();
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'confirmImage'})).ok).toBe(true);
+  await tick(200);
+  expect(api).toHaveBeenCalledTimes(1);expect(w.incident?.review?.items[0].source).toBe('API');
+});
+const trialId='飞书指挥中心测试剧目';
+const trialFront='共享资产库/01_角色定妆与三视图/角色01_甲_正面定妆.png';
+const trialSheet='共享资产库/01_角色定妆与三视图/角色01_甲_三视图.png';
+const trialScene='共享资产库/03_常驻场景母图/场景01_桥.png';
+const trialProp='共享资产库/02_核心道具与全息UI母图/道具01_匣.png';
+const trialGuest=guest+'客串01_甲.png';
+const stagingFor=(rel:string,runId:string)=>rel.slice(0,rel.lastIndexOf('/'))+'/.versions/'+rel.slice(rel.lastIndexOf('/')+1)+
+  '/.staging_'+runId+path.extname(rel);
+function trialFixture(projectId=trialId,startOpts:Partial<StartAutopilotReq>={}){
+  for(const abs of [path.join(root,projectId),path.join(root,'.runtime','projects',projectId)]){
+    expect(abs.startsWith(path.resolve(root)+path.sep)).toBe(true);
+    fs.rmSync(abs,{recursive:true,force:true});
+  }
+  id=projectId;
+  write(scanner.ledgerPath,'{"当前季数":1,"已完成集数":0}');
+  write('工具/HappyWan视频生成客户端.py','# HappyWan metaso.cn');
+  write('工具/剪映草稿构建工具.py','# test');
+  fs.mkdirSync(file(clips),{recursive:true});
+  scanner.discoverProjects();
+  ready(task('01'));
+  output('分镜表','|镜01|0|4|近|角色01 客串01 场景01 道具01|走|无|无|A|');
+  write(trialFront,png(1));write(trialSheet,png(2));write(trialScene,png(3));write(trialProp,png(4));write(trialGuest,png(5));
+  const v=videos();remoteManager();
+  const s=start(startOpts);manager.pause(id);
+  const w=s.episodes[0];w.pendingRetrySteps=[5];
+  const rels=[trialFront,trialSheet,trialGuest,trialScene,trialProp];
+  for(const [i,rel] of rels.entries())runner.records.set('trial-seed-'+i,{
+    runId:'trial-seed-'+i,projectId:id,seasonId,episodeId,episodeKey,step:4,stageCode:'4',mode:'cli',taskKind:'image_gen',
+    source:'autopilot',batchId:s.batchId!,targetAssetRef:'角色01',engineLabel:'本机 Codex（视觉生图）',nonSandboxedCli:true,
+    status:'completed',startedAt:new Date().toISOString(),generatedAssets:[{relPath:rel,name:path.basename(rel),url:'',
+      category:'prop',size:1,ext:'.png',created:true}],
+  });
+  return {...v,s,w};
+}
+function beatContent(synopsis='老陈要守住零失误，阿七越帮越忙，最后滚出测试配重。',
+  design='用极限物理反差制造笑点，四拍蓄势、升级、翻车、落钩。'){
+  return ['# 第01集 节拍表：《最后十步》','','## 主创审批摘要','本集概要：'+synopsis,'设计思路：'+design,
+    '','## 完整节拍表','FULL_BEAT_TABLE_MARKER 这里是不应进入飞书卡片的完整节拍正文。'].join('\n');
+}
+function beatFixture(projectId?:string,startOpts:Partial<StartAutopilotReq>={},withBeat=true){
+  if(projectId){
+    for(const abs of [path.join(root,projectId),path.join(root,'.runtime','projects',projectId)]){
+      expect(abs.startsWith(path.resolve(root)+path.sep)).toBe(true);
+      fs.rmSync(abs,{recursive:true,force:true});
+    }
+    id=projectId;
+    write(scanner.ledgerPath,'{"当前季数":1,"已完成集数":0}');
+    write('工具/HappyWan视频生成客户端.py','# HappyWan metaso.cn');
+    write('工具/剪映草稿构建工具.py','# test');
+    fs.mkdirSync(file(clips),{recursive:true});
+    scanner.discoverProjects();
+  }
+  if(withBeat)output('节拍表',beatContent());
+  scanner.discoverProjects();
+  remoteManager();
+  const s=start(startOpts),w=s.episodes[0];
+  return {s,w};
+}
+it('真正的新集先运行节拍阶段，节拍产出后停在拍板卡，不自动进入剧本',async()=>{
+  const {s,w}=beatFixture(undefined,{},false);
+  await tick(100);
+  const run=runner.active().find(r=>r.step===1)!;
+  expect(run).toBeTruthy();
+  expect(w.incident).toBeUndefined();
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  output('节拍表',beatContent('主角第一天上班就被一张旧账单认成担保人。','用新人的积极和旧账的无情形成第一拍反差。'));
+  finish(run);await tick(200);
+  expect(s.status).toBe('running');expect(w.status).toBe('paused_error');
+  expect(w.incident?.beat).toMatchObject({synopsis:'主角第一天上班就被一张旧账单认成担保人。',
+    design:'用新人的积极和旧账的无情形成第一拍反差。'});
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  expect(runner.active()).toHaveLength(0);
+});
+it('新集节拍先发只含概要和设计思路的拍板卡，通过前不开始写剧本',async()=>{
+  const {s,w}=beatFixture();
+  await tick(100);
+  expect(s.status).toBe('running');expect(w.status).toBe('paused_error');
+  expect(w.incident).toMatchObject({step:1,beat:{
+    revision:ep().files[0].sha256,title:'第01集 节拍表：《最后十步》',
+    synopsis:'老陈要守住零失误，阿七越帮越忙，最后滚出测试配重。',
+    design:'用极限物理反差制造笑点，四拍蓄势、升级、翻车、落钩。'}});
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  expect(w.pendingRetrySteps).toBeUndefined();
+  expect(runner.active()).toHaveLength(0);
+  await tick(500);
+  expect(runner.active()).toHaveLength(0);
+  const {render}=await import('../src/domain/feishuCards.js');
+  const snap={state:s,previews:{},running:0,completed:0,errors:0,videos:0},card=render(snap).find(d=>d.key==='issue-'+w.incident!.id)!;
+  const actions=Object.values(card.commands).map(c=>c.action);
+  expect(actions.filter(a=>a==='approveBeat')).toHaveLength(1);
+  expect(actions.filter(a=>a==='reviseBeat')).toHaveLength(1);
+  expect(actions).toContain('defer');
+  expect(JSON.stringify(card.body)).toContain('本集剧情概要');
+  expect(JSON.stringify(card.body)).toContain('设计思路');
+  expect(JSON.stringify(card.body)).toContain('最后滚出测试配重');
+  expect(JSON.stringify(card.body)).not.toContain('FULL_BEAT_TABLE_MARKER');
+  expect(card.body.header.title.content).toContain('节拍待拍板');
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'reviseBeat'})).ok).toBe(false);
+  const incident=w.incident!.id;
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:incident,action:'approveBeat'})).ok).toBe(true);
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBe(true);
+  expect(w.incident).toBeUndefined();expect(w.decision).toMatchObject({outcome:'resolved'});
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:incident,action:'approveBeat'})).ok).toBe(false);
+  await tick(100);
+  expect(runner.active().map(r=>r.step)).toEqual([2]);
+  expect(vi.mocked(cli.runCli).mock.calls).toHaveLength(1);
+});
+it('节拍卡可按意见返修，修改后必须重新拍板，旧意见卡失效',async()=>{
+  const {s,w}=beatFixture();
+  await tick(100);
+  const oldIncident=w.incident!.id;
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:oldIncident,
+    action:'reviseBeat',note:'   '})).ok).toBe(false);
+  expect(w.incident?.beat?.revision).toBe(ep().files[0].sha256);
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:oldIncident,
+    action:'reviseBeat',note:'把第三拍的反转再狠一点'})).ok).toBe(true);
+  expect(w.incident).toBeUndefined();expect(w.pendingRetrySteps).toContain(1);
+  expect(w.directive?.step).toBe(1);expect(w.directive?.note).toContain('把第三拍的反转再狠一点');
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBe(false);
+  await tick(100);
+  const run=runner.active().find(r=>r.step===1)!;
+  expect(run).toBeTruthy();
+  const prompt=vi.mocked(cli.runCli).mock.calls.at(-1)![4];
+  expect(prompt).toContain('把第三拍的反转再狠一点');
+  expect(prompt).toContain('主创审批摘要');
+  output('节拍表',beatContent('返修后的阴谋升级，主角被迫在最后一拍签下新债。','把第三拍改成当众翻车，再用新债把赢家也拉下水。'));
+  finish(run);await tick(200);
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBe(false);
+  expect(w.status).toBe('paused_error');expect(s.status).toBe('running');
+  expect(w.incident?.beat).toMatchObject({revision:ep().files[0].sha256,
+    synopsis:'返修后的阴谋升级，主角被迫在最后一拍签下新债。',design:'把第三拍改成当众翻车，再用新债把赢家也拉下水。'});
+  expect(w.incident?.id).not.toBe(oldIncident);
+  expect(runner.active()).toHaveLength(0);
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:oldIncident,action:'approveBeat'})).ok).toBe(false);
+});
+it('节拍拍板规则不限定测试剧目，多集批次同样必须先过这一关',async()=>{
+  const {s,w}=beatFixture('普通剧目',{mode:'until_episode',targetEpisodeNumber:2});
+  await tick(100);
+  expect(w.incident?.beat).toMatchObject({synopsis:'老陈要守住零失误，阿七越帮越忙，最后滚出测试配重。'});
+  expect(w.status).toBe('paused_error');expect(runner.active()).toHaveLength(0);
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  const incident=w.incident!.id;
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:incident,action:'approveBeat'})).ok).toBe(true);
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBe(true);
+  await tick(100);
+  expect(runner.active().map(r=>r.step)).toEqual([2]);
+});
+it('节拍表变化会换新卡，旧卡不能拿旧摘要放行',async()=>{
+  const {s,w}=beatFixture();
+  await tick(100);
+  const old=w.incident!.id;
+  output('节拍表',beatContent('改动后的剧情概要，结局改成主角反被追债。','改动后的设计：把反转提前到第二拍。'));
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:old,action:'approveBeat'})).ok).toBe(false);
+  expect(w.incident?.id).not.toBe(old);
+  expect(w.incident?.beat).toMatchObject({revision:ep().files[0].sha256,
+    synopsis:'改动后的剧情概要，结局改成主角反被追债。',design:'改动后的设计：把反转提前到第二拍。'});
+  expect(store.readState(id)[episodeKey]?.step1Approved).toBeUndefined();
+  expect(runner.active()).toHaveLength(0);
+});
+it('达到目标集数后，即使账本已写回也不能新建下一集或启动下一集批次',async()=>{
+  ready();
+  write(scanner.ledgerPath,'{"项目名称":"测试剧目","当前季数":1,"目标集数":1,"已完成集数":1}');
+  expect(scanner.scanProject(id).detail.targetEpisodes).toBe(1);
+  expect(ep().detail.steps[5].status).toBe('completed');
+  const {createEpisode}=await import('../src/domain/projectScaffolder.js');
+  expect(()=>createEpisode(id,seasonId,true,'强制新建也不应越过目标集数')).toThrow(/目标集数/);
+  remoteManager();
+  expect(()=>manager.start(id,{seasonId,mode:'single_episode',startEpisodeId:'__next__'})).toThrow(/目标集数/);
+  expect(()=>manager.start(id,{seasonId,mode:'until_episode',targetEpisodeNumber:2})).toThrow(/目标集数/);
+  expect(scanner.scanProject(id).episodes).toHaveLength(1);
+  expect(runner.active()).toHaveLength(0);
+});
+it('账本写回且目标集数未满时，批次可自动新建下一集并在节拍卡停住',async()=>{
+  ready();
+  write(scanner.ledgerPath,'{"项目名称":"测试剧目","当前季数":1,"目标集数":2,"已完成集数":1}');
+  expect(scanner.scanProject(id).detail.targetEpisodes).toBe(2);
+  expect(ep().detail.steps[5].status).toBe('completed');
+  remoteManager();
+  const s=manager.start(id,{seasonId,mode:'single_episode',startEpisodeId:'__next__'});
+  expect(s.config?.startEpisodeNumber).toBe(2);
+  expect(s.episodes.map(e=>e.episodeKey)).toEqual(['S01E02']);
+  expect(scanner.scanProject(id).episodes.map(e=>e.detail.episodeKey)).toEqual(['S01E01','S01E02']);
+  await tick(100);
+  const run=runner.active().find(r=>r.episodeKey==='S01E02'&&r.step===1)!;
+  expect(run).toBeTruthy();
+  output('节拍表',beatContent('主角收到旧账的新账单，必须找出担保人。','用一张账单把上集看客拉进本集。'),'第02集');
+  finish(run);await tick(200);
+  const w=s.episodes[0];
+  expect(w.episodeKey).toBe('S01E02');expect(w.status).toBe('paused_error');
+  expect(w.incident?.beat?.synopsis).toContain('主角收到旧账的新账单');
+  expect(w.incident?.beat?.design).toContain('用一张账单把上集看客拉进本集');
+  expect(store.readState(id).S01E02?.step1Approved).toBeUndefined();
+  expect(runner.active()).toHaveLength(0);
+});
+it('试审五张按原分镜 4+1 展示，暂停时网页不能恢复、重试或重复发起',async()=>{
+  const {s,w,quote,submit}=trialFixture();
+  expect(manager.startImageTrial(trialId,episodeKey,s.batchId!)).toEqual({count:5,status:'paused'});
+  expect(s.status).toBe('paused');expect(w.status).toBe('paused_error');
+  expect(w.trialImages).toEqual([trialFront,trialSheet,trialGuest,trialScene,trialProp]);
+  expect(w.incident?.review?.items.map(v=>v.label)).toEqual(['角色01 · 正面定妆','角色01 · 三视图','客串01 · 甲','场景01 · 桥','道具01 · 匣']);
+  expect(w.incident?.review?.items.every(v=>v.source==='Codex')).toBe(true);
+  expect(w.pendingRetrySteps).toEqual([5]);expect(w.imageApproval).toBeUndefined();
+  expect(manager.getSnapshot(trialId).activeTasks).toHaveLength(0);
+  expect(()=>manager.resume(trialId)).toThrow(/试审/);
+  expect(()=>manager.retryEpisode(trialId,episodeKey)).toThrow(/试审/);
+  expect(()=>manager.startImageTrial(trialId,episodeKey,s.batchId!)).toThrow();
+  const {render}=await import('../src/domain/feishuCards.js');
+  const snap={state:s,previews:{},running:0,completed:0,errors:0,videos:0},key='issue-'+w.incident!.id;
+  const first=render(snap).find(d=>d.key===key)!;
+  expect(first.images?.items).toHaveLength(4);
+  expect(Object.values(first.commands).filter(c=>c.action==='selectImage')).toHaveLength(4);
+  expect(Object.values(first.commands).some(c=>c.action==='imagePage'&&c.index===1)).toBe(true);
+  expect(Object.values(first.commands).some(c=>c.action==='approveImages'||c.action==='resume')).toBe(false);
+  expect(JSON.stringify(first.body)).toContain('仅试审这 5 张');
+  const second=render(snap,{},[],[],{[w.incident!.id]:{page:1,selected:[],view:1,furthest:1}}).find(d=>d.key===key)!;
+  expect(second.images?.items).toHaveLength(1);
+  expect(Object.values(second.commands).some(c=>c.action==='imagePage'&&c.index===0)).toBe(true);
+  expect(Object.values(second.commands).some(c=>c.action==='approveImages')).toBe(true);
+  expect(quote).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();
+});
+it('试审退回只重绘所选文件并携带同一意见，完成后重审仍不生成视频',async()=>{
+  const {s,w,quote,submit}=trialFixture();
+  manager.startImageTrial(trialId,episodeKey,s.batchId!);
+  const oldRevision=w.incident!.review!.revision;
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,
+    action:'repairImages',selected:[1,4],note:'保留造型，改成夜景'})).ok).toBe(true);
+  expect(s.status).toBe('running');
+  await tick(100);
+  const first=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(first.targetAssetRelPath).toBe(trialSheet);expect(first.targetAssetRef).toBeUndefined();
+  expect(vi.mocked(cli.runCli).mock.calls).toHaveLength(1);
+  expect(vi.mocked(cli.runCli).mock.calls[0][4]).toContain('保留造型，改成夜景');
+  write(stagingFor(trialSheet,first.runId),png(7));
+  finish(first);await tick(200);
+  expect(w.imageRepairs?.items.map(v=>v.rel)).toEqual([trialProp]);
+  const second=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(second.targetAssetRelPath).toBe(trialProp);
+  expect(vi.mocked(cli.runCli).mock.calls).toHaveLength(2);
+  expect(vi.mocked(cli.runCli).mock.calls[1][4]).toContain('保留造型，改成夜景');
+  write(stagingFor(trialProp,second.runId),png(8));
+  finish(second);await tick(200);
+  expect(w.imageRepairs).toBeUndefined();expect(w.imageApproval).toBeUndefined();
+  expect(s.status).toBe('paused');expect(w.status).toBe('paused_error');
+  expect(w.incident?.review?.items).toHaveLength(5);
+  expect(w.incident?.review?.revision).not.toBe(oldRevision);
+  expect(fs.readFileSync(file(trialSheet))).toEqual(png(7));expect(fs.readFileSync(file(trialProp))).toEqual(png(8));
+  expect(fs.readFileSync(file(trialFront))).toEqual(png(1));expect(fs.readFileSync(file(trialGuest))).toEqual(png(5));
+  expect(fs.readFileSync(file(trialScene))).toEqual(png(3));
+  expect(w.decision).toMatchObject({outcome:'resolved'});
+  expect(runner.active()).toHaveLength(0);
+  expect(quote).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();
+  expect(()=>manager.resume(trialId)).toThrow(/试审/);
+});
+it('试审返修失败不自动调用 API，重试仍只走 Codex 处理所选文件',async()=>{
+  const {s,w}=trialFixture();
+  manager.startImageTrial(trialId,episodeKey,s.batchId!);
+  w.apiImageConsent={at:new Date().toISOString(),batch:s.batchId!,episode:episodeKey};
+  const a=await import('../src/agents/apimartImageRunner.js');
+  vi.spyOn(a,'hasApimartImageFallback').mockReturnValue(true);
+  const api=vi.spyOn(a,'runApimartImageFallback').mockRejectedValue(Error('unexpected API'));
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,
+    action:'repairImages',selected:[2],note:'换背景'})).ok).toBe(true);
+  await tick(100);
+  const img=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(img.targetAssetRelPath).toBe(trialGuest);
+  finish(img,{exitCode:1,readonlyAuditViolation:[],error:'额度上限'});await tick(200);
+  expect(api).not.toHaveBeenCalled();
+  expect(w.imageRepairs?.items).toHaveLength(1);
+  expect(w.trialImages).toHaveLength(5);
+  expect(w.status).toBe('paused_error');
+  expect(fs.readFileSync(file(trialGuest))).toEqual(png(5));
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'retry'})).ok).toBe(true);
+  await tick(100);
+  const retry=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(retry.targetAssetRelPath).toBe(trialGuest);expect(retry.runId).not.toBe(img.runId);
+  expect(api).not.toHaveBeenCalled();
+  write(stagingFor(trialGuest,retry.runId),png(6));
+  finish(retry);await tick(200);
+  expect(s.status).toBe('paused');expect(w.status).toBe('paused_error');
+  expect(w.incident?.review?.items).toHaveLength(5);expect(w.imageRepairs).toBeUndefined();
+});
+it('试审通过沿用本集图审结论，整集保持暂停且不产生视频',async()=>{
+  const {s,w,quote,submit}=trialFixture();
+  manager.startImageTrial(trialId,episodeKey,s.batchId!);
+  const revision=w.incident!.review!.revision;
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approveImages'})).ok).toBe(true);
+  expect(w.trialImages).toBeUndefined();expect(w.incident).toBeUndefined();
+  expect(w.imageApproval).toMatchObject({trial:true,revision,count:5});
+  expect(w.decision).toMatchObject({label:'5 张图片试审通过 · 整集仍暂停',outcome:'resolved'});
+  expect(w.status).toBe('queued');expect(s.status).toBe('paused');
+  expect(s.pauseReason).toContain('试审通过');
+  await tick(300);
+  expect(runner.active()).toHaveLength(0);
+  expect(quote).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();
+  expect(w.pendingRetrySteps).toEqual([5]);
+});
+it('试审通过后补齐剩余图片不再整集复审，直接进入视频提示词',async()=>{
+  const {s,w,quote,submit}=trialFixture();
+  output('分镜表','|镜01|0|4|近|角色01 客串01 场景01 道具01 场景02|走|无|无|A|');
+  manager.startImageTrial(trialId,episodeKey,s.batchId!);
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approveImages'})).ok).toBe(true);
+  expect(w.imageApproval?.trial).toBe(true);
+  expect(()=>manager.resume(trialId)).not.toThrow();
+  await tick(150);
+  const image=runner.active().find(r=>r.taskKind==='image_gen')!;
+  expect(image.targetAssetRef).toBe('场景02');
+  write('共享资产库/03_常驻场景母图/场景02_后花园.png',png(11));
+  finish(image);await tick(400);
+  expect(w.imageApproval).toMatchObject({trial:true});
+  expect(w.incident?.review).toBeUndefined();
+  expect(w.status).not.toBe('paused_error');
+  const next=runner.active().find(r=>r.step===5&&(r.taskKind??'general')==='general');
+  expect(next).toBeTruthy();
+  expect(runner.active().some(r=>r.taskKind==='image_gen')).toBe(false);
+  expect(quote).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();
+});
+it('试审沿用不是测试剧目特例：任意剧目和多集批次同样生效',async()=>{
+  const {s,w}=trialFixture('普通剧目',{mode:'until_episode',targetEpisodeNumber:2});
+  expect(manager.startImageTrial(id,episodeKey,s.batchId!)).toEqual({count:5,status:'paused'});
+  expect(w.trialImages).toHaveLength(5);
+  expect(()=>manager.resume(id)).toThrow(/试审/);
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approveImages'})).ok).toBe(true);
+  expect(w.imageApproval).toMatchObject({trial:true,count:5});
+  expect(w.decision?.label).toBe('5 张图片试审通过 · 整集仍暂停');
+  expect(s.status).toBe('paused');
+});
+it('试审不限定五张：本集已生成的任意数量图片都可试审并按实际张数沿用',async()=>{
+  const {s,w}=trialFixture();
+  for(const n of [3,4]) runner.records.delete('trial-seed-'+n);
+  expect(manager.startImageTrial(id,episodeKey,s.batchId!)).toEqual({count:3,status:'paused'});
+  expect(w.trialImages).toHaveLength(3);
+  expect(s.pauseReason).toContain('3 张');
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approveImages'})).ok).toBe(true);
+  expect(w.decision?.label).toBe('3 张图片试审通过 · 整集仍暂停');
+  expect(w.imageApproval).toMatchObject({trial:true,count:3});
+});
 it('飞书整集报价超过上限时不先提交第一条',async()=>{
   ready(task('01')+'\n'+task('02'));
   const {submit}=videos();remoteManager();

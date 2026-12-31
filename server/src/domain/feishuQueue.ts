@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {choices,digest,scrub,type Command,type Receipt,type Snapshot} from './feishu.js';
-import {decisionReceipt,render,type Advice,type Delivery} from './feishuCards.js';
+import {decisionReceipt,render,pageSize,type Gallery,type Advice,type Delivery} from './feishuCards.js';
 
 export type Config={appId:string;secret:string;owner:string;tenant:string};
 export type Callback={
@@ -18,14 +18,14 @@ export function authorized(cfg:Config,e:Callback){
 }
 type Sent={message:string;chat?:string;hash:string;created:number;commands:Delivery['commands'];episode?:string;closed?:boolean};
 type Job={key:string;command:Command;at:number;sent?:number};
-type Batch={snapshot:Snapshot;sent:Record<string,Sent>;advice:Record<string,Advice>;expanded:string[];feedback:Record<string,string>;
+type Batch={snapshot:Snapshot;sent:Record<string,Sent>;advice:Record<string,Advice>;expanded:string[];feedback:Record<string,string>;galleries?:Record<string,Gallery>;
   pending:Record<string,Job>;handled:Record<string,number>};
 type Item={delivery:Delivery;batch:string;due:number;attempts:number;version:number};
 export class Outbox{
   private batches=new Map<string,Batch>();
   private items=new Map<string,Item>();
   private index=new Map<string,{batch:string;key:string}>();
-  private busy=false;
+  private inFlight=new Map<string,boolean>(); // one media PATCH and one ordinary notification at a time
   private seq=0;
   private db:string;
   private latest=new Map<string,string>();
@@ -66,7 +66,8 @@ export class Outbox{
   }
   status(){
     return {pending:this.items.size+[...this.batches.values()].reduce((n,b)=>n+Object.keys(b.pending).length,0),
-      lastError:this.failed.size?'飞书投递或本地回执异常，正在重试':undefined};
+      lastError:[...this.failed].some(k=>this.items.get(k)?.delivery.images)?'图片卡投递失败，正在重试。请检查飞书 im:resource 权限及图片文件':
+        this.failed.size?'飞书投递或本地回执异常，正在重试':undefined};
   }
   accept(snapshot:Snapshot){
     const id=snapshot.state.batchId!;
@@ -77,6 +78,9 @@ export class Outbox{
     const old=b.snapshot.state;
     if(old.commandRevision!==snapshot.state.commandRevision)delete b.feedback.overview;
     b.snapshot=snapshot;
+    if(b.galleries)for(const key of Object.keys(b.galleries)){
+      if(!snapshot.state.episodes.some(w=>w.incident?.review&&w.incident.id===key))delete b.galleries[key];
+    }
     this.batches.set(id,b);
     this.setLatest(b);
     this.persist(b);
@@ -85,7 +89,7 @@ export class Outbox{
   }
   private plan(b:Batch){
     const s=b.snapshot.state, batch=s.batchId!;
-    const list=render(b.snapshot,b.advice,b.expanded,b.feedback);
+    const list=render(b.snapshot,b.advice,b.expanded,b.feedback,b.galleries);
     const live=new Set(list.map(d=>d.key));
     // Retire buttons even if the operator resolved this on the web or started another batch.
     for(const [key,sent] of Object.entries(b.sent)){
@@ -110,14 +114,15 @@ export class Outbox{
     }
   }
   async flush(){
-    if(this.busy)return;
+    const busy=new Set(this.inFlight.values());
+    if(busy.size===2)return;
     // A delayed or failed detail page must never expose a partial batch for approval.
-    const pair=[...this.items.entries()].filter(([,v])=>v.due<=Date.now() &&
+    const pair=[...this.items.entries()].filter(([key,v])=>!this.inFlight.has(key)&&!busy.has(!!v.delivery.images)&&v.due<=Date.now() &&
       !v.delivery.requires?.some(key=>!this.batches.get(v.batch)?.sent[key] || this.items.has(v.batch+'/'+key)))
       .sort((a,b)=>a[1].delivery.priority-b[1].delivery.priority||a[1].due-b[1].due)[0];
     if(!pair)return;
-    this.busy=true;
     const [k,item]=pair;
+    this.inFlight.set(k,!!item.delivery.images);
     const b=this.batches.get(item.batch)!;
     const d=item.delivery;
     const sent=b.sent[d.key];
@@ -126,7 +131,7 @@ export class Outbox{
       const result=await this.transport.deliver(d,digest([item.batch,d.key,existing?0:sent?.created??0]).slice(0,40),existing?.message);
       if(!result.message)throw Error('missing receipt');
       const episode=Object.values(d.commands)[0]?.episode??sent?.episode;
-      const closed=d.key.startsWith('issue-')&&!Object.keys(d.commands).length&&['grey','green'].includes(d.body.header.template);
+      const closed=d.key.startsWith('issue-')&&!d.images&&!Object.keys(d.commands).length&&['grey','green'].includes(d.body.header.template);
       b.sent[d.key]={message:result.message,chat:result.chat??existing?.chat,commands:d.commands,hash:digest(d.body),episode,created:existing?.created??Date.now(),closed};
       this.index.set(result.message,{batch:item.batch,key:d.key});
       this.persist(b);
@@ -134,10 +139,10 @@ export class Outbox{
       if(this.items.get(k)?.version===item.version)this.items.delete(k);
       this.plan(b);
     }catch{
-      this.failed.add(k);
       const current=this.items.get(k);
+      if(current)this.failed.add(k);
       if(current)current.due=Date.now()+Math.min(120000,1000*2**Math.min(7,current.attempts++));
-    }finally{this.busy=false;}
+    }finally{this.inFlight.delete(k);}
   }
   receive(e:Callback):Receipt{
     const deny=(message:string)=>({ok:false,message});
@@ -163,8 +168,34 @@ export class Outbox{
       !choices(s,w,b.snapshot.previews[cmd.revision]).includes(cmd.action))return deny('状态已变化或报价已过期');
     if(b.handled[id]||Object.values(b.pending).some(j=>j.command.revision===cmd.revision))return deny('该项已经受理');
     if(cmd.episode&&!w)return deny('本集状态已变化');
-    const note=cmd.action==='note'?e.action?.form_value?.note:undefined;
-    if(cmd.action==='note'&&(typeof note!=='string'||!note.trim()||note.length>500||scrub(note,500)!==note))return deny('请填写 1–500 字返修意见，勿含链接、路径或凭据');
+    if(w?.incident?.review){
+      const gallery=b.galleries?.[cmd.revision]??{page:0,selected:[],view:0,furthest:0};
+      const size=w.incident.review.items.length,pages=Math.ceil(size/pageSize);
+      if(cmd.view!==gallery.view)return deny('图审卡正在更新，请按最新状态操作');
+      if(cmd.action==='selectImage'||cmd.action==='imagePage'){
+        const n=cmd.index;
+        if(n===undefined||!Number.isInteger(n)||n<0)return deny('无效选择');
+        const next={...gallery,view:gallery.view+1,selected:gallery.selected.slice()};
+        if(cmd.action==='selectImage'){
+          if(n>=size||Math.floor(n/pageSize)!==gallery.page)return deny('图片已变化');
+          next.selected=next.selected.includes(n)?next.selected.filter(v=>v!==n):[...next.selected,n].sort((a,b)=>a-b);
+        }else{
+          if(n>=pages||Math.abs(n-gallery.page)!==1)return deny('无效页码');
+          next.page=n;next.furthest=Math.max(next.furthest,n);
+        }
+        (b.galleries??={})[cmd.revision]=next;
+        try{this.persist(b);}catch{b.galleries[cmd.revision]=gallery;return deny('无法保存选择，请重试');}
+        this.plan(b);
+        return {ok:true,message:cmd.action==='imagePage'?'正在载入第 '+(n+1)+' 页':'已选择 '+next.selected.length+' 张，尚未提交'};
+      }
+      if(cmd.action==='approveImages'&&(gallery.selected.length||gallery.furthest<pages-1))return deny('请完成全部图片审核');
+      if(cmd.action==='repairImages'&&(!gallery.selected.length||digest(cmd.selected)!==digest(gallery.selected)))return deny('请重新选择图片');
+    }
+    const note=cmd.action==='note'||cmd.action==='repairImages'||cmd.action==='reviseBeat'?e.action?.form_value?.note:undefined;
+    if(cmd.action==='repairImages'&&note!=null&&(typeof note!=='string'||note.length>500||scrub(note,500)!==note))
+      return deny('意见最多 500 字，勿含链接、路径或凭据');
+    if((cmd.action==='note'||cmd.action==='reviseBeat')&&(typeof note!=='string'||!note.trim()||note.length>500||scrub(note,500)!==note))
+      return deny('请填写 1–500 字修改意见，勿含链接、路径或凭据');
     b.pending[id]={key,command:{...cmd,note},at:Date.now()};
     try{this.persist(b);}catch{delete b.pending[id];return deny('未能持久化，请稍后重试');}
     return {ok:true,message:'指令已入队，执行结果将在卡片更新'};
@@ -202,7 +233,7 @@ export class Outbox{
       if(s.status!=='running'||this.latest.get(s.projectId)!==s.batchId)continue;
       for(const w of s.episodes){
         const i=w.incident;
-        if(!i||i.held||b.advice[i.id]||this.pendingAi.has(i.id)||!b.sent['issue-'+i.id])continue;
+        if(!i||i.kind==='image_gen'||i.held||b.advice[i.id]||this.pendingAi.has(i.id)||!b.sent['issue-'+i.id])continue;
         const allowed=choices(s,w,b.snapshot.previews[i.id]).filter(a=>['repair','retry','switch','recover'].includes(a));
         if(!allowed.length||i.kind==='video_gen'&&b.snapshot.previews[i.id])continue;
         this.pendingAi.add(i.id);this.aiBusy=true;

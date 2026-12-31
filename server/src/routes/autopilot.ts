@@ -14,6 +14,8 @@ export function autopilotRoutes(manager:AutopilotManager) {
   router.post(base+'/stop',(req,res,next)=>{
     manager.stop(req.params.projectId,req.body?.cancelRunning===true).then(data=>res.json({ok:true,data})).catch(next);
   });
+  router.post(base+'/episodes/:episodeKey/image-trial',(req,res)=>
+    res.json({ok:true,data:manager.startImageTrial(req.params.projectId,req.params.episodeKey,req.body?.batchId)}));
   router.post(base+'/episodes/:episodeKey/retry',(req,res)=>
     res.json({ok:true,data:manager.retryEpisode(req.params.projectId,req.params.episodeKey)}));
   router.post(base+'/episodes/:episodeKey/skip',(req,res)=>

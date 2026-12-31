@@ -1,8 +1,11 @@
-import type {AutopilotEpisodeState as Row, AutopilotState, FeishuTextDrill} from '@manju/shared';
+import type {AutopilotEpisodeState as Row, AutopilotState, FeishuTextDrill,ImageReviewItem} from '@manju/shared';
 import {captions, choices, digest, isBlocked, scrub, type Action, type Command, type Snapshot, type Preview} from './feishu.js';
 
 export type Advice={reason:string;pick:Action};
-export type Delivery={key:string;body:ReturnType<typeof card>;commands:Record<string,Command>;priority:number;requires?:string[]};
+export type Gallery={page:number;selected:number[];view:number;furthest:number};
+export const pageSize=4;
+export type Delivery={key:string;body:ReturnType<typeof card>;commands:Record<string,Command>;priority:number;requires?:string[];
+  images?:{project:string;items:ImageReviewItem[]}};
 const plain=(content:string)=>({tag:'plain_text',content});
 const text=(content:string)=>({tag:'div',text:plain(content)});
 const md=(content:string)=>({tag:'markdown',content,text_size:'large'});
@@ -103,8 +106,10 @@ export function suggestion(w:Row,allowed:Action[]):Advice{
     recover:'保留占款，先核实原订单，避免重复提交。',requote:'仅获取新报价，确认前不会提交生成。',
     repair:'保留已通过的产物，修复当前问题后重新校验。',switch:'当前执行器异常，临时切换文本执行器，保留原校验。',
     retry:'从现有产物复核本集，只运行仍需处理的步骤。',defer:'缺少安全恢复依据，请先保留现场。',
-    budget:'已超过预算，追加上限后仍需确认具体生成任务。',confirmImage:'仅补当前缺失素材，费用待核实，不自动切换付费服务。',
-    approve:'仅限本次清单，新增、变更或重提需再次确认。'
+    budget:'已超过预算，追加上限后仍需确认具体生成任务。',confirmImage:'仅本集一次生效：Codex 成功不调用 API；失败时自动切 APIMart gpt-image-2，按 API 实际用量计费，不占用 HappyWan 积分。',
+    approve:'仅限本次清单，新增、变更或重提需再次确认。',
+    approveBeat:'节拍决定本集剧本走向；仅展示概要与设计，通过后才开始写剧本。',
+    reviseBeat:'只返修本集节拍表，改完重新发卡，再由你拍板。'
   };
   return {pick:allowed[0],reason:reason[allowed[0]]??'请复核当前状态。'};
 }
@@ -116,7 +121,7 @@ function progress(w:Row,paused:boolean){
   const raw=blocked?w.currentStageLabel:active||w.waitingReason||w.currentStageLabel;
   const status=blocked?(w.incident?.held?'暂缓':w.incident?.budget?'预算不足':'待处理'):
     paused?'已暂停':w.status==='queued'?'排队中':'进行中';
-  const label=raw?.includes('质检')?'质检':raw?.includes('补图')?'补图':stages.find(x=>raw?.includes(x))??'';
+  const label=w.incident?.beat?'节拍待拍板':w.incident?.review?'图片审批':w.incident?.imagePlan?'API 授权':w.imageRepairs?'选图返修':raw?.includes('质检')?'质检':raw?.includes('补图')?'补图':stages.find(x=>raw?.includes(x))??'';
   const heading='**第 '+pad(w.episodeNumber)+' 集**　'+(label?'**'+label+'**　':'')+
     "<font color='"+(blocked?'orange':'blue')+"'>"+status+'</font>';
   const cells=stages.map(x=>{
@@ -126,6 +131,8 @@ function progress(w:Row,paused:boolean){
   });
   const counts=[m?.images?.[1]?'素材 **'+m.images.join('/')+'**':'',m?.clips?.[1]?'正片 **'+m.clips.join('/')+'**':''].filter(Boolean);
   const blocks:object[]=[{tag:'markdown',content:heading+(counts.length?'\n'+counts.join('　'):'')}];
+  if(w.imageRepairs)blocks.push(md('返修进度　**'+(w.imageRepairs.total-w.imageRepairs.items.length)+' / '+w.imageRepairs.total+' 张**'));
+  else if(w.imageApproval)blocks.push(captionText(w.imageApproval.trial?'试审通过　·　本集图片不再整集复审':'图审已通过　·　'+w.imageApproval.count+' 张'));
   if(m)blocks.push(text(cells.slice(0,4).join('  ')+'\n'+cells.slice(4).join('  ')));
   if(raw&&raw!==label&&raw!==status)blocks.push(...narrative('本集任务详情',raw,32));
   return blocks;
@@ -134,7 +141,8 @@ function issueTitle(w:Row,allowed:Action[]){
   const i=w.incident!;
   if(i.held)return '本集已暂缓';
   if(i.budget)return '预算上限不足';
-  if(i.kind==='image_gen')return '补图确认';
+  if(i.beat)return '本集节拍待拍板';
+  if(i.kind==='image_gen')return i.imagePlan?'API 生图确认':w.imageRepairs?'返修未完成':'补图异常';
   if(i.kind==='video_gen'){
     if(allowed.includes('recover')||allowed.length===1&&allowed[0]==='defer')return '订单待核对';
     return /待确认|重新估价/.test(w.lastError??'')?'视频待估价':'生片异常';
@@ -150,10 +158,19 @@ export function decisionReceipt(s:AutopilotState,key:string,episode?:string){
   const working=decision?.outcome==='working' && w && !s.stoppedAt && !isBlocked(w) && s.status==='running';
   const ok=decision?.outcome==='resolved';
   const changed=w&&isBlocked(w);
-  const status=working?'执行与复验中':ok?'本次操作已完成':changed?'请使用最新卡片':'本次决策已关闭';
-  const title=working?'已受理':ok?'已通过':changed?'已更新':'已关闭';
+  const repair=decision?.label.startsWith('退回 ');
+  const api=decision?.label===captions.confirmImage;
+  const passed=decision?.label===captions.approveImages;
+  const beatPassed=decision?.label===captions.approveBeat;
+  const beatRevise=decision?.label===captions.reviseBeat;
+  const status=beatPassed&&ok?'节拍已拍板，开始写剧本':beatRevise&&working?'正在按意见修改节拍':beatRevise&&ok?'节拍已修改，请在新卡重新拍板':passed&&ok?'图片已通过，生成视频仍需另行确认':repair&&working?'仅重绘所选图片，原版本会保留':repair&&ok?'已完成重绘，请在新卡复审':api&&(working||ok)?'本集已授权备用接口，仍优先使用 Codex':working?'执行与复验中':ok?'本次操作已完成':changed?'请使用最新卡片':'本次决策已关闭';
+  const title=beatPassed&&ok?'节拍已通过':beatRevise&&working?'节拍返修中':beatRevise&&ok?'节拍返修完成':passed&&ok?'整集图审通过':repair&&working?'图片返修中':repair&&ok?'图片返修完成':api&&(working||ok)?'API 已授权':working?'已受理':ok?'已通过':changed?'已更新':'已关闭';
   const subtitle=scrub(s.projectId,60)+'  ·  '+scrub(w?.seasonId??s.seasonId,36);
   const blocks:object[]=[md('**'+status+'**'),line];
+  if(repair&&working&&w?.imageRepairs){
+    const r=w.imageRepairs;
+    blocks.push(metrics([['所选图片',r.total+' 张'],['已完成',r.total-r.items.length+' 张'],['待完成',r.items.length+' 张']]),line);
+  }
   if(decision)blocks.push(section('飞书指令'),...narrative('指令详情',decision.label));
   else blocks.push(text('已同步任务生产大厅，原卡片操作已失效。'));
   if(w?.currentStageLabel)blocks.push(...narrative('当前阶段','当前阶段　'+w.currentStageLabel,38));
@@ -218,7 +235,67 @@ export function testDelivery(id:string,receivedAt?:string):Delivery{
   return {key:'test-'+id,commands:{},priority:0,body:card(receivedAt?'飞书回调成功':'飞书指挥中心 · 连接测试',
     receivedAt?'green':'blue',blocks,'漫剧片场  ·  测试编号 '+code)};
 }
-export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expanded:string[]=[],feedback:Record<string,string>={}){
+function galleryCard(s:AutopilotState,w:Row,heading:string,footer:string,g?:Gallery,feedback?:string):Delivery{
+  const i=w.incident!,items=i.review!.items,key='issue-'+i.id;
+  const {page,selected,view,furthest}=g??{page:0,selected:[],view:0,furthest:0};
+  const pages=Math.ceil(items.length/pageSize),offset=page*pageSize;
+  const visible=items.slice(offset,offset+pageSize),running=(s.status==='running'||s.status==='paused'&&!!w.trialImages)&&!s.stoppedAt;
+  const commands:Record<string,Command>={};
+  const button=(action:Action,label:string,primary=false,index?:number)=>{
+    const id=digest([s.batchId,i.id,view,action,index]).slice(0,32);
+    commands[id]={project:s.projectId,batch:s.batchId!,episode:w.episodeKey,revision:i.id,action,index,view,
+      selected:action==='repairImages'?selected.slice():undefined};
+    return {...actionButton(action,id,label,primary),name:'image_'+id.slice(0,12)};
+  };
+  const count=(src:string)=>items.filter(v=>v.source===src).length+' 张';
+  const blocks:object[]=[metrics([['全部图片',items.length+' 张'],['Codex',count('Codex')],['APIMart',count('API')]],'blue'),
+    captionText('含已有素材 '+count('已有')+'　·　点击图片放大　·　'+(page+1)+' / '+pages+' 页'),line];
+  if(w.trialImages)blocks.push(section('仅试审这 '+items.length+' 张 · 整集保持暂停'));
+  const group=(ref:string)=>ref.startsWith('角色')||ref.startsWith('客串')?'角色资产':ref.startsWith('场景')?'场景母图':'道具与界面';
+  for(let n=0;n<visible.length;){
+    const category=group(visible[n].ref);
+    blocks.push(section(category));
+    while(n<visible.length&&group(visible[n].ref)===category){
+      const pair:object[][]=[];
+      while(pair.length<2&&n<visible.length&&group(visible[n].ref)===category){
+        const item=visible[n],idx=offset+n,checked=selected.includes(idx);
+        const label=scrub(item.label,26).replace(/[^\p{L}\p{N} ·_-]/gu,'');
+        const elements:object[]=[
+          {tag:'img',img_key:'review:'+item.version,alt:plain(label),scale_type:'fit_horizontal',preview:true},
+          section(pad(idx+1)+'  '+label.replaceAll('_',' ')),captionText(item.source+'　·　版本 '+item.version.slice(0,6))];
+        if(running)elements.push(button('selectImage',checked?'☑ 已选返修':'☐ 选择返修',checked,idx));
+        pair.push(elements);n++;
+      }
+      blocks.push(pair.length===1?columns([[pair[0][0]],pair[0].slice(1)],[3,2]):columns(pair));
+    }
+  }
+  blocks.push(line);
+  if(feedback)blocks.push(...narrative('操作详情',feedback));
+  if(!running)blocks.push(text('整批已暂停，恢复后可继续审图。'));
+  else{
+    const nav:object[][]=[];
+    if(page>0)nav.push([button('imagePage','上一页',false,page-1)]);
+    if(page+1<pages)nav.push([button('imagePage','下一页',false,page+1)]);
+    if(nav.length)blocks.push(columns(nav));
+    if(selected.length){
+      blocks.push(section('已选 '+selected.length+' 张 · 仅返修所选图片'),
+        ...narrative('查看全部已选图片',selected.map(n=>pad(n+1)+' '+items[n].label).join('、'),48),
+        captionText('跨页保留选择。请最后填写意见，翻页或改选会清空未提交的文字。'),
+        {tag:'form',name:'image_notes',elements:[
+          {tag:'input',name:'note',placeholder:plain('修改意见（选填，最多 500 字）'),max_length:500},
+          {...button('repairImages','退回 '+selected.length+' 张 · Codex 返修',true),form_action_type:'submit'}]},
+        captionText('保留原版本，不自动调用付费接口。取消所有勾选后可整集通过。'));
+    }else if(furthest>=pages-1){
+      blocks.push(button('approveImages',w.trialImages?'试审通过 · 保持暂停':'整集通过 · 继续流水线',true),
+        captionText(w.trialImages?'仅记录这批样图的结果，不补其他图片，不生成视频。':'仅通过本版图片，生成视频仍需另行确认。'));
+    }else blocks.push(text('请翻页查看余下图片。全部查看后可确认通过。'));
+  }
+  blocks.push(captionText(footer));
+  return {key,commands,priority:0,images:{project:s.projectId,items:visible},
+    body:card((selected.length?'选择返修':w.trialImages?'图片试审':'图片审批')+' · 第 '+pad(w.episodeNumber)+' 集',
+      !running?'grey':selected.length?'orange':'blue',blocks,heading)};
+}
+export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expanded:string[]=[],feedback:Record<string,string>={},galleries:Record<string,Gallery>={}){
   const {state:s,previews}=snapshot;
   const out:Delivery[]=[];
   if(!s.config||!s.batchId||!s.startedAt)return out;
@@ -249,18 +326,18 @@ export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expande
     const revision=w?.incident?.id??s.commandRevision!;
     if(feedback[key])blocks.push(...narrative('查看回执',feedback[key]));
     for(const action of actions){
-      const id=digest([batch,key,revision,action]).slice(0,32);
+      const id=digest(action==='confirmImage'?[batch,key,revision,action,'episode-api']: [batch,key,revision,action]).slice(0,32);
       commands[id]={project,batch,episode:w?.episodeKey,revision,action};
       const label=action==='approve'?'确认生成本集 '+previews[revision].items.length+' 条 · '+fmt(previews[revision].cost)+' 积分':captions[action];
-      const button=actionButton(action,id,(action===pick?'推荐 · ':'')+label,action===pick||action==='approve');
-      if(action==='note')forms.push({tag:'form',name:'revision',elements:[
-        {tag:'input',name:'note',required:true,placeholder:plain('填写本次返修要求，最多 500 字'),max_length:500},
+      const button=actionButton(action,id,(action===pick?'推荐 · ':'')+(w?.incident?.imagePlan&&action==='retry'?'仅重试 Codex':label),action===pick||action==='approve'||action==='confirmImage');
+      if(action==='note'||action==='reviseBeat')forms.push({tag:'form',name:'revision',elements:[
+        {tag:'input',name:'note',required:true,placeholder:plain(action==='reviseBeat'?'填写节拍修改意见，最多 500 字':'填写本次返修要求，最多 500 字'),max_length:500},
         {...button,form_action_type:'submit'}]});
       else if(button.type==='primary'||['switch','restart','resume','budget','confirmImage'].includes(action))blocks.push(button);
       else secondary.push([button]);
     }
     for(let j=0;j<secondary.length;j+=2)blocks.push(columns(secondary.slice(j,j+2)));
-    if(forms.length)blocks.push(line,section('自定义返修'),...forms);
+    if(forms.length)blocks.push(line,section(actions.includes('reviseBeat')?'提出修改意见':'自定义返修'),...forms);
     blocks.push(captionText(footer));
     let body=card(name,tone,blocks,subtitle);
     if(Buffer.byteLength(JSON.stringify(body))>28000){
@@ -329,13 +406,37 @@ export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expande
     }
     const i=w.incident;
     if(!i||!isBlocked(w)||terminal)continue;
+    if(i.review){
+      out.push(galleryCard(s,w,heading,footer,galleries[i.id],feedback['issue-'+i.id]));
+      continue;
+    }
     const preview=previews[i.id]?.items?.length?previews[i.id]:undefined;
     const requires:string[]=[];
     const allowed=choices(s,w,preview);
     const ai=advice[i.id];
     const rec=ai && allowed.includes(ai.pick)?ai:suggestion(w,allowed);
+    if(i.beat){
+      const blocks:object[]=[section('本集剧情概要'),text(i.beat.synopsis),
+        section('设计思路'),text(i.beat.design),line,
+        captionText('仅展示概要与设计，不发送整份节拍表。通过后才开始写剧本；提出意见会先返修节拍，再重新发卡拍板。')];
+      if(i.held)blocks.unshift(text('本集节拍已暂缓，恢复后在原卡重新确认。'));
+      emit('issue-'+i.id,issueTitle(w,allowed)+' · 第 '+pad(w.episodeNumber)+' 集','orange',blocks,0,allowed,w,rec.pick,{subtitle:heading});
+      continue;
+    }
     const info:object[]=[];
-    if(!preview){
+    if(i.imagePlan){
+      const p=i.imagePlan;
+      info.push(metrics([['待补图片',p.count+' 张'],['涉及素材',p.refs.length+' 项'],['清晰度','2K']],'orange'),
+        line,section('Codex 未完成 · 申请本集备用接口'),...narrative('查看错误详情',w.lastError??'本机执行器不可用',38),
+        md('**APIMart**　·　gpt-image-2'),
+        md('参考费用　**约 $'+(p.count*0.015).toFixed(3)+'**'),
+        captionText('按 $0.015 / 张估算，实际按账户费率和出图数量结算，独立于 HappyWan 积分。'),
+        panel('**查看待补素材**',[text(p.refs.join('、'))]),
+        section('授权范围 · 仅本批次第 '+pad(w.episodeNumber)+' 集'),
+        text('仍优先使用 Codex。本集补图失败时可使用 API，不再逐张询问。选图返修不自动调用 API。'));
+      if(i.held)info.push(text('本集已暂缓，未授权 API。重试 Codex 失败后可重新决定。'));
+      else if(!allowed.length)info.push(text('整批已暂停，请先恢复。'));
+    }else if(!preview){
       const task=i.taskNo?'  ·  任务 '+i.taskNo:'';
       info.push(metrics([['发生时间',clock(i.at).slice(-8,-3)],['批次完成',done.length+' / '+total],['占用积分',fmt(w.spentCreditsCents)]],'blue',[3,3,4]),
         line,section('当前阶段'),...narrative('阶段详情',(w.currentStageLabel||'待处理')+task,36),
@@ -377,6 +478,10 @@ export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expande
       }
       info.push(line,{tag:'markdown',content:Date.parse(expires)>Date.now()?
         '确认截止　**'+clock(expires)+'**':"**报价已过期，请重新估价**"});
+    }
+    if(i.imagePlan){
+      emit('issue-'+i.id,(i.held?'API 授权已暂缓':'API 生图授权')+' · 第 '+pad(w.episodeNumber)+' 集','orange',info,0,allowed,w,undefined,{subtitle});
+      continue;
     }
     if(allowed.length && preview)info.push(captionText(rec.reason));
     else if(allowed.length)info.push(line,section(ai===rec?'WorkBuddy 分析':'处理建议'),...narrative('查看完整建议',rec.reason));
