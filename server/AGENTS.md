@@ -6,7 +6,7 @@
 
 ## 当前任务
 
-2026-12-31 17:35 目标集数改为前后端一致硬门槛（纠正 17:00 的误放宽）。`server/src/domain/projectScaffolder.ts` `createEpisode` 在当前季新集号超过项目目标集数时抛 `TARGET_EPISODES_REACHED`，`force` 不绕过；`agents/autopilot.ts` `start` 拒绝 `startEpisodeId:'__next__'`、更后集或批次结束集号超过本季目标集数；`shared` `ErrorCode` 新增 `TARGET_EPISODES_REACHED`。`client/src/components/AutopilotConfigModal.tsx` 恢复 `targetEpisodes` 上限，目标结束集号加 `max` 且不能超目标，本季完结后明确提示不能继续新建。账本写回且目标未满时，连续批次仍可自动建下一集并在节拍表产出后停卡。测试覆盖目标已满时 `createEpisode(force=true)`、`start(__next__)`、超目标批次全部拒绝且不建目录；目标未满时 `__next__` 成功建第 02 集并停节拍卡。全量 7 文件 259 项、三端类型检查、完整构建通过。随后按本人要求删除测试剧目工作区、运行时项目目录及其飞书批次队列文件，重启后端/worker 清内存；现 `api/projects` 仅「长生讨债人」，飞书 online pending=0，无 running。本次不改真实剧目。工作区未提交，HEAD 96629b3。
+2026-12-31 17:35 目标集数改为前后端一致硬门槛（纠正 17:00 的误放宽）。`server/src/domain/projectScaffolder.ts` `createEpisode` 在当前季新集号超过项目目标集数时抛 `TARGET_EPISODES_REACHED`，`force` 不绕过；`agents/autopilot.ts` `start` 拒绝 `startEpisodeId:'__next__'`、更后集或批次结束集号超过本季目标集数；`shared` `ErrorCode` 新增 `TARGET_EPISODES_REACHED`。`client/src/components/AutopilotConfigModal.tsx` 恢复 `targetEpisodes` 上限，目标结束集号加 `max` 且不能超目标，本季完结后明确提示不能继续新建。账本写回且目标未满时，连续批次仍可自动建下一集并在节拍表产出后停卡。测试覆盖目标已满时 `createEpisode(force=true)`、`start(__next__)`、超目标批次全部拒绝且不建目录；目标未满时 `__next__` 成功建第 02 集并停节拍卡。全量 7 文件 259 项、三端类型检查、完整构建通过。随后按本人要求删除测试剧目工作区、运行时项目目录及其飞书批次队列文件，重启后端/worker 清内存；现 `api/projects` 仅「长生讨债人」，飞书 online pending=0，无 running。本次不改真实剧目。已提交并推送 `main`：`42966dc`。
 
 2026-12-31 16:34 补“新集新消息”回归测试。每集节拍 incident id 独立生成 `issue-<id>` 卡键；Outbox 对新卡不带旧 message id，作为新消息发到对话底部；旧卡只更新为关闭回执。`tests/feishu.test.ts` 已覆盖自动创建第 02 集时新卡另发消息、旧卡关闭。全量 7 文件 257 项通过、server 类型检查通过；仅测试/文档改动，无需重启。当前服务仍在线，测试批次未动。
 
