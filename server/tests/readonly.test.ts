@@ -61,12 +61,23 @@ describe.skipIf(!fs.existsSync(path.join(workspace,name)))('长生讨债人只�
     const source = fs.readFileSync(path.join(workspace,project.projectId,'分季生产',season.seasonId,
       '分集产出',season.episodes[0].episodeId,'第01集_剧本.md'),'utf8').split(/\r?\n/);
     const lines:ScriptExtractedLine[] = data.extractedLines;
-    expect(lines.map(l=>l.lineNo)).toEqual([33,50,55,61,74,79,87,95,105,111,117,123,128,130]);
+    // 场景注释增删会移动行号。按真实正文的整行引号及前一行说话人独立定位。
+    const quoted=source.flatMap((line,index)=>/^“.+”$/.test(line)&&source[index-1]?.includes('**')?[index+1]:[]);
+    expect(quoted).toHaveLength(14);
+    expect(lines.map(l=>l.lineNo)).toEqual(quoted);
     for (const {lineNo,speaker,text} of lines) {
       expect(source[lineNo-2].split('**')[1]).toBe(speaker);
       expect(source[lineNo-1]).toBe('“'+text+'”');
     }
-    expect(data.silenceRatio).toBeCloseTo(17/90);
+    // 核对第一集现有 7 个无对白段，含结尾 1.5 秒。行号随正文注释变化。
+    const windows=source.flatMap((line,i)=>{
+      const m=/^\*\*`[\d:.]+ — [\d:.]+`（([\d.]+) 秒/.exec(line);
+      return m?[{line:i+1,duration:Number(m[1])}]:[];
+    });
+    expect(windows.reduce((sum,w)=>sum+w.duration,0)).toBe(90);
+    const silent=windows.filter((w,i)=>!quoted.some(n=>n>w.line && n<(windows[i+1]?.line??Infinity)));
+    expect(silent.map(w=>w.duration)).toEqual([3,2,4,3,3,5,1.5]);
+    expect(data.silenceRatio).toBeCloseTo(21.5/90);
   });
   it('20 镜的资产编号、账本与缩略图',async()=>{
     const {body:{data}} = await api.post(episode+'/validate/storyboard').send({}).expect(200);

@@ -657,6 +657,7 @@ export interface GeneratedAssetItem {
 }
 
 export interface AgentRunRecord {
+  billedCents?:number;
   source?: AgentRunSource;
   batchId?: string;
   skipAutoImageGen?: boolean;
@@ -725,6 +726,8 @@ export interface AutopilotBatchConfig {
 }
 
 export interface AutopilotBudgetReservation {
+  /** 来自对应云端订单的明确扣费回执，缺失时禁止把估价显示为实扣。 */
+  billedCents?: number;
   key: string; // `${episodeKey}:video:${taskNo}`
   episodeKey: string;
   taskNo: string;
@@ -738,6 +741,25 @@ export interface AutopilotBudgetReservation {
 }
 
 export interface AutopilotEpisodeState {
+  milestone?: {
+    done: string[];
+    active: string[];
+    images?: [number,number];
+    clips?: [number,number];
+  };
+  incident?: {
+    id:string;
+    at:string;
+    step?:StepNumber;
+    kind?:AgentTaskKind;
+    taskNo?:string;
+    runId?:string;
+    asset?:string;
+    fingerprint?:string;
+    held?:boolean;
+    budget?:{episode:number;batch:number};
+  };
+  decision?:{id:string;at:string;label:string;outcome:'working'|'resolved'|'blocked';runId?:string};
   episodeKey: string;
   seasonId: string;
   episodeId: string;
@@ -764,6 +786,11 @@ export interface AutopilotSlotSnapshot {
 export type AutopilotSlotsState = Record<AutopilotSlotKey, AutopilotSlotSnapshot>;
 
 export interface AutopilotState {
+  commandRevision?:string;
+  commandEnabled?:boolean;
+  commandOwner?:string;
+  stoppedAt?:string;
+  historyCharges?:AutopilotBudgetReservation[];
   batchId: string | null;
   projectId: string;
   seasonId: string;
@@ -868,7 +895,17 @@ export interface AutopilotCapabilityCheck {
   warnings: string[];
 }
 
+export interface FeishuTextDrill {
+  phase:'blocked'|'connecting'|'writing'|'review'|'completed'|'failed'|'deferred';
+  line?:string;
+  subtitles?:string[];
+  reason?:string;
+}
+
 export interface MissionControlSnapshot {
+  feishu?:{state:'offline'|'connecting'|'online'|'degraded';pending:number;lastError?:string;updatedAt:string;
+    test?:{state:'sending'|'waiting'|'received'|'failed'|'updateFailed';at:string;code:string;errorCode?:number;
+      drill?:'blocked'|'checking'|'continuing'|'completed'|'deferred'|'failed';shots?:number;seconds?:number;text?:FeishuTextDrill}};
   projectId: string;
   serverTime: string;
   autopilot: AutopilotState;

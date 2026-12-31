@@ -65,6 +65,64 @@ const PIPELINE_SCHEMATIC = [
   { step: '05', name: '剪映预装 ∥ 账本', desc: '自动解锁下集' },
 ];
 
+type FeishuProbe = NonNullable<NonNullable<MissionControlSnapshot['feishu']>['test']>;
+function TextDrill({test}:{test:FeishuProbe}){
+  const text=test.text;
+  if(!text)return null;
+  const done=text.phase==='completed';
+  const busy=['connecting','writing','review'].includes(text.phase);
+  const description=test.state==='failed'?'发送失败':test.state==='sending'?'正在发送飞书卡片':{
+    blocked:'台词超长，等待飞书确认 WorkBuddy 返修',
+    connecting:'正在连接 DSH · 核对免费型号',
+    writing:'WorkBuddy 正在精简台词',
+    review:'台词复验通过，正在编排字幕',
+    completed:'返修通过 · 已自动编排两行字幕',
+    deferred:'已暂缓，未调用模型',
+    failed:text.reason??'返修已停止'
+  }[text.phase];
+  return <section role="status" aria-live="polite" className={cn('flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 text-xs sm:px-5',
+    done?'border-emerald-400/20 bg-emerald-400/[0.07] text-emerald-300':busy?'border-sky-400/20 bg-sky-400/[0.07] text-sky-300':
+    'border-amber-400/20 bg-amber-400/[0.07] text-amber-200')}>
+    <div className="flex flex-wrap items-center gap-2">
+      <strong className="rounded border border-current px-1.5 py-0.5 text-[11px]">文本返修 {test.code}</strong>
+      <span className="font-semibold text-white">雾港来信 · 第 04 集</span>
+      <span>{description}</span>
+      {test.state==='updateFailed'&&<span className="text-amber-300">原卡更新失败</span>}
+    </div>
+    {done&&<div className="whitespace-pre-line border-l border-white/20 pl-3 leading-5 text-white">{text.subtitles?.join('\n')}</div>}
+    <span className="text-[11px] text-zinc-300">隔离样稿 · 0 视频 · 0 平台积分</span>
+  </section>;
+}
+function BlockDrill({test}:{test:FeishuProbe}){
+  const phase=test.drill;
+  if(!phase)return null;
+  const done=phase==='completed';
+  const busy=phase==='checking'||phase==='continuing';
+  const description=test.state==='failed'?'测试卡发送失败':test.state==='sending'?'正在发送飞书卡片':{
+    blocked:'第 02 镜缺失，请在飞书选择「推荐 · 复核并续跑本集」',
+    checking:'已收到飞书指令，正在补回第 02 镜并复核编号',
+    continuing:'分镜已通过复核，正在自动编排时间轴',
+    completed:'已自动续跑完成 · '+test.shots+' 镜 / '+test.seconds+' 秒',
+    deferred:'已按飞书指令暂缓本集',failed:'复核失败，演练已停止'
+  }[phase];
+  return <section role="status" aria-live="polite" className={cn('flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b px-4 py-2.5 text-xs sm:px-5',
+    done?'border-emerald-400/20 bg-emerald-400/[0.07] text-emerald-300':busy?'border-sky-400/20 bg-sky-400/[0.07] text-sky-300':
+    'border-amber-400/20 bg-amber-400/[0.07] text-amber-200')}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <strong className="rounded border border-current px-1.5 py-0.5 text-[11px]">阻塞演练 {test.code}</strong>
+      <span className="font-semibold text-white">雾港来信 · 第 03 集</span>
+      <span>{description}</span>
+      {test.state==='updateFailed'&&<span className="text-amber-300">原卡更新失败</span>}
+    </div>
+    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <span>{done||phase==='continuing'?'✓ 分镜复核':busy?'分镜复核中':'分镜质检'}</span>
+      <span aria-hidden="true">→</span>
+      <span className={done||phase==='continuing'?'':'text-zinc-400'}>{done?'✓ ':''}时间轴编排</span>
+      <span className="ml-1 border-l border-white/15 pl-3 text-zinc-300">0 视频 · 0 积分</span>
+    </div>
+  </section>;
+}
+
 function formatClock(iso?: string): string {
   if (!iso) return '--:--:--';
   const d = new Date(iso);
@@ -1244,6 +1302,18 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <h2 className="font-display text-sm font-semibold tracking-[0.06em] text-white">
               任务生产大厅
             </h2>
+            {snapshot?.feishu && <span className={cn('text-[11px]',snapshot.feishu.state==='online'?'text-emerald-300':'text-amber-300')}
+              title={snapshot.feishu.lastError ?? '飞书指挥中心 · 独立异步队列'}>
+              飞书{{online:'在线',connecting:'连接中',offline:'离线',degraded:'待恢复'}[snapshot.feishu.state]}
+              {snapshot.feishu.pending>0?' · 待同步 '+snapshot.feishu.pending:''}
+            </span>}
+            {snapshot?.feishu?.test && !snapshot.feishu.test.drill && !snapshot.feishu.test.text && <span role="status" className={cn('rounded-md border px-2 py-1 text-xs font-semibold',
+              snapshot.feishu.test.state==='received'?'border-emerald-400/30 bg-emerald-400/10 text-emerald-300':
+              snapshot.feishu.test.state==='waiting'||snapshot.feishu.test.state==='sending'?'border-sky-400/30 bg-sky-400/10 text-sky-300':
+              'border-amber-400/30 bg-amber-400/10 text-amber-300')}>
+              测试 {snapshot.feishu.test.code} · {{sending:'发送中',waiting:'等待飞书点击',received:'回调成功',failed:'发送失败',updateFailed:'回调成功，原卡更新失败'}[snapshot.feishu.test.state]}
+              {' · '}{new Date(snapshot.feishu.test.at).toLocaleTimeString('zh-CN',{hour12:false})}
+            </span>}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-black/50 px-2.5 py-0.5 text-[11px] font-medium">
               <span className={cn('h-1.5 w-1.5 rounded-full', statusMeta.dotClass)} />
               <span className={statusMeta.textClass}>{statusMeta.label}</span>
@@ -1434,7 +1504,17 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         </div>
       </div>
 
+      {snapshot?.feishu?.test?.drill&&<BlockDrill test={snapshot.feishu.test}/>}
+      {snapshot?.feishu?.test?.text&&<TextDrill test={snapshot.feishu.test}/>}
       {/* Compact Single-Line Intervention Dock (1 episode inline; ≥2 episodes collapse into 1 slim summary bar + floating glass overlay so laptop screens never lose list height) */}
+      {autopilot?.commandEnabled && <div className="flex flex-col gap-1.5" aria-live="polite">
+        {autopilot.episodes.filter(ep=>ep.incident || ep.decision).map(ep=>
+          <div key={ep.episodeKey} className="flex flex-wrap items-center gap-x-3 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2 text-xs">
+            <span className="text-zinc-300">第 {ep.episodeNumber} 集</span>
+            {ep.incident && <span className="text-amber-300">{ep.incident.held?'已暂缓':ep.incident.budget?'待确认预算':'待决策'} · {ep.currentStageLabel}</span>}
+            {ep.decision && <span className="text-zinc-400">飞书 · {ep.decision.label} · {{working:'执行与复验中',resolved:'本次步骤已通过',blocked:'仍需处理'}[ep.decision.outcome]}</span>}
+          </div>)}
+      </div>}
       {(pausedEpisodes.length > 0 || (autopilot?.status === 'paused' && autopilot.pauseReason)) && (
         <div
           ref={alertsDockRef}

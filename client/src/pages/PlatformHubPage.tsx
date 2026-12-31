@@ -5,7 +5,6 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Clapperboard,
   Film,
   Layers,
   Pause,
@@ -529,9 +528,7 @@ export const PlatformHubPage: React.FC = () => {
       <header className="fixed inset-x-0 top-0 z-40 h-16">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between px-6 sm:px-10">
           <div className="hub-reveal-up flex items-center gap-3.5" style={{ animationDelay: '40ms' }}>
-            <div className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2B354]/40 bg-gradient-to-br from-[#E2B354]/20 via-[#151720] to-[#090A0F] text-[#F2D48E] shadow-[0_0_24px_-6px_rgba(226,179,84,0.55)]">
-              <Clapperboard className="h-4 w-4" />
-            </div>
+            <img src="/manju-logo.svg" alt="" width="36" height="36" className="shrink-0" />
             <div className="flex items-baseline gap-2.5">
               <span className="font-display text-lg font-semibold tracking-[0.08em] text-white">
                 漫剧片场

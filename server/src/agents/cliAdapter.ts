@@ -197,6 +197,11 @@ export interface CliResult {
   error?:string;
 }
 export type DshReasoningEffort = 'low' | 'high' | 'max';
+export function diagnosisCommand(){
+  const file=executable('dsh');
+  requireInput(file,'未找到 DSH ACP');
+  return {...dshDirectCommand(file,['--profile','acp']),env:environment()};
+}
 function dshDirectCommand(resolvedPath:string,args:string[]) {
   if (windows && /\.(cmd|bat)$/i.test(resolvedPath)) {
     const dir = dshAcpDir(resolvedPath) ?? path.dirname(resolvedPath);

@@ -3,13 +3,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type ErrorRequestHandler } from 'express';
 import { STUDIO_VERSION } from '@manju/shared';
-import { SERVER_HOST, SERVER_PORT, STUDIO_ROOT, WORKSPACE_ROOT } from './config.js';
+import { DATA_ROOT, SERVER_HOST, SERVER_PORT, STUDIO_ROOT, WORKSPACE_ROOT } from './config.js';
 import { ApiError } from './errors.js';
 import { localOriginGuard } from './security/localOriginGuard.js';
 import { discoverProjects, getEpisode } from './domain/projectScanner.js';
 import { AutopilotManager } from './agents/autopilot.js';
 import { autopilotRoutes } from './routes/autopilot.js';
 import { Runner } from './agents/runner.js';
+import { FeishuBridge, takeConfig } from './agents/feishuBridge.js';
+import { requestTestCard, resumeTestCard } from './domain/feishuTestCard.js';
 import { recoverHappywanJob } from './agents/happywanRunner.js';
 import { versions } from './routes/versions.js';
 import { media } from './routes/media.js';
@@ -50,15 +52,17 @@ function startHappywanAutoRecovery(runner:Runner,manager:AutopilotManager) {
   setTimeout(() => void sweep(), 3000).unref();
 }
 
-export function createApp(options?:{autoRecoverHappywan?:boolean}) {
+export function createApp(options?:{autoRecoverHappywan?:boolean;bridge?:FeishuBridge}) {
   const projects=discoverProjects();
   const runner = new Runner();
-  const manager=new AutopilotManager(runner,projects);
+  const manager=new AutopilotManager(runner,projects,options?.bridge);
   if (options?.autoRecoverHappywan) {
     startHappywanAutoRecovery(runner,manager);
     manager.autoRecoverRecentInterrupts();
   }
   const app = express();
+  app.get('/api/feishu/status',localOriginGuard,(_req,res)=>res.json({ok:true,data:options?.bridge?.status()??{state:'offline',pending:0}}));
+  app.locals.startFeishu=()=>options?.bridge?.connect(manager);
   app.use(localOriginGuard,express.json());
   app.get('/api/health',(_req,res)=>res.json({ok:true,data:{status:'ok',workspaceRoot:WORKSPACE_ROOT,version:STUDIO_VERSION,expressMajor:4}}));
   app.use('/api/projects',projectRoutes(runner),workflowRoutes(runner),pickupRoutes(runner),versions,autopilotRoutes(manager));
@@ -84,5 +88,26 @@ export function createApp(options?:{autoRecoverHappywan?:boolean}) {
   return app;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url))
-  createApp({autoRecoverHappywan:true}).listen(SERVER_PORT,SERVER_HOST);
+if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  const config=takeConfig(process.env);
+  const bridge=config?new FeishuBridge(config):undefined;
+  const resume=process.argv.indexOf('--resume-feishu-test');
+  const textDrill=process.argv.includes('--feishu-text-drill');
+  if(textDrill&&process.argv.includes('--feishu-block-drill'))throw Error('一次只能演练一个场景');
+  const drill=textDrill?'text':process.argv.includes('--feishu-block-drill');
+  if(drill&&(resume!==-1||process.argv.includes('--test-feishu-card')||!config))throw Error('演练需要独立启动及完整配置');
+  const testing=drill||resume!==-1||process.argv.includes('--test-feishu-card');
+  if(resume!==-1&&(!config||process.argv.includes('--test-feishu-card')||
+    !resumeTestCard(config,path.join(DATA_ROOT,'feishu'),process.argv[resume+1]??''))){
+    throw Error('没有可恢复的同编号测试卡，未发消息');
+  }
+  const app=createApp({autoRecoverHappywan:!testing,bridge});
+  app.listen(SERVER_PORT,SERVER_HOST,()=>{
+    if(testing&&config&&resume===-1){
+      try{
+        if(!requestTestCard(config,path.join(DATA_ROOT,'feishu'),drill))console.warn('已有测试请求，未重复发送');
+      }catch{console.warn('测试请求不可用，未发送');}
+    }
+    app.locals.startFeishu();
+  }).once('close',()=>bridge?.close());
+}

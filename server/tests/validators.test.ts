@@ -135,7 +135,7 @@ it('人物首次开声无磁盘音色母带时免传参考音频通过，已有�
   const task = '### 任务 06｜对应镜号：[镜06]\n自定义时长 5 秒 分辨率 720P 音轨 开启\n- @图片1：场景01.png\n'+
     '```text\n【概要】\n【参考素材绑定】\n@图片1\n【整体设定】\n3D非真人，保留环境声。\n【分镜设计】\n青年男声零混响说出：「核实身份。」\n```';
   const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
-  const scene = {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'};
+  const scene = {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,mtime:'',ext:'.png'};
   const voice = {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,mtime:'',ext:'.wav'};
   expect(validateHappywan(task,[scene],lines,[],[]).gates[4].status).toBe('pass');
   expect(validateHappywan(task.replace('音轨 开启','音轨 关闭'),[scene],lines,[],[]).gates[4].status).toBe('fail');
@@ -149,8 +149,8 @@ it('全 720P 多镜场段合并任务与 480P 无背景音音色定音任务独�
     '```text\n【概要】\n【参考素材绑定】\n@图片1\n【整体设定】\n3D非真人，保留风声。\n【分镜设计】\n0–8秒远景推进。\n8–24秒人物零混响说出：「核实身份。」\n```';
   const lines = [{lineNo:1,beat:1,speaker:'陈长生',text:'核实身份。',chars:4}];
   const assets = [
-    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'},
-    {id:'2',name:'角色01.png',relPath:'角色01.png',category:'character' as const,url:'/2',size:1,mtime:'',ext:'.png'},
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,mtime:'',ext:'.png'},
+    {id:'2',name:'角色01.png',relPath:'角色01.png',category:'character_front' as const,url:'/2',size:1,mtime:'',ext:'.png'},
   ];
   const report = validateHappywan(seed + task, assets, lines, [], []);
   expect(report.passed).toBe(true);
@@ -170,7 +170,7 @@ it('否定描述不追加纯黑屏不误判为黑屏镜，跨镜拆分画外音�
     {shotNo:'镜02',timeRange:'00:08—00:14',durationSec:6,framing:'近景',assetRefs:['场景01'],actionPrompt:'定格直接结束（不追加纯黑屏尾镜）',uiOverlay:'无',audioCue:'无',tier:'B',resolvedAssets:[]},
   ];
   const assets = [
-    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'},
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,mtime:'',ext:'.png'},
     {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,mtime:'',ext:'.wav'},
   ];
   const report = validateHappywan(task, assets, lines, shots, []);
@@ -187,7 +187,7 @@ it('天道系统广播/全服广播按后期通铺自动剔除，不导致后续
     {lineNo:2,beat:1,speaker:'陈长生',text:'核实身份。',chars:4},
   ];
   const assets = [
-    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'},
+    {id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,mtime:'',ext:'.png'},
     {id:'2',name:'音色_陈长生.wav',relPath:'音色_陈长生.wav',category:'voice' as const,url:'/2',size:1,mtime:'',ext:'.wav'},
   ];
   const report = validateHappywan(task, assets, lines, [], []);
@@ -203,7 +203,7 @@ it('单集路人免母带直出与玉质POS机后期通铺广播均通过校验'
     {lineNo:1,beat:1,speaker:'炼气期小混混',text:'保护费拿来！',chars:5},
     {lineNo:2,beat:1,speaker:'玉质POS机',text:'警报！触发打假红标！',chars:8},
   ];
-  const assets = [{id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene' as const,url:'/1',size:1,mtime:'',ext:'.png'}];
+  const assets = [{id:'1',name:'场景01.png',relPath:'场景01.png',category:'scene_shared' as const,url:'/1',size:1,mtime:'',ext:'.png'}];
   const report = validateHappywan(task, assets, lines, [], []);
   expect(report.passed).toBe(true);
   expect(report.gates[4].status).toBe('pass');

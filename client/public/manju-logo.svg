@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="84 76 1084 1084">
+  <title>漫剧片场 · AI 导演</title>
+  <defs>
+    <linearGradient id="gold" x1="15%" y1="0%" x2="76%" y2="100%">
+      <stop stop-color="#ffe67c"/>
+      <stop offset=".58" stop-color="#ffbf35"/>
+      <stop offset="1" stop-color="#f69c13"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#gold)" d="M324 158Q337 238 416 251Q337 264 324 344Q311 264 232 251Q311 238 324 158Z"/>
+  <path fill="url(#gold)" d="M243 517C211 487 220 411 306 388L963 198Q1020 183 1036 248L1046 292Q1056 334 1014 345L362 507A60 60 0 0 0 243 517Z"/>
+  <path fill="#08090f" d="
+    M437 472 495 343 586 318 526 449Z
+    M637 421 697 289 790 265 727 398Z
+    M835 370 896 237 988 214 926 347Z"/>
+  <path fill="url(#gold)" d="M208 659V880Q208 888 197 888A71 71 0 0 1 126 817V723A71 71 0 0 1 197 652Q208 652 208 659Z"/>
+  <path fill="url(#gold)" d="M1044 659V880Q1044 888 1055 888A71 71 0 0 0 1126 817V723A71 71 0 0 0 1055 652Q1044 652 1044 659Z"/>
+  <path fill="url(#gold)" d="M220 671A152 152 0 0 1 372 519H880A152 152 0 0 1 1032 671V841C1032 969 920 1063 780 1063H472C332 1063 220 969 220 841Z"/>
+  <circle cx="302" cy="510" r="46" fill="#ffcf53"/>
+  <rect x="280" y="632" width="692" height="282" rx="141" fill="#08090f"/>
+  <g fill="#ffda30">
+    <rect x="448" y="691" width="76" height="159" rx="38"/>
+    <rect x="728" y="691" width="76" height="159" rx="38"/>
+  </g>
+</svg>

@@ -179,7 +179,7 @@ export class Runner {
     return {runId:id,status:this.records.get(id)!.status};
   }
 
-  start(input:StartAgentRunReq,estimatedCreditsCents?:number,retryingStep=false) {
+  start(input:StartAgentRunReq,estimatedCreditsCents?:number,retryingStep=false,requireImageApproval=false) {
     const {projectId,seasonId,episodeId,mode,step,profileId,userInstruction,taskKind='general',postEditMode='full'} = input;
     const stage = PIPELINE_STAGES.find(s=>s.step===step);
     const {targetAssetRelPath,happywanTaskNo,targetAssetRef,source='manual',batchId,skipAutoImageGen} = input;
@@ -576,7 +576,7 @@ export class Runner {
             result.error = `${primaryReason}；降级至 DSH（WorkBuddy 池子）后仍失败：${fbReason}`;
           }
         }
-      } else if (codexFailed && image && hasApimartImageFallback(ep.root)) {
+      } else if (codexFailed && image && !requireImageApproval && hasApimartImageFallback(ep.root)) {
         const primaryReason = result.error ?? `退出码 ${result.exitCode}`;
         const fallbackLabel = 'APIMart 生图平台（自动降级）';
         output('stdout',`\n[生图自动降级] ${primaryReason}，正在自动切换至本机对接的 APIMart 生图平台继续出图…\n`);

@@ -1,3 +1,4 @@
+import { billed } from '../domain/feishu.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -214,7 +215,9 @@ export async function estimateHappywanTask(ep:Episode,taskNo:string,resolution?:
 
 export async function prepareAutoHappywanJob(ep:Episode,taskNo:string,resolution?:Resolution,fixedSeed?:number) {
   const result = await estimateHappywanTask(ep,taskNo,resolution,fixedSeed);
-  return {...result,ready:result.ready && !!result.confirmToken,promptSha256:ep.files[4].sha256};
+  // Keep the reviewed input identity separate from the short-lived, single-use submission token.
+  const binding=result.confirmToken?confirmations.get(result.confirmToken)?.binding:undefined;
+  return {...result,ready:result.ready && !!binding,promptSha256:ep.files[4].sha256,...(binding?{binding}:{})};
 }
 
 export function confirmHappywanTask(ep:Episode,input:StartAgentRunReq) {
@@ -370,7 +373,7 @@ export async function recoverHappywanJob(ep:Episode,runId:string,records?:Map<st
     });
     const active = manifest.versions.some(v=>v.isActive && v.meta?.task_id===job.remoteTaskId);
     const voice=active && verifyVoice(ep,job.shotLabel);
-    const updated:AgentRunRecord = {...job,status:'completed',exitCode:0,errorMessage:undefined,endedAt:new Date().toISOString()};
+    const updated:AgentRunRecord = {...job,billedCents:billed(remote.usage)??job.billedCents,status:'completed',exitCode:0,errorMessage:undefined,endedAt:new Date().toISOString()};
     saveHappywanJob(updated,{resolution:res,seed:job.seed,shotLabel:job.shotLabel});
     saveRun(updated);
     records?.set(runId,updated);
@@ -456,6 +459,7 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
         requireInput(!record.remoteTaskId || record.remoteTaskId===meta.task_id,'云端任务号与输出记录不一致');
         record.remoteTaskId=meta.task_id;
       }
+      record.billedCents=billed(meta)??billed(meta.usage);
       archiveRemote(ep,name,bytes,record.startedAt,{...meta,task_id:record.remoteTaskId,shot_label:shotLabel},resolution,seed);
     });
     const voice=verifyVoice(ep,shotLabel);
@@ -479,6 +483,7 @@ export async function runHappywanTask(ep:Episode,job:Prepared,record:AgentRunRec
         continue;
       }
       if (remote.status==='succeeded' && remote.downloadUrl) {
+        record.billedCents=billed(remote.usage);
         progress('云端渲染完成，正在下载成片并归档…');
         await downloadAndCommitRemote(ep,{
           taskNo,remoteTaskId:record.remoteTaskId,startedAt:record.startedAt,resolution:remote.resolution ?? resolution,

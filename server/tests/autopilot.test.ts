@@ -71,6 +71,7 @@ function ready(prompts=task('01'),ledger=true) {
 function videos() {
   const quote=vi.spyOn(hw,'prepareAutoHappywanJob').mockImplementation(async (e:Episode,taskNo)=>({
     ready:true,estimatedCredits:1.23,confirmToken:'mock',seed:7,promptSha256:e.files[4].sha256,
+    binding:taskNo,expiresAt:new Date(Date.now()+600000).toISOString(),
     summary:'预估',taskNo,shotLabel:'镜01',resolution:'720p',durationSec:4,missingAssets:[],scriptExists:true,apiKeyConfigured:true
   }));
   const confirm=vi.spyOn(hw,'confirmHappywanTask').mockImplementation((_e,input)=>({
@@ -103,6 +104,137 @@ afterEach(()=>{
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+});
+
+function remoteManager(){
+  const update=vi.fn();
+  const link={enabled:true,update,status:()=>({state:'online' as const,pending:0,updatedAt:new Date().toISOString()})};
+  runner=new Runner();
+  manager=new AutopilotManager(runner,[],link);
+  return update;
+}
+it('飞书模式先审批再提交，重复确认无效，网页读取相同状态',async()=>{
+  ready();const {submit}=videos();
+  const update=remoteManager();
+  const s=start();await tick(100);
+  expect(submit).not.toHaveBeenCalled();
+  const w=s.episodes[0];
+  expect(update.mock.calls.at(-1)![0].previews[w.incident!.id].items[0].taskNo).toBe('01');
+  const command={project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approve' as const};
+  expect(update.mock.calls.at(-1)![0].previews[command.revision].cost).toBe(123);
+  expect(manager.getSnapshot(id).autopilot.episodes[0].incident?.id).toBe(command.revision);
+  const results=await Promise.all([manager.command(command),manager.command(command)]);
+  expect(results.map(r=>r.ok)).toEqual([true,false]);
+  await tick(100);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(s.batchSpentCreditsCents).toBe(123);
+  expect((await manager.command(command)).ok).toBe(false);
+});
+it('飞书按本集一次确认两条，按并发槽提交且不重复授权',async()=>{
+  ready(task('01')+'\n'+task('02'));
+  const {submit,quote}=videos(),update=remoteManager();
+  const s=start({concurrency:{video:2}});await tick(150);
+  const w=s.episodes[0],revision=w.incident!.id;
+  const preview=update.mock.calls.at(-1)![0].previews[revision];
+  expect(preview).toMatchObject({cost:246,items:[{taskNo:'01',cost:123},{taskNo:'02',cost:123}]});
+  expect(quote).toHaveBeenCalledTimes(2);
+  expect(submit).not.toHaveBeenCalled();
+  const command={project:id,batch:s.batchId!,episode:episodeKey,revision,action:'approve' as const};
+  expect((await manager.command(command)).ok).toBe(true);
+  await tick(200);
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(s.batchSpentCreditsCents).toBe(246);
+  expect(w.incident).toBeUndefined();
+  expect((await manager.command(command)).ok).toBe(false);
+});
+it.each([false,true])('飞书单槽排队超过原报价期限后只允许原清单和原素材，变更=%s',async changed=>{
+  ready(task('01')+'\n'+task('02'));
+  const {submit,quote}=videos();
+  const original=quote.getMockImplementation()!;
+  let done!:()=>void;
+  submit.mockImplementationOnce(()=>new Promise<void>(resolve=>{done=resolve;}));
+  remoteManager();
+  const s=start({concurrency:{video:1}});await tick(100);
+  const w=s.episodes[0];
+  const c={project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approve' as const};
+  expect((await manager.command(c)).ok).toBe(true);
+  await tick(150);
+  expect(submit).toHaveBeenCalledTimes(1);
+  vi.setSystemTime(Date.now()+15*60000);
+  if(changed)quote.mockImplementation(async(...args)=>({...await original(...args),binding:'different-asset'}));
+  write(clips+'任务01_镜01.mp4',mp4);
+  done();await tick(200);
+  expect(submit.mock.calls.map(args=>args[2].happywanTaskNo)).toEqual(changed?['01']:['01','02']);
+  expect(s.batchSpentCreditsCents).toBe(changed?123:246);
+  if(changed)expect(w.lastError).toContain('重新估价');
+  else expect(w.incident).toBeUndefined();
+});
+it('飞书整集估价期间暂停，迟到的结果不能发出确认',async()=>{
+  ready(task('01')+'\n'+task('02'));
+  const {submit,quote}=videos();
+  const original=quote.getMockImplementation()!;
+  let resume!:()=>void;
+  quote.mockImplementationOnce(async(...args)=>{
+    await new Promise<void>(done=>{resume=done;});
+    return original(...args);
+  });
+  remoteManager();const s=start();await tick(100);
+  manager.pause(id);resume();await tick(100);
+  expect(s.episodes[0].incident).toBeUndefined();
+  expect(quote).toHaveBeenCalledTimes(1);
+  expect(submit).not.toHaveBeenCalled();
+});
+it('飞书一条缺素材时不把其他正片拆成零散确认',async()=>{
+  ready(task('01')+'\n'+task('02','缺少.png'));
+  const {submit,quote}=videos();remoteManager();
+  const s=start();await tick(100);
+  expect(s.episodes[0].status).toBe('paused_error');
+  expect(quote).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+it('飞书整集报价超过上限时不先提交第一条',async()=>{
+  ready(task('01')+'\n'+task('02'));
+  const {submit}=videos();remoteManager();
+  const s=start({maxEpisodeCredits:2});await tick(100);
+  expect(s.episodes[0].incident?.budget).toEqual({episode:246,batch:246});
+  expect(submit).not.toHaveBeenCalled();
+});
+it('飞书确认后重新估价涨价，旧授权不提交、不占款',async()=>{
+  ready();const {submit,quote}=videos();let price=1;
+  quote.mockImplementation(async(e:Episode,taskNo)=>({
+    ready:true,estimatedCredits:price++,confirmToken:'mock',seed:7,promptSha256:e.files[4].sha256,binding:taskNo,
+    summary:'预估',taskNo,shotLabel:'镜01',resolution:'720p',durationSec:4,missingAssets:[],scriptExists:true,apiKeyConfigured:true,
+    expiresAt:new Date(Date.now()+600000).toISOString()}));
+  remoteManager();const s=start();await tick(100);const w=s.episodes[0];
+  const result=await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'approve'});
+  expect(result.ok).toBe(true);await tick(100);
+  expect(w.lastError).toContain('重新估价');expect(s.batchSpentCreditsCents).toBe(0);expect(submit).not.toHaveBeenCalled();
+});
+it('飞书旧批次、网页暂停和过期恢复指令不能跨范围执行',async()=>{
+  ready();remoteManager();const s=start();
+  const pause={project:id,batch:s.batchId!,revision:s.commandRevision!,action:'pause' as const};
+  expect((await manager.command({...pause,batch:'stale'})).ok).toBe(false);
+  expect((await manager.command(pause)).ok).toBe(true);
+  expect(s.status).toBe('paused');
+  const resume={...pause,action:'resume' as const,revision:s.commandRevision!};
+  manager.resume(id);manager.pause(id);
+  expect((await manager.command(resume)).ok).toBe(false);
+  expect(s.status).toBe('paused');
+});
+it('超预算只调整明确金额，不直接发起视频',async()=>{
+  ready();const {submit}=videos();remoteManager();const s=start({maxEpisodeCredits:1});await tick(100);
+  const w=s.episodes[0];expect(w.status).toBe('paused_budget');
+  expect((await manager.command({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'budget'})).ok).toBe(true);
+  expect(s.config?.maxEpisodeCredits).toBe(1.23);expect(submit).not.toHaveBeenCalled();
+});
+it('阻塞返修意见限定本集，修改输入后旧操作必须失效',async()=>{
+  ready();output('质检报告',fail);remoteManager();
+  const s=start();await tick();const first=runner.active()[0];finish(first);await tick(100);
+  const w=s.episodes[0];expect(w.status).toBe('paused_error');
+  const c={project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id,action:'note' as const,note:'修正台词逻辑'};
+  output('剧本',script+'新版本');
+  expect((await manager.command(c)).ok).toBe(false);
+  expect(w.status).toBe('paused_error');
 });
 
 it('全局共享编剧、补图、视频槽位，支持动态缩小，禁止越过安全上限',async()=>{

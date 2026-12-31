@@ -29,7 +29,7 @@ const png=Buffer.from('89504e470d0a1a0a00','hex'),jpeg=Buffer.from('ffd8ff00','h
 const mp4=Buffer.from('000000146674797069736f6d','hex');
 const source=['### 任务 03｜[镜01] 后缀','时长 4 秒 分辨率 720P','- @图片1：桥.png','~~~text','正文 @图片1','~~~',
   '### 任务 04｜[02+镜03]','### SKIP [镜04]'].join('\r\n').replaceAll('~~~',String.fromCharCode(96).repeat(3));
-const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
+const digest=(s:string|Buffer)=>createHash('sha256').update(s).digest('hex');
 const task={seasonId,episodeId,taskNo};
 const runs='/api/agents/runs';
 let api:ReturnType<typeof request>,projectId:string,base:string,versions:string,episode:string;

@@ -811,10 +811,10 @@ it('Step 4 分镜拆解检测到缺失资产图时，后端无需人工点击自
   expect(launch.mock.calls[1][4]).toContain('客串09');
   const doneEv = stream.at(-1);
   expect(doneEv?.data).toMatchObject({status:'completed'});
-  expect(doneEv?.data.generatedAssets).toHaveLength(1);
-  expect(doneEv?.data.generatedAssets[0].name).toBe('客串09_无尘佛子_正面定妆.png');
+  expect(doneEv?.type).toBe('done');
+  expect(doneEv?.data).toMatchObject({generatedAssets:[{name:'客串09_无尘佛子_正面定妆.png'}]});
   const validations = stream.filter(e=>e.type==='validation');
-  expect(validations.at(-1)?.data.report.shots[0].resolvedAssets[0].existsOnDisk).toBe(true);
+  expect(validations.at(-1)?.data.report).toHaveProperty('shots.0.resolvedAssets.0.existsOnDisk',true);
 });
 
 it('Codex 额度用尽时输出可读中文报错，且 post_edit 自动降级到 DSH（WorkBuddy 池子）完成剪映预装',async()=>{
@@ -955,6 +955,7 @@ it('视觉生图 Codex 失败时绝不降级到 DSH，而是自动切至本机 A
   expect(launch.mock.calls[0][3].runnerType).toBe('codex');
   expect(runFallback).toHaveBeenCalledTimes(1);
   expect(stream.at(-1)?.data).toMatchObject({status:'completed'});
-  expect(stream.at(-1)?.data.generatedAssets).toHaveLength(1);
+  const done=stream.at(-1);
+  expect(done?.type==='done'&&done.data.generatedAssets).toHaveLength(1);
   expect((await api.get(runs+'/'+start.body.data.runId).expect(200)).body.data.engineLabel).toContain('APIMart');
 });
