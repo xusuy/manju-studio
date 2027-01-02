@@ -365,6 +365,12 @@ it('分镜表备注中的否定提及（严禁散挂 道具10、不掏出 道具
   expect(r.shots[0].assetRefs).toContain('道具07');
   expect(r.shots[0].assetRefs).not.toContain('道具10');
   expect(r.shots[0].assetRefs).not.toContain('道具15');
+  const negated = '| 镜02 | 00:02—00:05 | 3s | 近景 | 场景02C + 角色01(空手无 道具01 无 道具04) + 角色04B(不碰 道具11) + 道具19 + 道具23 | 夹住牌角 | 无 | 轻响 | S |';
+  const n = validateStoryboard(negated, [], {});
+  expect(n.shots[0].assetRefs).toEqual(['场景02C','角色01','角色04B','道具19','道具23']);
+  expect(n.shots[0].assetRefs).not.toContain('道具01');
+  expect(n.shots[0].assetRefs).not.toContain('道具04');
+  expect(n.shots[0].assetRefs).not.toContain('道具11');
 });
 
 it('G7 单句发声窗口取紧邻台词的最后一个时间区间，不误用行首镜号区间导致误报',()=>{

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AgentRunRecord, HappyWanEstimateResult, HappyWanRecoverResult, HappyWanValidationReport, HappyWanTaskItem, StartAgentRunReq } from '@manju/shared';
+import { happywanCommand } from './happywanCommand.js';
 import { DATA_ROOT } from '../config.js';
 import { ApiError, found, requireInput } from '../errors.js';
 import { checkSegment, resolveSafeProjectPath } from '../security/pathGuard.js';
@@ -119,8 +120,8 @@ type Prepared = ReturnType<typeof prepare>;
 
 async function invoke(ep:Episode,job:Prepared,command:'run'|'estimate',extra:string[],
   onLine:(line:string)=>void,signal?:AbortSignal) {
-  const child = spawn('python',[job.script,command,...job.args,...extra],{cwd:ep.root,windowsHide:true,
-    env:{...process.env,PYTHONIOENCODING:'utf-8',PYTHONUNBUFFERED:'1'},stdio:['ignore','pipe','pipe']});
+  const {args,env} = happywanCommand(job.script,command,[...job.args,...extra]);
+  const child = spawn('python',args,{cwd:ep.root,windowsHide:true,env,stdio:['ignore','pipe','pipe']});
   const stop = ()=>child.kill();
   signal?.addEventListener('abort',stop,{once:true});
   try {
@@ -146,7 +147,10 @@ async function invoke(ep:Episode,job:Prepared,command:'run'|'estimate',extra:str
 
 async function preflight(ep:Episode,job:Prepared,signal?:AbortSignal) {
   const {result} = job;
-  const code = await invoke(ep,job,'run',['--dry-run'],line=>{
+  let exactBytes:number|undefined;
+  const code = await invoke(ep,job,'run',['--seed',String(result.seed),'--dry-run'],line=>{
+    const report = line.match(/^\[Studio PNG\] before=\d+ after=(\d+) /);
+    if (report) exactBytes = Number(report[1]);
     const size = line.match(/(\d+(?:\.\d+)?)\s*Mi?B\b/i);
     if (size) result.payloadSizeMb=Math.max(result.payloadSizeMb ?? 0,Number(size[1]));
     if (/缺失|缺少|找不到|不存在|未找到|missing/i.test(line) && !/缺失\s*[:：]?\s*0|missing\s*[:=]?\s*0/i.test(line)) {
@@ -154,8 +158,9 @@ async function preflight(ep:Episode,job:Prepared,signal?:AbortSignal) {
       if (!result.missingAssets.includes(file)) result.missingAssets.push(file);
     }
   },signal);
+  if (exactBytes!==undefined) result.payloadSizeMb=exactBytes/(1024*1024);
   result.ready = code===0 && !result.missingAssets.length && (result.payloadSizeMb ?? 0)<=64;
-  result.summary = result.missingAssets.length ? '缺少参考素材' : (result.payloadSizeMb ?? 0)>64 ? '请求体超过 64 MiB' :
+  result.summary = result.missingAssets.length ? '缺少参考素材' : (result.payloadSizeMb ?? 0)>64 ? (exactBytes!==undefined ? '请求体超过 64 MiB，自动无损压缩后仍超限，请检查大体积参考素材' : '请求体超过 64 MiB') :
     code!==0 ? 'HappyWan 预检失败' : result.apiKeyConfigured ? '预检通过' : '预检通过，未配置 API 密钥';
   return code;
 }

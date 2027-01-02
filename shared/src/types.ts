@@ -133,6 +133,7 @@ export interface EpisodeBrief {
   totalCredits?: number;
   totalDurationSec?: number;
   rhythmMode: RhythmMode;
+  scriptSpec: ScriptSpec;
 }
 
 export interface SeasonSummary {
@@ -307,6 +308,8 @@ export interface PickupAssetBinding {
 }
 
 export interface VideoPickupItem {
+  billedCents?:number;
+  remoteTerminalStatus?:"failed"|"cancelled";
   pickupId: string;
   taskNo: string;
   shotNo?: string;
@@ -717,6 +720,8 @@ export interface AutopilotBatchConfig {
   seasonId: string;
   startEpisodeNumber: number;
   targetEpisodeNumber: number;
+  /** 显式开启的视频审片：只看正片是否需要按分镜补拍；旧批次缺字段视为关闭。 */
+  videoReviewEnabled?: boolean;
   videoResolutionPolicy: AutopilotResolutionPolicy;
   /** 单集积分上限（正数生效，null 表示用户显式选择不限） */
   maxEpisodeCredits: number | null;
@@ -751,6 +756,144 @@ export interface ImageReviewItem {
 export interface ImageReview {revision:string;items:ImageReviewItem[]}
 /** 节拍审批卡只保存摘要；revision 绑定节拍表版本，不发送整份节拍表。 */
 export interface BeatReview {revision:string;title:string;synopsis:string;design:string}
+
+/** 视频审批的可播放资源描述；真实路径与文件键只留在服务端/投递进程。 */
+export interface VideoPreviewSpec {
+  id:string;
+  projectId:string;
+  relPath:string;
+  version:string;
+  durationMs:number;
+  trimStartMs?:number;
+  trimEndMs?:number;
+  kind:'clip'|'range'|'pickup'|'episode';
+}
+
+/** 整集正片顺序联排的持久化结果；原片与剪映草稿不被改写。 */
+export interface EpisodePreviewInfo {
+  status:'ready'|'failed';
+  /** 有序主片段清单与版本签名，用来发现上游换片。 */
+  sourceVersion?:string;
+  /** 联排预览文件版本；版本变化时飞书重新上传并更新卡片。 */
+  version?:string;
+  relPath?:string;
+  durationMs?:number;
+  bytes?:number;
+  clipCount?:number;
+  error?:string;
+  updatedAt:string;
+}
+
+/** 整集联排完成后交给自动批次的元数据。 */
+export interface EpisodePreviewBuild {
+  sourceVersion:string;
+  version:string;
+  relPath:string;
+  manifestRelPath:string;
+  durationMs:number;
+  bytes:number;
+  clipCount:number;
+}
+export interface VideoReviewShot {
+  shotNo:string;
+  /** 从分镜等级说明中提取的短标题，例如“干净利落甩屑拨鹤退场”。 */
+  title?:string;
+  framing:string;
+  action:string;
+  audioCue?:string;
+  startSec:number;
+  endSec:number;
+  /** true 表示按分镜时长累计的计划时间，需本人核对实际画面。 */
+  planned:boolean;
+  warning?:string;
+}
+export interface VideoReviewClip {
+  taskNo:string;
+  name:string;
+  relPath:string;
+  version:string;
+  durationMs:number;
+  resolution:string;
+  audio:boolean;
+  prompt:string;
+  assets:string[];
+  shots:VideoReviewShot[];
+  mappingIssue?:string;
+  plannedWarning?:string;
+  existingPickupCount?:number;
+  preview:VideoPreviewSpec;
+}
+export type VideoReviewGroupState = 'draft'|'submitted'|'ready'|'failed';
+export interface VideoReviewGroup {
+  needsRecovery?:boolean;
+  needsCheck?:boolean;
+  groupId:string;
+  taskNo:string;
+  shotNos:string[];
+  startSec:number;
+  endSec:number;
+  instruction:string;
+  state:VideoReviewGroupState;
+  pickupId?:string;
+  runId?:string;
+  videoPreview?:VideoPreviewSpec;
+  error?:string;
+  createdAt:string;
+  updatedAt:string;
+}
+export interface VideoReviewQuoteItem {
+  inputDigest?:string;
+  groupId:string;
+  pickupId:string;
+  taskNo:string;
+  shotNos:string[];
+  startSec:number;
+  endSec:number;
+  durationSec:number;
+  resolution:'480p'|'720p'|'1080p';
+  seed:number;
+  estimatedCreditsCents:number;
+  ready:boolean;
+  summary:string;
+  model:string;
+  promptMarkdown:string;
+  assets:PickupAssetBinding[];
+  prevFrameRelPath?:string;
+  afterFrameRelPath?:string;
+}
+export interface VideoReviewQuote {
+  quoteId:string;
+  fingerprint:string;
+  createdAt:string;
+  expiresAt:string;
+  costCents:number;
+  ready:boolean;
+  items:VideoReviewQuoteItem[];
+  message?:string;
+}
+export type VideoReviewPhase = 'collecting'|'quoted'|'generating'|'resolved'|'stale';
+export interface VideoReviewState {
+  tracksVerified?:boolean;
+  editRevision?:string;
+  id:string;
+  manifestRevision:string;
+  phase:VideoReviewPhase;
+  clips:VideoReviewClip[];
+  groups:VideoReviewGroup[];
+  quote?:VideoReviewQuote;
+  result?:'no_pickup'|'pickups_ready';
+  message?:string;
+  createdAt:string;
+  updatedAt:string;
+}
+export interface VideoReviewResult {
+  batch:string;
+  episode:string;
+  manifestRevision:string;
+  decision:'no_pickup'|'pickups_ready';
+  pickupIds:string[];
+  at:string;
+}
 export interface AutopilotEpisodeState {
   milestone?: {
     done: string[];
@@ -774,11 +917,17 @@ export interface AutopilotEpisodeState {
     asset?:string;
     review?:ImageReview;
     beat?:BeatReview;
+    videoReview?:VideoReviewState;
     imagePlan?:{refs:string[];count:number;board:string};
     fingerprint?:string;
     held?:boolean;
     budget?:{episode:number;batch:number};
   };
+  /** 视频审片结果；没有新父片清单时不再重复提问。 */
+  videoReviewResult?:VideoReviewResult;
+  videoReview?:VideoReviewState;
+  /** 本集完成后的整集顺序联排预览；仅飞书指挥中心批次自动生成并由本人单聊接收。 */
+  episodePreview?:EpisodePreviewInfo;
   decision?:{id:string;at:string;label:string;outcome:'working'|'resolved'|'blocked';runId?:string};
   episodeKey: string;
   seasonId: string;
@@ -922,8 +1071,12 @@ export interface FeishuTextDrill {
   reason?:string;
 }
 
+export interface VideoTrialStatus {
+  project:string;episode:string;task:string;code:string;state:'preparing'|'sending'|'waiting'|'editing'|'saved'|'failed'|'updateFailed';
+  selected:string[];note?:string;at:string;expires:string;errorCode?:number;revision:number;
+}
 export interface MissionControlSnapshot {
-  feishu?:{state:'offline'|'connecting'|'online'|'degraded';pending:number;lastError?:string;updatedAt:string;
+  feishu?:{videoTrial?:VideoTrialStatus;state:'offline'|'connecting'|'online'|'degraded';pending:number;lastError?:string;updatedAt:string;
     test?:{state:'sending'|'waiting'|'received'|'failed'|'updateFailed';at:string;code:string;errorCode?:number;
       drill?:'blocked'|'checking'|'continuing'|'completed'|'deferred'|'failed';shots?:number;seconds?:number;text?:FeishuTextDrill}};
   projectId: string;
@@ -954,6 +1107,7 @@ export interface StartAutopilotReq {
   mode: AutopilotMode;
   startEpisodeId?: string;
   targetEpisodeNumber?: number;
+  videoReviewEnabled?: boolean;
   videoResolutionPolicy?: AutopilotResolutionPolicy;
   maxEpisodeCredits?: number | null;
   maxBatchCredits?: number | null;

@@ -1,6 +1,8 @@
 ﻿# 本机启动。-Check 仅诊断，不读取应用凭据，不切换服务。
 [CmdletBinding()]
-param([switch]$Check,[switch]$TestCard,[ValidatePattern('^[0-9A-Fa-f]{6}$')][string]$ResumeTestCard,[switch]$BlockDrill,[switch]$TextDrill)
+param([switch]$Check,[switch]$TestCard,[ValidatePattern('^[0-9A-Fa-f]{6}$')][string]$ResumeTestCard,[switch]$BlockDrill,[switch]$TextDrill,[ValidatePattern('^[a-f0-9]{32}$')][string]$VideoTrial)
+if ($VideoTrial -and ($TestCard -or $BlockDrill -or $TextDrill -or $ResumeTestCard)) { throw '试审必须单独启动。' }
+if ($VideoTrial -and -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".data/feishu/video-trial-$VideoTrial.json") -PathType Leaf)) { throw '缺少视频试审清单。' }
 if ($TextDrill -and ($TestCard -or $ResumeTestCard -or $BlockDrill)) { throw '文本返修联调必须单独启动。' }
 $sendingProbe = $TestCard -or $BlockDrill -or $TextDrill
 if ($BlockDrill -and ($TestCard -or $ResumeTestCard)) { throw '阻塞演练必须单独启动。' }
@@ -106,7 +108,7 @@ function Get-StudioStartupState {
     $tsx = Join-Path $PSScriptRoot 'node_modules\tsx\dist'
     $dev = $owner.CommandLine -match ([regex]::Escape((Join-Path $tsx 'preflight.cjs')) + '"?\s+--import\s+') -and
            $owner.CommandLine -match '\s+"?src[/\\]index\.ts"?\s*$'
-    $built = $owner.CommandLine -match '\s+"?server[/\\]dist[/\\]index\.js"?(\s+--(?:test-feishu-card|feishu-(block|text)-drill|resume-feishu-test\s+[a-f0-9]{6}))?\s*$'
+    $built = $owner.CommandLine -match '\s+"?server[/\\]dist[/\\]index\.js"?(\s+--(?:test-feishu-card|feishu-video-trial\s+[a-f0-9]{32}|feishu-(block|text)-drill|resume-feishu-test\s+[a-f0-9]{6}))?\s*$'
     if (-not ($dev -or $built)) { throw $unknown }
     $health = Read-StudioApi 'health'
     $workspace = if ($env:MANJU_WORKSPACE_ROOT) { [IO.Path]::GetFullPath($env:MANJU_WORKSPACE_ROOT) } else { Split-Path $PSScriptRoot -Parent }
@@ -118,7 +120,7 @@ function Get-StudioStartupState {
         $owner.CommandLine -match '\s--(?:test-feishu-card|resume-feishu-test\s+[a-f0-9]{6})\s*$'
     $afterBlock = $TextDrill -and $bridge.test.state -eq 'received' -and $bridge.test.drill -eq 'completed' -and
         $owner.CommandLine -match '\s--feishu-block-drill\s*$'
-    if (($retryRejected -or $resumeWaiting -or $afterProbe -or $afterBlock) -and $built -and $bridge.state -eq 'online' -and $bridge.pending -eq 0) {
+    if (($VideoTrial -or $retryRejected -or $resumeWaiting -or $afterProbe -or $afterBlock) -and $built -and $bridge.state -eq 'online' -and $bridge.pending -eq 0) {
         $launcher = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.ParentProcessId)"
         if ($launcher.Name -notin 'pwsh.exe','powershell.exe') { throw $unknown }
         if (-not $launcher.CommandLine.Contains((Join-Path $PSScriptRoot 'Start-Feishu.ps1'))) {
@@ -126,7 +128,7 @@ function Get-StudioStartupState {
             $workerPath = [regex]::Escape((Join-Path $PSScriptRoot 'server\dist\agents\feishuWorker.js'))
             $workers = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$ownerId" |
                 Where-Object { $_.ExecutablePath -eq $nodePath -and $_.CommandLine -match ('\s+"?' + $workerPath + '"?\s*$') })
-            if ($workers.Count -ne 1 -or $launcher.CommandLine -notmatch '\.[/\\]Start-Feishu\.ps1\s+-(TestCard|BlockDrill|TextDrill|ResumeTestCard\s+[a-f0-9]{6})\b') { throw $unknown }
+            if ($workers.Count -ne 1 -or $launcher.CommandLine -notmatch '\.[/\\]Start-Feishu\.ps1(?:\s+-(TestCard|BlockDrill|TextDrill|VideoTrial\s+[a-f0-9]{32}|ResumeTestCard\s+[a-f0-9]{6}))?\s*$') { throw $unknown }
         }
         Confirm-StudioIdle
         return @{ Mode='Correct'; Server=$ownerId; ServerAt=$owner.CreationDate; Watcher=$launcher.ProcessId; WatcherAt=$launcher.CreationDate }
@@ -174,7 +176,7 @@ function Switch-StudioBackend($Before) {
 }
 
 $before = Get-StudioStartupState
-if (($BlockDrill -or $TextDrill) -and $before.Mode -notin 'Correct','Free') { throw '请先确认先前联调已完成，未切换服务或发送。' }
+if (($VideoTrial -or $BlockDrill -or $TextDrill) -and $before.Mode -notin 'Correct','Free') { throw '请先确认先前联调已完成，未切换服务或发送。' }
 if ($ResumeTestCard -and $before.Mode -notin 'Correct','Free') { throw '当前服务没有匹配的待点击测试卡，未切换。' }
 if ($before.Mode -eq 'Existing') {
     Write-Host "飞书服务已启动，状态 $($before.State)。无需重复启动。$baseUrl/"
@@ -183,6 +185,8 @@ if ($before.Mode -eq 'Existing') {
 if ($before.Mode -eq 'Dev') {
     Write-Host "检测到本项目空闲的开发后端（端口 $port，进程 $($before.Server)）。"
     Write-Host '输入完整配置后将切换开发后端，保留 3818 网页。切换期间请勿提交新任务。'
+ } elseif ($VideoTrial) {
+    Write-Host '视频试审只发送已有素材并记录测试意见，不调用生成、估价或调度。'
 } elseif ($TextDrill) {
     Write-Host '仅发送一张文本返修卡。本人点击推荐项后才调用 DSH WorkBuddy 专用免费型号。'
 } elseif ($BlockDrill) {
@@ -200,6 +204,7 @@ $launch = [Diagnostics.ProcessStartInfo]::new()
 $launch.FileName = $nodePath
 $launch.WorkingDirectory = $PSScriptRoot
 $launch.Arguments = 'server/dist/index.js'
+if ($VideoTrial) { $launch.Arguments += " --feishu-video-trial $VideoTrial" }
 if ($BlockDrill) { $launch.Arguments += ' --feishu-block-drill' }
 if ($TextDrill) { $launch.Arguments += ' --feishu-text-drill' }
 if ($ResumeTestCard) { $launch.Arguments += " --resume-feishu-test $ResumeTestCard" }

@@ -19,6 +19,22 @@ export const SCRIPT_SPEC_LABELS: Record<ScriptSpec, string> = {
   120: '120s',
 };
 
+/** 按剧本时长规格给出的单集积分安全阀默认值。 */
+export const CREDITS_LIMIT_BY_SPEC: Record<ScriptSpec, number> = {
+  70: 3000,
+  90: 4000,
+  120: 5000,
+};
+
+export function creditsLimitForSpec(spec?: ScriptSpec): number {
+  return CREDITS_LIMIT_BY_SPEC[spec ?? 90] ?? CREDITS_LIMIT_BY_SPEC[90];
+}
+
+/** 未显式设置时，第 1–3 集按 90 秒、第 4 集起按 65–70 秒。 */
+export function defaultScriptSpec(episodeNumber?: number): ScriptSpec {
+  return episodeNumber !== undefined && episodeNumber >= 4 ? 70 : 90;
+}
+
 export const SCRIPT_SPECS = {
   70: {
     minSec: 65,

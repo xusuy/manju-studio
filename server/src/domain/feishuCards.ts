@@ -1,11 +1,34 @@
-import type {AutopilotEpisodeState as Row, AutopilotState, FeishuTextDrill,ImageReviewItem} from '@manju/shared';
+import type {AutopilotEpisodeState as Row, AutopilotState, FeishuTextDrill,ImageReviewItem,VideoPreviewSpec,VideoReviewClip,VideoReviewGroup,VideoReviewState} from '@manju/shared';
+import {promptForShot} from '@manju/shared';
 import {captions, choices, digest, isBlocked, scrub, type Action, type Command, type Snapshot, type Preview} from './feishu.js';
+import {previewSpec,rangePreviewSpec} from './videoReview.js';
 
 export type Advice={reason:string;pick:Action};
 export type Gallery={page:number;selected:number[];view:number;furthest:number};
 export const pageSize=4;
 export type Delivery={key:string;body:ReturnType<typeof card>;commands:Record<string,Command>;priority:number;requires?:string[];
-  images?:{project:string;items:ImageReviewItem[]}};
+  images?:{project:string;items:ImageReviewItem[]};
+  videoAssets?:VideoPreviewSpec[];
+  /** media 使用飞书原生视频消息发送 videoAssets[0]，text 使用纯文本消息。 */
+  messageType?:'interactive'|'media'|'text';
+  text?:string;
+  videoReview?:{stateId:string;index:number};
+  quotePage?:{id:string;index:number};
+};
+export type VideoView={
+  index:number;seen:number[];mode:'view'|'edit'|'result';selected:string[];
+  progressPage?:number;quoteId?:string;quotePage?:number;quoteSeen?:number[];
+  editingGroupId?:string;rangeActive?:boolean;resultIndex?:number;resultSource?:'pickup'|'original';
+};
+export interface VideoPreviewAdapter{
+  status(id:string):{state:'pending'|'ready'|'failed';error?:string;durationMs?:number};
+  ensure(spec:VideoPreviewSpec):void;
+  reset?(id:string):void;
+}
+export type VideoRuntime={views?:Record<string,VideoView>;preview?:VideoPreviewAdapter};
+export function defaultVideoView():VideoView{
+  return {index:0,seen:[],mode:'view',selected:[],resultIndex:0,resultSource:'pickup'};
+}
 const plain=(content:string)=>({tag:'plain_text',content});
 const text=(content:string)=>({tag:'div',text:plain(content)});
 const md=(content:string)=>({tag:'markdown',content,text_size:'large'});
@@ -13,6 +36,19 @@ const line={tag:'hr'};
 const fmt=(n:number)=> (n/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cap=(n:number|null)=>n===null?'不限':fmt(n*100);
 const pad=(n:number)=>String(n).padStart(2,'0');
+/** 卡片只展示人能直接读懂的季/集；原始 episodeKey 仅用于服务端命令与数据定位。 */
+export function episodeDisplayLabel(episodeKey?:string,episodeNumber?:number,seasonId?:string):string{
+  const match=/(?:^|[^A-Za-z])S(\d+)E(\d+)/i.exec(String(episodeKey??''));
+  let season=match?Number(match[1]):undefined;
+  let episode=match?Number(match[2]):undefined;
+  if(season===undefined&&seasonId){
+    const sm=/第\s*(\d+)\s*季/.exec(String(seasonId));
+    if(sm)season=Number(sm[1]);
+  }
+  if(episode===undefined&&Number.isInteger(episodeNumber))episode=episodeNumber;
+  if(episode===undefined||!Number.isFinite(episode))return '正片';
+  return (season!==undefined&&Number.isFinite(season)?'第'+pad(season)+'季 · ':'')+'第'+pad(episode)+'集';
+}
 const clock=(at:string)=>new Date(at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const elapsed=(ms:number)=>Math.floor(ms/3600000)+' 小时 '+Math.floor(ms/60000%60)+' 分';
 function card(title:string,template:string,elements:object[],subtitle?:string){
@@ -20,6 +56,17 @@ function card(title:string,template:string,elements:object[],subtitle?:string){
     header:{template,title:plain(title),...(subtitle?{subtitle:plain(subtitle)}:{})},body:{elements}};
 }
 const captionText=(content:string)=>({tag:'div',text:{...plain(content),text_size:'notation',text_color:'grey'}});
+/** 整集预览前的提示语带真实剧名、季（如有）与集号，不用内部 episodeKey。 */
+export function episodePreviewNoteText(project:string,s?:Pick<Row,'episodeKey'|'episodeNumber'|'seasonId'>){
+  return scrub(project,60)+' '+(s?episodeDisplayLabel(s.episodeKey,s.episodeNumber,s.seasonId):'正片')+' 的AI视频出片见下方！';
+}
+/** 旧版内嵌视频卡片不能播放时，把原卡置灰并指向新的原生视频消息。 */
+export function episodePreviewSuperseded(label?:string){
+  return card('整集预览已改为原生视频','grey',[
+    text('这条卡片里的视频组件无法点击播放，已改用飞书原生视频消息重新发送。'),
+    captionText('请查看本对话中下一条'+(label?'「'+label+'」':'整集联排预览视频')+'；源片段未改动，不生成新视频、不扣积分。'),
+  ]);
+}
 function columns(groups:object[][],weights:number[]=[]){
   return {tag:'column_set',flex_mode:'none',horizontal_spacing:'8px',
     columns:groups.map((elements,i)=>({tag:'column',width:'weighted',weight:weights[i]??1,vertical_spacing:'2px',elements}))};
@@ -177,6 +224,11 @@ export function decisionReceipt(s:AutopilotState,key:string,episode?:string){
   blocks.push(captionText('批次 '+s.batchId!.slice(0,8)+(decision?'  ·  操作 '+clock(decision.at):'')));
   return card(title+' · '+(w?'第 '+pad(w.episodeNumber)+' 集':'处理回执'),working?'blue':ok?'green':'grey',blocks,subtitle);
 }
+export function closedVideoResult(s:AutopilotState,episode?:string){
+  const w=s.episodes.find(row=>row.episodeKey===episode);
+  return card('补镜结果已更新','grey',[md('**旧卡片已关闭**'),text('父片版本或批次已变化，请使用最新卡片；旧卡不再可操作，也不会执行任何补镜生成。'),
+    captionText('批次 '+s.batchId!.slice(0,8))],scrub(s.projectId,60)+'  ·  '+(w?'第 '+pad(w.episodeNumber)+' 集':''));
+}
 function actionButton(action:Action,id:string,label:string,primary:boolean){
   return {tag:'button',name:'do_'+action,text:plain(label),width:'fill',type:primary?'primary':'default',
     behaviors:[{type:'callback',value:{id}}]};
@@ -295,7 +347,368 @@ function galleryCard(s:AutopilotState,w:Row,heading:string,footer:string,g?:Gall
     body:card((selected.length?'选择返修':w.trialImages?'图片试审':'图片审批')+' · 第 '+pad(w.episodeNumber)+' 集',
       !running?'grey':selected.length?'orange':'blue',blocks,heading)};
 }
-export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expanded:string[]=[],feedback:Record<string,string>={},galleries:Record<string,Gallery>={}){
+const secNum=(ms:number)=>((ms/1000).toFixed(1)).replace(/\.0$/,'.0');
+const secText=(ms:number)=>(ms/1000).toFixed(1);
+const shotRangeText=(startMs:number,endMs:number)=>secText(startMs)+'–'+secText(endMs)+' 秒';
+const clipSeconds=(ms:number)=>secText(ms)+' 秒';
+const short=(value:string,limit=32)=>scrub(value,limit*4).replace(/[\r\n]+/g,' ').trim().slice(0,limit);
+const reviewShortId=(id:string)=>id.replace(/[^A-Za-z0-9]/g,'').slice(-4).toUpperCase();
+const videoComponent=(spec:VideoPreviewSpec)=>({tag:'video',file_key:'preview-video:'+spec.id,
+  cover:{img_key:'preview-cover:'+spec.id},enable_download:false,show_time:true});
+function normalizedVideoView(view?:VideoView):VideoView{
+  const base=defaultVideoView();
+  return {...base,...view,seen:[...(view?.seen??[])],selected:[...(view?.selected??[])]};
+}
+function videoButtonSet(s:AutopilotState,w:Row,key:string,revision:string){
+  const commands:Record<string,Command>={};
+  const add=(action:Action,label:string,primary=false,extra:Partial<Command>={})=>{
+    const review=w.incident?.videoReview??w.videoReview;
+    if(review)extra={editRevision:review.editRevision,quoteId:review.quote?.quoteId,...extra};
+    const payload:Command={project:s.projectId,batch:s.batchId!,episode:w.episodeKey,revision,action,...extra};
+    const id=digest([s.batchId,key,revision,action,extra]).slice(0,32);
+    commands[id]=payload;
+    return {...actionButton(action,id,label,primary),name:'video_'+action+'_'+id.slice(0,8)};
+  };
+  return {commands,add};
+}
+function shotLines(clip:VideoReviewClip){
+  return clip.shots.map(shot=>shotPromptPanel(clip,shot,false));
+}
+function shotTitleLabel(shot:VideoReviewClip['shots'][number]){
+  return scrub(shot.title||'',80).replace(/[*_~`\[\]<>]/g,' ').replace(/\s+/g,' ').trim();
+}
+function shotPromptPanel(clip:VideoReviewClip,shot:VideoReviewClip['shots'][number],forEdit:boolean){
+  const prompt=promptForShot(shot,clip.prompt);
+  const title=shotTitleLabel(shot);
+  const header=forEdit?'**镜 '+shot.shotNo+' 视频提示词原文**':
+    '**镜 '+shot.shotNo+'** '+shotRangeText(shot.startSec*1000,shot.endSec*1000)+(title?' '+title:'');
+  const body:object[]=[];
+  if(prompt.note)body.push(captionText(prompt.note));
+  body.push(text(prompt.text||'（无提示词原文）'));
+  return panel(header,body,false);
+}
+function groupLine(group:VideoReviewGroup,clip?:VideoReviewClip){
+  const shotRange=(clip?.shots??[]).filter(s=>group.shotNos.includes(s.shotNo));
+  const frame=shotRange[0]?.framing?shotRange[0].framing+' · ':'';
+  return '正片 '+group.taskNo+' · 镜 '+group.shotNos.join('、')+'　'+frame+short(group.instruction,38);
+}
+function videoPreviewBlock(spec:VideoPreviewSpec,preview:VideoPreviewAdapter|undefined,label:string,
+  out:{assets:VideoPreviewSpec[];commands:Record<string,Command>},addButton:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object){
+  out.assets.push(spec);
+  const state=preview?.status(spec.id)??{state:'pending' as const};
+  if(state.state==='ready')return [...(label?[captionText(label)]:[]),videoComponent(spec)];
+  if(state.state==='failed'){
+    return [text(label?label+'：预览不可用。':'预览不可用。'),captionText(state.error??'转码或上传失败，原片不受影响。'),
+      addButton('retryPreview','只重试预览',false,{})];
+  }
+  return [text(label?label+'：预览准备中…':'预览准备中…'),captionText('后台只做预览转码与发送，不生成视频、不扣积分。')];
+}
+function safeVideoDelivery(out:Delivery[],key:string,title:string,tone:string,blocks:object[],subtitle:string,
+  commands:Record<string,Command>,priority:number,extra?:Partial<Delivery>){
+  let body=card(title,tone,blocks,subtitle);
+  if(Buffer.byteLength(JSON.stringify(body))>28000){
+    body=card('内容过长 · 已保护','orange',[md('**本卡操作已停用**'),text('超出卡片容量，请在任务大厅核对完整内容。'),
+      captionText('没有提交任何补镜生成。')],subtitle);
+    commands={};
+  }
+  out.push({key,body,commands,priority,...extra});
+}
+
+function collectingCard(s:Pick<AutopilotState,'projectId'>,w:Pick<Row,'episodeKey'>,review:VideoReviewState,view:VideoView,preview:VideoPreviewAdapter|undefined,
+  footer:string,heading:string,key:string,revision:string,commands:Record<string,Command>,
+  add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object,feedback?:string,trial=false):{blocks:object[];assets:VideoPreviewSpec[];meta?:Delivery['videoReview']}{
+  const assets:VideoPreviewSpec[]=[];
+  const clips=review.clips;
+  const currentIndex=Math.min(Math.max(view.index,0),Math.max(0,clips.length-1));
+  const current=clips[currentIndex];
+  const groups=review.groups;
+  if(!current)return {blocks:[text('本集暂无已生成的正片。')],assets};
+  if(view.mode==='edit'){
+    const selected=view.selected??[];
+    const selectedShots=current.shots.filter(x=>selected.includes(x.shotNo));
+    const contiguous=selected.length>0&&selectedShots.length===selected.length&&(()=>{
+      const idx=selectedShots.map(x=>current.shots.findIndex(y=>y.shotNo===x.shotNo)).sort((a,b)=>a-b);
+      return idx.every((v,i)=>i===0||v===idx[i-1]+1);
+    })();
+    let mainSpec=current.preview;
+    if(contiguous&&view.rangeActive&&!current.mappingIssue)mainSpec=rangePreviewSpec(current,selected,s.projectId);
+    const blocks:object[]=[
+      md('**正片 '+current.taskNo+'　·　'+clipSeconds(current.durationMs)+'　·　'+current.resolution+'　·　'+(currentIndex+1)+' / '+clips.length+'**'),
+      ...videoPreviewBlock(mainSpec,preview,contiguous&&view.rangeActive?'正在看：所选镜号及前后衔接':'正在看：整条原片',{assets,commands},add),
+      captionText('片内时间从本条正片开头计算；确认补镜范围为 '+shotRangeText((selectedShots[0]?.startSec??0)*1000,(selectedShots.at(-1)?.endSec??0)*1000)+'。')];
+    if(current.mappingIssue)blocks.push(section('镜号边界待核对'),text(current.mappingIssue));
+    else blocks.push(section('本段分镜 · 点选需要补拍的镜号'),
+      ...current.shots.flatMap(shot=>[
+        add('toggleShot',(selected.includes(shot.shotNo)?'☑ ':'☐ ')+'镜 '+shot.shotNo+' '+
+          shotRangeText(shot.startSec*1000,shot.endSec*1000)+(shotTitleLabel(shot)?' '+shotTitleLabel(shot):''),
+          selected.includes(shot.shotNo),{shotNo:shot.shotNo,clipIndex:currentIndex}),
+        shotPromptPanel(current,shot,true),
+      ]));
+    if(current.plannedWarning&&!current.mappingIssue)blocks.push(captionText(current.plannedWarning));
+    if(selectedShots.length&&preview?.status(current.preview.id)?.state==='ready'){
+      blocks.push(add('previewRange',view.rangeActive?'改回整条原片':'预览所选镜号及前后衔接',false,{}));
+    }
+    if(groups.length)blocks.push(section('已保存 '+groups.length+' 组意见'),...groups.slice(0,4).map(g=>text(groupLine(g,clips.find(c=>c.taskNo===g.taskNo)))));
+    if(selected.length&&current.mappingIssue){
+      blocks.push(text('当前镜号边界待核对，暂不能保存这组补拍范围。'));
+    }else if(selected.length&&!contiguous){
+      blocks.push(section('所选镜号不连续'),text('镜 '+selected.join('、')+' 不连续；请拆成两组分别保存，不能顺带重拍中间的镜头。'));
+    }else if(selected.length===1||contiguous){
+      const group=view.editingGroupId?groups.find(g=>g.groupId===view.editingGroupId):undefined;
+      blocks.push(section(group?'修改已保存意见':'希望怎样改？'),formNoteCard({
+        add,view,currentIndex,selected,group,required:true,
+      }),captionText('本步只保存意见，不提交生成。'));
+    }
+    blocks.push(add('cancelShotEdit','放弃本次编辑',false,{}));
+    blocks.push(captionText(footer));
+    return {blocks,assets};
+  }
+  const blocks:object[]=[];
+  blocks.push(metrics([['正片',clips.length+' 条'],['总时长',clipSeconds(clips.reduce((n,c)=>n+c.durationMs,0))],
+    ['已标记',groups.reduce((n,g)=>n+g.shotNos.length,0)+' 镜']],'blue',[3,3,4]),line,
+    md('**正片 '+current.taskNo+'**　　**'+clipSeconds(current.durationMs)+'**　　'+current.resolution+'　　**'+
+      (currentIndex+1)+' / '+clips.length+'**'));
+  const previewState=preview?.status(current.preview.id)?.state??'pending';
+  if(current.mappingIssue)blocks.push(section('镜号边界待核对'),text(current.mappingIssue),add('refreshReview','校准后重新读取'));
+  const vblock=videoPreviewBlock(current.preview,preview,current.mappingIssue?'':'正在看：整条原片',{assets,commands},add);
+  blocks.push(...vblock);
+  if(!current.mappingIssue)blocks.push(section('本段分镜 · 点击展开查看各时间段原样提示词'),...shotLines(current));
+  if(current.plannedWarning&&!current.mappingIssue)blocks.push(captionText(current.plannedWarning));
+  if(current.existingPickupCount)blocks.push(captionText('已有补镜 '+current.existingPickupCount+' 条，原片与历史补镜均保留。'));
+  if(groups.length)blocks.push(section('已保存 '+groups.length+' 组待确认'),...groups.slice(0,4).map(g=>text(groupLine(g,clips.find(c=>c.taskNo===g.taskNo)))));
+  if(feedback)blocks.push(...narrative('操作详情',feedback));
+  blocks.push(line);
+  const allReady=clips.every(c=>preview?.status(c.preview.id)?.state==='ready');
+  const seen=new Set(view.seen??[]);
+  const noPickupReady=!groups.length&&allReady&&clips.every((_,i)=>seen.has(i));
+  const hasPickup=clips.some(c=>(c.existingPickupCount??0)>0);
+  if(previewState==='failed'){
+    blocks.push(text('正片 '+current.taskNo+' 预览失败，其他镜头意见仍会保留。'));
+  }else if(!current.mappingIssue&&previewState==='ready'){
+    if(trial){
+      if(groups.length)blocks.push(panel('**已保存的测试意见**',[text(groups[0].instruction)],true));
+      blocks.push(add('beginShotEdit',groups.length?'重新选镜并填写意见':'选择分镜补拍',true,{}));
+    }else if(groups.length){
+      if(allReady)blocks.push(add('quotePickups','汇总补镜方案 · '+groups.length+' 组',true,{}));
+      else blocks.push(captionText('全部正片预览就绪后可汇总，尚未提交生成。'));
+      blocks.push(add('beginShotEdit','继续选择分镜补拍',false,{}));
+    }else{
+      if(noPickupReady)blocks.push(add('noPickup',hasPickup?'无需追加补镜':'整集无需补镜',true,{}));
+      blocks.push(add('beginShotEdit','选择分镜补拍',!noPickupReady,{}));
+    }
+  }
+  if(current.mappingIssue&&noPickupReady)blocks.push(add('noPickup','整集无需补镜',true));
+  if(!trial&&!groups.length&&allReady&&!noPickupReady){
+    blocks.push(captionText('请翻看所有正片后再决定；普通翻页不要求逐条点通过。'));
+  }
+  const nav:object[][]=[];
+  if(currentIndex>0)nav.push([add('clipPage','上一条',false,{index:currentIndex-1,clipIndex:currentIndex-1})]);
+  if(currentIndex+1<clips.length)nav.push([add('clipPage','下一条',false,{index:currentIndex+1,clipIndex:currentIndex+1})]);
+  if(nav.length)blocks.push(columns(nav));
+  if(!trial)blocks.push(captionText('已展示 '+(seen.size)+' / '+clips.length+' 仅记录展示进度　·　有问题才需标记'));
+  blocks.push(captionText(footer));
+  return {blocks,assets,meta:previewState==='ready'?{stateId:review.id,index:currentIndex}:undefined};
+}
+
+export function videoTrialDelivery(id:string,revision:number,episode:string,review:VideoReviewState,
+  view:VideoView,preview:VideoPreviewAdapter):Delivery{
+  const clip=review.clips[0],project=clip.preview.projectId;
+  const key='trial-'+id,commands:Delivery['commands']={};
+  const add=(action:Action,label:string,primary=false,extra:Partial<Command>={})=>{
+    const token='vt:'+digest([id,revision,action,extra]).slice(0,32);
+    commands[token]={project,batch:id,episode,action,revision:String(revision),...extra};
+    return {...actionButton(action,token,label,primary),name:'vt_'+token.slice(3,15)};
+  };
+  const saved=!!review.groups.length;
+  const cc=collectingCard({projectId:project},{episodeKey:episode},review,view,preview,
+    '仅同步到任务生产大厅的试审区，不改原片、不启动生产。','',key,String(revision),commands,add,undefined,true);
+  const title=view.mode==='edit'?'选择要补拍的分镜':saved?'测试意见已保存':'需要补镜吗？';
+  const body=card('视频试审 · '+title,view.mode==='edit'?'orange':saved?'green':'blue',
+    [md('**隔离测试　·　0 积分　·　不会生成视频**'),...cc.blocks],
+    scrub(project,60)+'　·　'+episodeDisplayLabel(episode)+'　·　试审 '+id.slice(0,6).toUpperCase());
+  return {body,commands,key,priority:0,videoAssets:cc.assets};
+}
+
+function formNoteCard(args:{add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object;view:VideoView;
+  currentIndex:number;selected:string[];group?:VideoReviewGroup;required?:boolean}){
+  const {add,view,currentIndex,selected,group}=args;
+  const btn=add('saveShotNote',view.editingGroupId?'保存修改':'保存意见',true,{clipIndex:currentIndex,shotNos:selected.slice(),
+    ...(view.editingGroupId?{groupId:view.editingGroupId}:{})});
+  return {tag:'form',name:'video_shot_note',elements:[
+    ...(group?[captionText('当前意见　'+scrub(group.instruction,160))]:[]),
+    {tag:'input',name:'note',required:true,placeholder:plain('希望怎样改？（1–500 字，勿含链接、路径或凭据）'),max_length:500},
+    {...btn,form_action_type:'submit'}]};
+}
+
+// 每页只承载一组的一部分。按 UTF-8 JSON 字节切片，保留换行及 Unicode 码点。
+export function quotePages(quote:NonNullable<VideoReviewState['quote']>){
+  return quote.items.flatMap((item,index)=>{
+    const refs=item.assets.map(a=>a.slot+' '+a.fileName);
+    if(item.prevFrameRelPath)refs.push('前接帧 · '+item.prevFrameRelPath.split('/').at(-1));
+    if(item.afterFrameRelPath)refs.push('后接帧（定位用） · '+item.afterFrameRelPath.split('/').at(-1));
+    const raw='完整最终提示词\n'+item.promptMarkdown+'\n\n全部参考素材\n'+(refs.join('\n')||'无额外参考素材');
+    const safe=scrub(raw,raw.length+1),parts:string[]=[];
+    let part='',bytes=0;
+    for(const char of safe){
+      const cp=char.codePointAt(0)!;
+      const n=cp<32||cp===34||cp===92||cp>=0xd800&&cp<=0xdfff?Buffer.byteLength(JSON.stringify(char))-2:
+        cp<128?1:cp<2048?2:cp<65536?3:4;
+      if(bytes+n>6600){parts.push(part);part='';bytes=0;}
+      bytes+=n;part+=char;
+    }
+    parts.push(part);
+    return parts.map((content,i)=>({index,content,number:i+1,count:parts.length,redacted:raw!==safe}));
+  });
+}
+
+function quoteCard(s:AutopilotState,w:Row,review:VideoReviewState,view:VideoView,preview:VideoPreviewAdapter|undefined,
+  footer:string,heading:string,key:string,revision:string,commands:Record<string,Command>,
+  add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object,feedback?:string):{blocks:object[];assets:VideoPreviewSpec[];quotePage?:Delivery['quotePage']}{
+  const quote=review.quote;
+  if(!quote)return {blocks:[text('报价尚未生成，请重新核对。')],assets:[]};
+  const cfg=s.config!;
+  const expiresAt=Date.parse(quote.expiresAt);
+  const expired=!Number.isFinite(expiresAt)||expiresAt<=Date.now();
+  const totalDuration=quote.items.reduce((n,i)=>n+i.durationSec,0);
+  const blocks:object[]=[metrics([['补镜段数',quote.items.length+' 段'],['生成时长',totalDuration+' 秒'],
+    ['预估积分',fmt(quote.costCents)]],'orange',[3,3,4]),line];
+  const pages=quotePages(quote),same=view.quoteId===quote.quoteId;
+  const page=Math.min(pages.length-1,Math.max(0,same?view.quotePage??0:0));
+  const detail=pages[page];
+  if(!detail)return {blocks:[text('清单为空，请重新汇总'),add('quotePickups','重新汇总')],assets:[]};
+  const seen=same?view.quoteSeen??[]:[];
+  const complete=pages.every((_,i)=>i===page||seen.includes(i));
+  const valid=quote.items.every(it=>it.inputDigest&&it.model==='happywan'&&it.ready)&&!pages.some(p=>p.redacted);
+  blocks.push(captionText('清单 '+reviewShortId(quote.quoteId)+'　·　第 '+(page+1)+' / '+pages.length+' 页　·　第 '+(detail.index+1)+' 组'));
+  {
+    const item=quote.items[detail.index];
+    const group=review.groups.find(g=>g.groupId===item.groupId);
+    const clip=review.clips.find(c=>c.taskNo===item.taskNo);
+    const shots=clip?.shots.filter(s=>item.shotNos.includes(s.shotNo))??[];
+    blocks.push(md('**正片 '+item.taskNo+' · 镜 '+item.shotNos.join('、')+'**　　**'+item.durationSec+' 秒　'+fmt(item.estimatedCreditsCents)+' 积分**'),
+      captionText('片内 '+secText(item.startSec*1000)+'–'+secText(item.endSec*1000)+' 秒　·　'+(shots[0]?.framing??'景别待核对')),
+      md('**原设计**'),text(short(shots[0]?.action??'见原分镜表',120)));
+    if(group){
+      blocks.push(md('**你的意见**'),text(scrub(group.instruction,500)),
+        md('**拟修改**'),text('按上述意见局部补拍所选镜号；未选中的动作、台词、引用与时长默认保留。'),
+        md('**保留**'),text('原机位、人物方向、对白、环境音与未选中的镜头。'));
+    }
+    if(!item.ready)blocks.push(text('无法可靠估价：'+scrub(item.summary,120)));
+    blocks.push(panel('**完整提示词与参考素材'+(detail.count>1?' · '+detail.number+'/'+detail.count:'')+'**',
+      [text(detail.content)]),captionText('种子 '+item.seed+'　·　仅补拍选中范围，原片始终保留'));
+    if(group&&group.state==='draft'){
+      blocks.push(columns([[add('editGroup','修改本组',false,{groupId:group.groupId,clipIndex:Math.max(0,review.clips.findIndex(c=>c.taskNo===group.taskNo))})],
+        [add('removeShotNote','移出清单',false,{groupId:group.groupId})]]));
+    }
+    blocks.push(line);
+  }
+  const nav:object[][]=[];
+  if(page>0)nav.push([add('quotePage','上一页',false,{index:page-1})]);
+  if(page+1<pages.length)nav.push([add('quotePage','下一页',true,{index:page+1})]);
+  if(nav.length)blocks.push(columns(nav));
+  const model=[...new Set(quote.items.map(i=>i.model))].join(' / ')||'待核实';
+  const resolution=[...new Set(quote.items.map(i=>i.resolution.toUpperCase()))].join(' / ');
+  blocks.push(md('**HappyWan**　·　模型 '+model+'　·　'+resolution+'　·　生成设置以提交回执为准'),
+    text('新增 '+quote.items.length+' 段补镜，整段原片保留。估价有效期至 '+clock(quote.expiresAt)+'；模型、价格或引用变化时须重新核对。'),
+    md('单集剩余 **'+(cfg.maxEpisodeCredits===null?'不限':fmt(cfg.maxEpisodeCredits*100-w.spentCreditsCents))+
+      '**　·　整批剩余 **'+(cfg.maxBatchCredits===null?'不限':fmt(cfg.maxBatchCredits*100-s.batchSpentCreditsCents))+'**'));
+  if(pages.some(p=>p.redacted))blocks.push(text('存在无法安全展示的内容，请在工作台核对后重新汇总。'));
+  if(feedback)blocks.push(...narrative('查看回执',feedback));
+  if(expired||!quote.ready||!valid){
+    blocks.push(md(expired?'**原清单已失效，请重新核对**':'**价格或素材未就绪，暂不能确认收费提交**'),
+      ...(quote.message?[text(scrub(quote.message,140))]:[]),
+      add('quotePickups','重新核对补镜清单',true,{}),add('defer','暂缓',false,{}));
+  }else if(!complete){
+    blocks.push(captionText('请翻看本次清单全部详情，再一次确认本集补镜。'));
+  }else{
+    blocks.push(add('confirmPickups','确认生成 '+quote.items.length+' 段补镜 · '+fmt(quote.costCents)+' 积分',true,{fingerprint:quote.fingerprint}),
+      columns([[add('quotePickups','重新核对清单',false,{})],[add('defer','暂缓',false,{})]]),
+      captionText('这条确认只授权本次清单，不授权未来新增补镜或重试。'));
+  }
+  blocks.push(captionText(footer));
+  return {blocks,assets:[],quotePage:{id:quote.quoteId,index:page}};
+}
+
+export const progressPageSize=6;
+function generatingCard(review:VideoReviewState,view:VideoView,feedback:string|undefined,key:string,footer:string,
+  add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object):object[]{
+  const ready=review.groups.filter(g=>g.state==='ready').length;
+  const failed=review.groups.filter(g=>g.state==='failed').length;
+  const active=review.groups.filter(g=>g.state==='submitted').length;
+  const blocks:object[]=[metrics([['已就绪',ready+' / '+review.groups.length+' 段'],['生成中',active+' 段'],
+    ['需处理',failed+' 段']],failed?'orange':'blue',[3,3,4]),line];
+  const pages=Math.ceil(review.groups.length/progressPageSize);
+  const page=Math.min(pages-1,Math.max(0,view.progressPage??0));
+  if(pages>1)blocks.push(captionText('进度明细　'+(page+1)+' / '+pages));
+  for(const group of review.groups.slice(page*progressPageSize,(page+1)*progressPageSize)){
+    const label=group.state==='ready'?'已就绪':group.state==='failed'?'失败':group.state==='submitted'?'生成中':'草稿';
+    blocks.push(md('**正片 '+group.taskNo+' · 镜 '+group.shotNos.join('、')+'**　·　**'+label+'**'),
+      captionText(shotRangeText(group.startSec*1000,group.endSec*1000)+'　·　'+scrub(group.instruction,120)));
+    if(group.error)blocks.push(text(scrub(group.error,140)));
+    if(group.state==='failed'){
+      if(group.needsCheck)blocks.push(add('refreshReview','重新核对素材',false,{groupId:group.groupId}));
+      if(group.needsRecovery)blocks.push(add('recoverPickup','核对云端并恢复',true,{groupId:group.groupId}));
+    }
+  }
+  const nav:object[][]=[];
+  if(page>0)nav.push([add('progressPage','上一页',false,{index:page-1})]);
+  if(page+1<pages)nav.push([add('progressPage','下一页',false,{index:page+1})]);
+  if(nav.length)blocks.push(columns(nav));
+  if(failed&&!active&&!review.groups.some(g=>g.needsCheck||g.needsRecovery))
+    blocks.push(add('quotePickups','重新核对失败项 · '+failed+' 段',true));
+  if(review.quote?.message)blocks.push(text(scrub(review.quote.message,140)));
+  if(feedback)blocks.push(...narrative('查看回执',feedback));
+  blocks.push(line,text('只提交已确认的补镜项；已就绪的补镜不会重复发起。'),
+    add('defer','暂缓本集',false,{}),captionText(footer));
+  return blocks;
+}
+
+function staleCard(review:VideoReviewState,feedback:string|undefined,key:string,footer:string,
+  add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object):object[]{
+  const blocks:object[]=[section('原片或分镜已变化'),text(review.message??'父片清单版本已变化，旧意见与报价失效。'),
+    text('旧意见与报价仅作历史参考，已提交订单先核对；不会把旧补镜挂到换版后的父片。'),
+    panel('**原决定 / 旧意见（只读）**',review.groups.length?review.groups.map(g=>text(groupLine(g))):[text('旧清单没有保存补镜意见。')]),
+    line,text('本集保持等待，不会自动继续剪辑或扣费。'),
+    add('refreshReview','重新读取本集正片',true,{}),add('defer','暂缓本集',false,{}),captionText(footer)];
+  return blocks;
+}
+
+function resultCard(s:AutopilotState,w:Row,review:VideoReviewState,view:VideoView,preview:VideoPreviewAdapter|undefined,
+  key:string,heading:string,footer:string,commands:Record<string,Command>,
+  add:(a:Action,l:string,primary?:boolean,extra?:Partial<Command>)=>object):{blocks:object[];assets:VideoPreviewSpec[]}{
+  const assets:VideoPreviewSpec[]=[];
+  const ready=review.groups.filter(g=>g.state==='ready');
+  const index=Math.min(Math.max(view.resultIndex??0,0),Math.max(0,ready.length-1));
+  const group=ready[index];
+  const clip=group?review.clips.find(c=>c.taskNo===group.taskNo):undefined;
+  const blocks:object[]=[metrics([['补镜就绪',ready.length+' 段'],['原片',review.clips.length+' 条'],
+    ['正在查看',view.resultSource==='original'?'原片':'补镜']],'green',[3,3,3]),line];
+  if(!group||!clip){blocks.push(text('补镜记录待核对。'));return {blocks,assets};}
+  blocks.push(md('**正片 '+group.taskNo+' · 镜 '+group.shotNos.join('、')+'**　　'+shotRangeText(group.startSec*1000,group.endSec*1000)));
+  if(view.resultSource==='original'){
+    blocks.push(...videoPreviewBlock(clip.preview,preview,'正在看：整段原片',{assets,commands},add));
+  }else if(group.videoPreview){
+    blocks.push(...videoPreviewBlock(group.videoPreview,preview,'正在看：本次补镜 '+group.shotNos.join('、'),{assets,commands},add));
+  }else{
+    blocks.push(text('补镜已生成，预览准备中…'));
+  }
+  blocks.push(captionText('补镜意见：'+scrub(group.instruction,200)));
+  const sourceButtons=[[add('resultSource','看整段原片',false,{source:'original',groupId:group.groupId})],
+    [add('resultSource','看补镜',false,{source:'pickup',groupId:group.groupId})]];
+  blocks.push(columns(sourceButtons));
+  if(ready.length>1){
+    const nav:object[][]=[];
+    if(index>0)nav.push([add('resultPage','上一段补镜',false,{index:index-1})]);
+    if(index+1<ready.length)nav.push([add('resultPage','下一段补镜',true,{index:index+1})]);
+    if(nav.length)blocks.push(columns(nav));
+  }
+  blocks.push(line,text('整段原片和局部补镜都将沿用现有流程带入剪映；最终用哪一版，由你在剪映里筛选。'),
+    captionText(review.tracksVerified?'已回读剪映草稿，原片主轨与补镜覆轨均已核实。':'剪映双轨待回读核实。'),
+    captionText(footer));
+  return {blocks,assets};
+}
+
+export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expanded:string[]=[],feedback:Record<string,string>={},galleries:Record<string,Gallery>={},videoRuntime?:VideoRuntime){
   const {state:s,previews}=snapshot;
   const out:Delivery[]=[];
   if(!s.config||!s.batchId||!s.startedAt)return out;
@@ -406,6 +819,39 @@ export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expande
     }
     const i=w.incident;
     if(!i||!isBlocked(w)||terminal)continue;
+    if(i.videoReview&&!i.held&&!i.budget){
+      const review=i.videoReview;
+      const key='issue-'+i.id,revision=i.id,view=normalizedVideoView(videoRuntime?.views?.[key]);
+      const preview=videoRuntime?.preview;
+      const {commands:videoCommands,add}=videoButtonSet(s,w,key,revision);
+      const subtitle=scrub(project,60)+' · '+episodeDisplayLabel(w.episodeKey,w.episodeNumber,w.seasonId)+' · 清单 '+reviewShortId(review.id);
+      if(review.phase==='quoted'&&review.quote&&view.mode!=='edit'){
+        const q=quoteCard(s,w,review,view,preview,footer,heading,key,revision,videoCommands,add,feedback[key]);
+        const quoteExpired=!review.quote.ready||Date.parse(review.quote.expiresAt)<=Date.now();
+        safeVideoDelivery(out,key,'第 '+pad(w.episodeNumber)+' 集 · '+(quoteExpired?'补镜清单已失效':'补镜清单待确认'),'orange',q.blocks,subtitle,
+          videoCommands,0,{videoAssets:q.assets,quotePage:q.quotePage});
+        continue;
+      }
+      if(review.phase==='generating'){
+        safeVideoDelivery(out,key,'第 '+pad(w.episodeNumber)+' 集 · 补镜生成中','blue',
+          generatingCard(review,view,feedback[key],key,footer,add),subtitle,videoCommands,0,{videoAssets:[]});
+        continue;
+      }
+      if(review.phase==='stale'){
+        safeVideoDelivery(out,key,'第 '+pad(w.episodeNumber)+' 集 · 原片已换版','red',
+          staleCard(review,feedback[key],key,footer,add),subtitle,videoCommands,0,{videoAssets:[]});
+        continue;
+      }
+      const cc=collectingCard(s,w,review,view,preview,footer,heading,key,revision,videoCommands,add,feedback[key]);
+      const editing=view.mode==='edit';
+      const title=editing?'正片 '+(review.clips[Math.min(view.index,review.clips.length-1)]?.taskNo??'01')+' · 哪些镜头要补拍？':
+        '第 '+pad(w.episodeNumber)+' 集 · 需要补镜吗？';
+      const assets=cc.assets.slice();
+      const next=review.clips[Math.min(view.index,review.clips.length-1)+1];
+      if(next)assets.push(next.preview);
+      safeVideoDelivery(out,key,title,editing?'orange':'blue',cc.blocks,subtitle,videoCommands,0,{videoAssets:assets,videoReview:cc.meta});
+      continue;
+    }
     if(i.review){
       out.push(galleryCard(s,w,heading,footer,galleries[i.id],feedback['issue-'+i.id]));
       continue;
@@ -491,6 +937,42 @@ export function render(snapshot:Snapshot,advice:Record<string,Advice>={},expande
     const caption=preview?(allowed.includes('approve')?'整集生成确认':'整集报价'):issueTitle(w,allowed);
     const tone=preview&&allowed.includes('approve')?'blue':preview||i.held||i.budget||i.kind==='image_gen'?'orange':'red';
     emit('issue-'+i.id,caption+' · 第 '+pad(w.episodeNumber)+' 集',tone,info,0,sorted,w,pick,{subtitle,requires});
+  }
+  for(const w of rows){
+    const p=w.episodePreview;
+    if(w.status!=='completed'||!p||p.status!=='ready'||!p.relPath||!p.version||!Number.isFinite(p.durationMs))continue;
+    const seconds=((p.durationMs??0)/1000).toFixed(1);
+    const spec=previewSpec(project,p.relPath,p.version,p.durationMs!,undefined,'episode');
+    const noteKey='episode-note-'+w.episodeKey+'-'+spec.id.slice(0,12);
+    const videoKey='episode-video-'+w.episodeKey+'-'+spec.id.slice(0,12);
+    const noteText=episodePreviewNoteText(project,w);
+    const blocks:object[]=[
+      text('本集 '+(p.clipCount??0)+' 条正片已按镜号顺序联排在同一个视频中。'),
+      videoComponent(spec),
+      captionText('整集联排预览 · '+seconds+' 秒 · 仅用于预览，不含剪映后期字幕、花字与配乐；源片段未改动，不生成新视频、不扣积分。'),
+    ];
+    const subtitle=scrub(project,60)+' · '+episodeDisplayLabel(w.episodeKey,w.episodeNumber,w.seasonId);
+    // 生产战报后先发一句提示，再紧接原生视频；requires 保证顺序，视频用最高优先级紧跟提示。
+    safeVideoDelivery(out,noteKey,'整集预览提示','green',[text(noteText)],subtitle,{},1,
+      {messageType:'text',text:noteText,...(ended?{requires:['finish']}:{})});
+    safeVideoDelivery(out,videoKey,'第 '+pad(w.episodeNumber)+' 集 · 整集联排预览','green',blocks,subtitle,{},0,
+      {videoAssets:[spec],messageType:'media',requires:[noteKey]});
+  }
+  for(const w of rows){
+    const review=w.videoReview;
+    if(!review||review.phase!=='resolved'||review.result!=='pickups_ready')continue;
+    if(!review.groups.some(g=>g.state==='ready'))continue;
+    const key='video-result-'+review.id;
+    const view=normalizedVideoView(videoRuntime?.views?.[key]);
+    const {commands:videoCommands,add}=videoButtonSet(s,w,key,review.id);
+    const cardResult=resultCard(s,w,review,view,videoRuntime?.preview,key,heading,footer,videoCommands,add);
+    const assets=cardResult.assets.slice();
+    const ready=review.groups.filter(g=>g.state==='ready');
+    const next=ready[Math.min(view.resultIndex??0,Math.max(0,ready.length-1))+1];
+    if(next?.videoPreview)assets.push(next.videoPreview);
+    const subtitle=scrub(project,60)+' · '+episodeDisplayLabel(w.episodeKey,w.episodeNumber,w.seasonId)+' · 清单 '+reviewShortId(review.id);
+    safeVideoDelivery(out,key,'第 '+pad(w.episodeNumber)+' 集 · '+ready.length+' 段补镜已就绪','green',
+      cardResult.blocks,subtitle,videoCommands,0,{videoAssets:assets});
   }
   return out;
 }

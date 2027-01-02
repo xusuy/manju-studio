@@ -39,6 +39,11 @@ import { cn, formatDurationMs, formatProgressDetail, pad2 } from '../utils/forma
 import { usePrefersReducedMotion } from '../utils/motion';
 import { episodeRoute } from '../utils/routes';
 
+function humanEpisodeLabel(value: string) {
+  const match = /S(\d+)E(\d+)/i.exec(value || '');
+  return match ? `第${match[1]}季 · 第${match[2]}集` : value;
+}
+
 interface MissionControlPanelProps {
   projectId: string;
   seasonId: string;
@@ -1285,10 +1290,10 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
       />
 
       {/* Unified Single-Row Command Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.045] to-white/[0.015] px-4 py-2 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-gradient-to-b from-white/[0.045] to-white/[0.015] px-4 py-2 sm:px-5">
         {/* Left: Title + Status + Precision Compute Lane Meters */}
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
             <span
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded-lg border',
@@ -1323,7 +1328,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
           <div className="hidden h-4 w-px bg-white/[0.12] xl:block" />
 
           {/* Precision Compute Lanes with Capacity Pips */}
-          <div className="hidden items-center gap-1.5 lg:flex">
+          <div className="hidden items-center gap-1 xl:flex">
             {SLOT_META.map((slot) => {
               const snap = snapshot?.slots?.[slot.key] ?? {
                 used: 0,
@@ -1335,7 +1340,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 <span
                   key={slot.key}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] tabular-nums transition',
+                    'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition',
                     busy
                       ? 'border-[#38BDF8]/50 bg-[#38BDF8]/[0.14] text-[#E0F2FE] shadow-[0_0_12px_-6px_rgba(56,189,248,0.8)]'
                       : 'border-white/[0.08] bg-black/40 text-zinc-300'
@@ -1364,14 +1369,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
           </div>
         </div>
 
-        {/* Right: Segmented Tabs + Scroll Lock + Primary Pipeline Action */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl border border-white/[0.1] bg-black/55 p-0.5">
+        {/* Right: Segmented Tabs + Primary Pipeline Action (fixed width across tabs to prevent row jump) */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="inline-flex shrink-0 rounded-xl border border-white/[0.1] bg-black/55 p-0.5">
             <button
               type="button"
               onClick={() => setTab('live')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 py-1 text-xs font-medium transition',
                 tab === 'live'
                   ? 'bg-gradient-to-b from-white/[0.16] to-white/[0.09] text-white ring-1 ring-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -1388,7 +1393,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               type="button"
               onClick={() => setTab('episodes')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 py-1 text-xs font-medium transition',
                 tab === 'episodes'
                   ? 'bg-gradient-to-b from-white/[0.16] to-white/[0.09] text-white ring-1 ring-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -1406,7 +1411,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               type="button"
               onClick={() => setTab('history')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1 text-xs font-medium transition',
+                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 py-1 text-xs font-medium transition',
                 tab === 'history'
                   ? 'bg-gradient-to-b from-white/[0.16] to-white/[0.09] text-white ring-1 ring-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.45)]'
                   : 'text-zinc-400 hover:text-zinc-100'
@@ -1417,29 +1422,13 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </button>
           </div>
 
-          {tab === 'live' && (
-            <button
-              type="button"
-              onClick={() => setScrollLocked((v) => !v)}
-              title={scrollLocked ? '已锁定视图（点击开启自动滚动）' : '自动滚动中（点击锁定视图）'}
-              className={cn(
-                'inline-flex h-8 w-8 items-center justify-center rounded-xl border transition',
-                scrollLocked
-                  ? 'border-[#E2B354]/50 bg-[#E2B354]/15 text-[#F6DFA2]'
-                  : 'border-white/[0.1] bg-black/40 text-zinc-300 hover:border-white/[0.24] hover:text-white'
-              )}
-            >
-              {scrollLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            </button>
-          )}
-
           {/* Primary Pipeline Action right in header */}
           {isRunning ? (
             <>
               <button
                 type="button"
                 onClick={onOpenConfig}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#38BDF8]/45 bg-[#38BDF8]/15 px-3 text-xs font-semibold text-[#E0F2FE] transition hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/25"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#38BDF8]/45 bg-[#38BDF8]/15 px-2.5 text-xs font-semibold text-[#E0F2FE] transition hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/25"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8] animate-pulse" />
                 自动流水线
@@ -1448,7 +1437,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handlePause()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-medium text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 text-xs font-medium text-amber-100 transition hover:bg-amber-500/25 disabled:opacity-50"
               >
                 <Pause className="h-3 w-3" />
                 暂停
@@ -1457,7 +1446,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleStop()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 text-xs font-medium text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-400/40 bg-rose-500/15 px-2.5 text-xs font-medium text-rose-100 transition hover:bg-rose-500/25 disabled:opacity-50"
               >
                 <Square className="h-3 w-3" />
                 停止
@@ -1468,7 +1457,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
               <button
                 type="button"
                 onClick={onOpenConfig}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-white/[0.14] bg-white/[0.05] px-3 text-xs font-medium text-zinc-100 transition hover:border-[#E2B354]/50 hover:text-white"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.14] bg-white/[0.05] px-2.5 text-xs font-medium text-zinc-100 transition hover:border-[#E2B354]/50 hover:text-white"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
                 自动流水线
@@ -1477,7 +1466,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleResume()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/65 bg-gradient-to-b from-[#E2B354]/30 to-[#E2B354]/15 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_20px_-8px_rgba(226,179,84,0.85)] transition hover:border-[#E2B354] hover:from-[#E2B354]/40 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E2B354]/65 bg-gradient-to-b from-[#E2B354]/30 to-[#E2B354]/15 px-3 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_20px_-8px_rgba(226,179,84,0.85)] transition hover:border-[#E2B354] hover:from-[#E2B354]/40 disabled:opacity-50"
               >
                 <Play className="h-3 w-3 fill-current" />
                 一键续跑
@@ -1486,7 +1475,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleStop()}
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 text-xs font-medium text-zinc-200 transition hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-100 disabled:opacity-50"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.04] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-100 disabled:opacity-50"
               >
                 停止
               </button>
@@ -1495,7 +1484,7 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             <button
               type="button"
               onClick={onOpenConfig}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2B354]/60 bg-gradient-to-b from-[#E2B354]/25 to-[#E2B354]/15 px-3.5 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_22px_-8px_rgba(226,179,84,0.8)] transition hover:border-[#E2B354]/90 hover:from-[#E2B354]/35 active:scale-[0.98]"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E2B354]/60 bg-gradient-to-b from-[#E2B354]/25 to-[#E2B354]/15 px-3 text-xs font-semibold text-[#FFF4D4] shadow-[0_0_22px_-8px_rgba(226,179,84,0.8)] transition hover:border-[#E2B354]/90 hover:from-[#E2B354]/35 active:scale-[0.98]"
             >
               <Play className="h-3 w-3 fill-current text-[#E2B354]" />
               自动流水线
@@ -1504,6 +1493,19 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
         </div>
       </div>
 
+      {snapshot?.feishu?.videoTrial&&snapshot.feishu.videoTrial.project===snapshot.projectId&&(()=>{
+        const v=snapshot.feishu.videoTrial;
+        return <section aria-live="polite" className="rounded-xl border border-sky-400/30 bg-sky-400/5 p-3 text-xs leading-6">
+          <div className="flex flex-wrap items-center gap-x-3">
+            <strong className="text-sky-300">飞书视频试审 · {v.code}</strong>
+            <strong>{humanEpisodeLabel(v.episode)} · 正片 {v.task}</strong>
+            <span>{{preparing:'预览准备中',sending:'发送中',waiting:'等待选镜',editing:'正在选镜',saved:'意见已保存',failed:'投递失败',updateFailed:'原卡待同步'}[v.state]}</span>
+            <span className="text-emerald-300">仅测试 · 0 积分 · 不生成视频</span>
+          </div>
+          <div>已选分镜　<strong>{v.selected.join('、')||'暂无'}</strong>　·　{new Date(v.at).toLocaleTimeString('zh-CN',{hour12:false})}</div>
+          {v.note&&<div className="whitespace-pre-wrap break-words">补镜意见　{v.note}</div>}
+        </section>;
+      })()}
       {snapshot?.feishu?.test?.drill&&<BlockDrill test={snapshot.feishu.test}/>}
       {snapshot?.feishu?.test?.text&&<TextDrill test={snapshot.feishu.test}/>}
       {/* Compact Single-Line Intervention Dock (1 episode inline; ≥2 episodes collapse into 1 slim summary bar + floating glass overlay so laptop screens never lose list height) */}
@@ -1517,7 +1519,14 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             {ep.apiImageConsent && <span className="text-sky-300">本集 API 补图已授权</span>}
             {ep.imageApproval && <span className="text-emerald-300">{ep.imageApproval.trial?'试审通过 · 本集图片不再整集复审':`${ep.imageApproval.count} 张图片已通过`}</span>}
             {ep.imageRepairs && <span className="text-sky-300">选图返修 {ep.imageRepairs.total-ep.imageRepairs.items.length} / {ep.imageRepairs.total}</span>}
-            {ep.incident && <span className="text-amber-300">{ep.incident.held?'已暂缓':ep.incident.review?'待飞书审批 · '+ep.incident.review.items.length+' 张':ep.incident.imagePlan?'本集 API 待授权 · '+ep.incident.imagePlan.count+' 张':ep.incident.budget?'待确认预算':'待决策'} · {ep.currentStageLabel}</span>}
+            {ep.videoReview && <span className="text-sky-300">
+              {ep.videoReview.phase==='collecting'?'待判断是否补镜 · 已标记 '+ep.videoReview.groups.reduce((n,g)=>n+g.shotNos.length,0)+' 镜':''}
+              {ep.videoReview.phase==='quoted'?'补镜清单待确认 · '+(ep.videoReview.quote?.items.length??0)+' 段 · '+(ep.videoReview.quote?.ready?((ep.videoReview.quote.costCents/100).toFixed(2)+' 积分'):'待重新估价'):''}
+              {ep.videoReview.phase==='generating'?(ep.videoReview.groups.some(g=>g.state==='failed')?'补镜待处理':'补镜生成中')+' · 已就绪 '+ep.videoReview.groups.filter(g=>g.state==='ready').length+' / '+ep.videoReview.groups.length+' 段':''}
+              {ep.videoReview.phase==='resolved'?(ep.videoReview.result==='no_pickup'?'本轮无需补镜':ep.videoReview.groups.filter(g=>g.state==='ready').length+' 段补镜已就绪 · '+(ep.videoReview.tracksVerified?'剪映双轨已核实':'剪映双轨待核实')):''}
+              {ep.videoReview.phase==='stale'?'原片或分镜已换版 · 待核对':''}
+            </span>}
+            {ep.incident && <span className="text-amber-300">{ep.incident.held?'已暂缓':ep.incident.videoReview?'飞书补镜处理':ep.incident.review?'待飞书审批 · '+ep.incident.review.items.length+' 张':ep.incident.imagePlan?'本集 API 待授权 · '+ep.incident.imagePlan.count+' 张':ep.incident.budget?'待确认预算':'待决策'} · {ep.currentStageLabel}</span>}
             {ep.decision && <span className="min-w-0 truncate text-zinc-400" title={ep.decision.label}>飞书 · {ep.decision.label} · {{working:'执行与复验中',resolved:'本次步骤已通过',blocked:'仍需处理'}[ep.decision.outcome]}</span>}
           </div>)}
       </div>}
@@ -2350,13 +2359,31 @@ export const MissionControlPanel: React.FC<MissionControlPanelProps> = ({
             </span>
           </span>
         </div>
-        <span className="hidden text-zinc-400 sm:inline">
-          {tab === 'live'
-            ? '悬停暂停自动滚动 · 点击任务直达工作台对应节点'
-            : tab === 'episodes'
-            ? '点击任意阶段节点直达对应工序 · 耗时已自动合并并发重叠'
-            : '支持按剧集、状态与报错关键词检索 · 点击直达节点复盘'}
-        </span>
+        <div className="flex items-center gap-2.5">
+          {tab === 'live' && (
+            <button
+              type="button"
+              onClick={() => setScrollLocked((v) => !v)}
+              title={scrollLocked ? '已锁定视图（点击开启自动滚动）' : '自动滚动中（点击锁定视图）'}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition',
+                scrollLocked
+                  ? 'border-[#E2B354]/50 bg-[#E2B354]/15 text-[#F6DFA2]'
+                  : 'border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:border-white/[0.24] hover:text-white'
+              )}
+            >
+              {scrollLocked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
+              <span>{scrollLocked ? '已锁定滚动' : '自动滚动中'}</span>
+            </button>
+          )}
+          <span className="hidden text-zinc-400 sm:inline">
+            {tab === 'live'
+              ? '悬停暂停自动滚动 · 点击任务直达工作台对应节点'
+              : tab === 'episodes'
+              ? '点击任意阶段节点直达对应工序 · 耗时已自动合并并发重叠'
+              : '支持按剧集、状态与报错关键词检索 · 点击直达节点复盘'}
+          </span>
+        </div>
       </div>
     </div>
   );

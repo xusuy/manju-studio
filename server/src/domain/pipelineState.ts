@@ -1,4 +1,4 @@
-import { MAX_QA_RETRIES, PIPELINE_STAGES, type EpisodeDetail, type FileReadPayload,
+import { MAX_QA_RETRIES, PIPELINE_STAGES, defaultScriptSpec, type EpisodeDetail, type FileReadPayload,
   type MediaAssetItem, type RhythmMode, type ScriptSpec, type StepNumber, type StepSummary } from '@manju/shared';
 import { readFile } from './files.js';
 import { saveState, type EpisodeState } from './runtimeStore.js';
@@ -29,8 +29,7 @@ export function qaConclusion(content:string) {
   if (verdicts?.length === 1) return verdicts[0];
 }
 
-export const defaultScriptSpec = (episodeNumber?:number):ScriptSpec =>
-  episodeNumber !== undefined && episodeNumber >= 4 ? 70 : 90;
+export { defaultScriptSpec };
 
 export function episodeScriptConfig(state:EpisodeState, episodeNumber?:number) {
   const spec = state.scriptSpec ?? defaultScriptSpec(episodeNumber);

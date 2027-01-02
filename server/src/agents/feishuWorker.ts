@@ -3,11 +3,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import type {ImageReviewItem} from '@manju/shared';
+import type {ImageReviewItem,VideoPreviewSpec} from '@manju/shared';
 import {discoverProjects} from '../domain/projectScanner.js';
 import {checkFormat,mediaTarget} from '../domain/mediaVersions.js';
 import {imageVersion} from '../domain/feishuImages.js';
-import {resolveSafeProjectPath} from '../security/pathGuard.js';
+import {videoVersion} from '../domain/videoReview.js';
+import {projectRoot,resolveSafeProjectPath} from '../security/pathGuard.js';
 import {digest} from '../domain/feishu.js';
 import {fileURLToPath} from 'node:url';
 import {DATA_ROOT} from '../config.js';
@@ -15,20 +16,82 @@ import {Outbox,type Config,type Callback,type Transport} from '../domain/feishuQ
 import type {Delivery} from '../domain/feishuCards.js';
 import type {Snapshot,Receipt} from '../domain/feishu.js';
 import {Advisor} from './feishuAdvisor.js';
+import {FeishuVideoTrial} from '../domain/feishuVideoTrial.js';
 import {FeishuTestCard} from '../domain/feishuTestCard.js';
+import {VideoPreviewStore} from '../domain/videoPreview.js';
 
 export class FeishuTransport implements Transport{
   private token='';
   private until=0;
   private authenticating?:Promise<void>;
   private cache=new Map<string,string>();
+  private videoKeys=new Map<string,{fileKey:string;coverKey:string}>();
   private revisions=new Map<string,string>();
   private uploading=new Map<string,Promise<string>>();
   private cacheFile?:string;
-  constructor(private cfg:Config,root?:string){
+  constructor(private cfg:Config,root?:string,private preview?:VideoPreviewStore){
     if(!root)return;
     this.cacheFile=path.join(root,digest([cfg.appId,cfg.tenant,cfg.owner]).slice(0,24),'image-keys.json');
     try{this.cache=new Map(JSON.parse(fs.readFileSync(this.cacheFile,'utf8')));}catch{/* cold cache */}
+    try{this.videoKeys=new Map(Object.entries(JSON.parse(fs.readFileSync(path.join(root,digest([cfg.appId,cfg.tenant,cfg.owner]).slice(0,24),'video-keys.json'),'utf8'))));}catch{/* cold cache */}
+  }
+  forgetPreview(id:string){
+    if(!this.videoKeys.delete(id))return;
+    if(!this.cacheFile)return;
+    try{
+      const file=path.join(path.dirname(this.cacheFile),'video-keys.json');
+      fs.writeFileSync(file+'.tmp',JSON.stringify(Object.fromEntries(this.videoKeys)),{mode:0o600});
+      fs.renameSync(file+'.tmp',file);
+    }catch{/* cache miss is safe to repeat */}
+  }
+  private async videoKey(spec:VideoPreviewSpec){
+    const cached=this.videoKeys.get(spec.id);
+    if(cached)return cached;
+    let mp4:string;
+    let cover:Buffer;
+    let durationMs:number;
+    let fileName='preview.'+spec.id.slice(0,8)+'.mp4';
+    if(spec.kind==='episode'){
+      // 整集联排由调度进程在项目目录生成并压到飞书视频上限内；
+      // 这里直接按当前版本校验并上传，不再经过单段预览缓存或再次转码。
+      if(!/\.mp4$/i.test(spec.relPath))throw Error('Episode preview path invalid');
+      let root:string;
+      try{root=projectRoot(spec.projectId);}catch{discoverProjects();root=projectRoot(spec.projectId);}
+      if(videoVersion(root,spec.relPath)!==spec.version)throw Error('Episode preview changed');
+      mp4=resolveSafeProjectPath(root,spec.relPath);
+      const coverPath=resolveSafeProjectPath(root,spec.relPath.replace(/\.mp4$/i,'.jpg'));
+      const stat=await fs.promises.stat(mp4);
+      if(stat.size<=0||stat.size>30*1024*1024)throw Error('Episode preview is not deliverable');
+      cover=await fs.promises.readFile(coverPath);
+      durationMs=spec.durationMs;
+      fileName=path.posix.basename(spec.relPath);
+    }else{
+      if(!this.preview)throw Error('Preview service unavailable');
+      const files=this.preview.localFiles(spec.id);
+      if(!files)throw Error('Video preview unavailable');
+      mp4=files.mp4;
+      cover=await fs.promises.readFile(files.cover);
+      durationMs=files.durationMs;
+    }
+    const form=new FormData();
+    form.set('file_type','mp4');
+    if(durationMs>0)form.set('duration',String(Math.round(durationMs)));
+    form.set('file_name',fileName);
+    form.set('file',new Blob([new Uint8Array(await fs.promises.readFile(mp4))],{type:'video/mp4'}),'preview.mp4');
+    const response=await this.request('im/v1/files',form);
+    const fileKey=response.data?.file_key;
+    if(typeof fileKey!=='string'||!fileKey)throw Error('Video upload failed');
+    const coverKey=await this.upload(cover,'jpg');
+    const entry={fileKey,coverKey};
+    this.videoKeys.set(spec.id,entry);
+    if(this.cacheFile){
+      try{
+        const file=path.join(path.dirname(this.cacheFile),'video-keys.json');
+        fs.writeFileSync(file+'.tmp',JSON.stringify(Object.fromEntries(this.videoKeys)),{mode:0o600});
+        fs.renameSync(file+'.tmp',file);
+      }catch{/* retry without cached key is safe */}
+    }
+    return entry;
   }
   private async upload(bytes:Buffer,ext:string){
     const form=new FormData();
@@ -82,7 +145,7 @@ export class FeishuTransport implements Transport{
   }
   private async request(url:string,body:object,method='POST',auth=true){
     const response=await fetch('https://open.feishu.cn/open-apis/'+url,{
-      method,redirect:'error',signal:AbortSignal.timeout(body instanceof FormData?20000:9000),body:body instanceof FormData?body:JSON.stringify(body),
+      method,redirect:'error',signal:AbortSignal.timeout(body instanceof FormData?90000:9000),body:body instanceof FormData?body:JSON.stringify(body),
       headers:{...(body instanceof FormData?{}:{'Content-Type':'application/json'}),...(auth?{Authorization:'Bearer '+this.token}:{})}
     });
     const result=await response.json() as any;
@@ -110,7 +173,45 @@ export class FeishuTransport implements Transport{
         if(result.some(r=>r.status==='rejected'))throw Error('Review image unavailable');
       }
     }
-    const content=JSON.stringify(d.body,(k,v)=>k==='img_key'&&keys.has(v)?keys.get(v):v);
+    const raw=JSON.stringify(d.body);
+    const videoKeys=new Map<string,{fileKey:string;coverKey:string}>();
+    if(d.videoAssets?.length){
+      const used=d.messageType==='media' ? d.videoAssets.slice(0,1)
+        : d.videoAssets.filter(spec=>raw.includes('preview-video:'+spec.id)||raw.includes('preview-cover:'+spec.id));
+      for(const spec of used){
+        if(spec.kind!=='episode'&&(!this.preview||this.preview.status(spec.id).state!=='ready'))throw Error('Video preview unavailable');
+        videoKeys.set(spec.id,await this.videoKey(spec));
+      }
+    }
+    if(d.messageType==='media'){
+      if(existing)return {message:existing};
+      const spec=d.videoAssets?.[0];
+      const asset=spec ? videoKeys.get(spec.id) : undefined;
+      if(!asset)throw Error('Media asset unavailable');
+      const content=JSON.stringify({file_key:asset.fileKey,image_key:asset.coverKey});
+      const result=await this.request('im/v1/messages?receive_id_type=open_id',
+        {receive_id:this.cfg.owner,msg_type:'media',content,uuid});
+      return {message:result.data.message_id,chat:result.data.chat_id};
+    }
+    if(d.messageType==='text'){
+      if(existing)return {message:existing};
+      const content=JSON.stringify({text:d.text??'整集的视频预览见下方！'});
+      const result=await this.request('im/v1/messages?receive_id_type=open_id',
+        {receive_id:this.cfg.owner,msg_type:'text',content,uuid});
+      return {message:result.data.message_id,chat:result.data.chat_id};
+    }
+    const content=JSON.stringify(d.body,(k,v)=>{
+      if(k==='img_key'&&keys.has(v))return keys.get(v);
+      if(k==='img_key'&&typeof v==='string'&&v.startsWith('preview-cover:')){
+        const key=videoKeys.get(v.slice('preview-cover:'.length));
+        if(key)return key.coverKey;
+      }
+      if(k==='file_key'&&typeof v==='string'&&v.startsWith('preview-video:')){
+        const key=videoKeys.get(v.slice('preview-video:'.length));
+        if(key)return key.fileKey;
+      }
+      return v;
+    });
     if(existing){
       await this.request('im/v1/messages/'+encodeURIComponent(existing),{content},'PATCH');
       return {message:existing};
@@ -133,17 +234,29 @@ function boot(cfg:Config){
   const root=path.join(DATA_ROOT,'feishu');
   const advisor=new Advisor(path.join(root,'diagnosis'));
   const send=(packet:object)=>{if(process.connected)process.send?.(packet);};
-  const transport=new FeishuTransport(cfg,root);
-  const q=new Outbox(cfg,root,transport,(id,command)=>send({kind:'command',id,command}),input=>advisor.run(input));
+  let q:Outbox;
+  const previews=new VideoPreviewStore(path.join(root,'video-previews',digest([cfg.appId,cfg.tenant,cfg.owner]).slice(0,24)),()=>q?.refresh());
+  const transport=new FeishuTransport(cfg,root,previews);
+  q=new Outbox(cfg,root,transport,(id,command)=>send({kind:'command',id,command}),input=>advisor.run(input),
+    {status:id=>previews.status(id),ensure:spec=>previews.ensure(spec),
+      reset:id=>{previews.reset(id);transport.forgetPreview(id);}});
   const textAgent=new Advisor(path.join(root,'text-drill'));
   const probe=new FeishuTestCard(cfg,root,transport,()=>health(),onWriting=>textAgent.repairSample(onWriting));
+  let trial:FeishuVideoTrial|undefined;
+  if(cfg.videoTrial){
+    try{
+      discoverProjects();
+      trial=new FeishuVideoTrial(cfg,root,transport,previews,()=>health(),cfg.videoTrial);
+    }catch{console.warn('未加载视频试审，保留生产连接');}
+  }
   let online=false;
   const health=()=>{
     const status=q.status();
     const {test,pending}=probe.status();
-    send({kind:'health',status:{...status,test,pending:status.pending+pending,state:!online?'connecting':status.lastError?'degraded':'online',updatedAt:new Date().toISOString()}});
+    send({kind:'health',status:{...status,test,videoTrial:trial?.status(),pending:status.pending+pending,state:!online?'connecting':status.lastError?'degraded':'online',updatedAt:new Date().toISOString()}});
   };
-  const dispatcher=dispatcherFor({receive:e=>String(e.action?.value?.id??'').startsWith('test:')?probe.receive(e):q.receive(e)});
+  const dispatcher=dispatcherFor({receive:e=>String(e.action?.value?.id??'').startsWith('vt:')?
+    trial?.receive(e)??{ok:false,message:'试审已结束'}:String(e.action?.value?.id??'').startsWith('test:')?probe.receive(e):q.receive(e)});
   const ready=()=>{online=true;health();void probe.start().catch(()=>{});};
   const ws=new Lark.WSClient({appId:cfg.appId,appSecret:cfg.secret,loggerLevel:Lark.LoggerLevel.error,
     onReady:ready,onReconnected:ready,onReconnecting:()=>{online=false;health();},onError:()=>process.exit(1)});
@@ -152,7 +265,7 @@ function boot(cfg:Config){
     if(m.kind==='snapshot')q.accept(m.snapshot);
     if(m.kind==='receipt')q.ack(m.id,m.result);
   });
-  setInterval(()=>{q.pump();if(online){void q.flush();void q.analyze();}},300);
+  setInterval(()=>{q.pump();q.prefetchVideos();if(online){void trial?.flush().catch(()=>{});void q.flush();void q.analyze();}},300);
   setInterval(()=>q.refresh(),30000);
   setInterval(health,5000);
   send({kind:'ready'});

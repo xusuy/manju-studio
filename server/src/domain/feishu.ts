@@ -1,8 +1,10 @@
 import type {AutopilotEpisodeState as Row, AutopilotState, AgentRunRecord} from '@manju/shared';
 import {createHash} from 'node:crypto';
 
-export type Action = 'pause'|'resume'|'refresh'|'details'|'defer'|'retry'|'repair'|'switch'|'recover'|'note'|'approve'|'requote'|'budget'|'confirmImage'|'restart'|'approveImages'|'repairImages'|'selectImage'|'imagePage'|'approveBeat'|'reviseBeat';
-export type Command = {project:string;batch:string;revision:string;episode?:string;action:Action;note?:string;selected?:number[];index?:number;view?:number};
+export type Action = 'pause'|'resume'|'refresh'|'details'|'defer'|'retry'|'repair'|'switch'|'recover'|'note'|'approve'|'requote'|'budget'|'confirmImage'|'restart'|'approveImages'|'repairImages'|'selectImage'|'imagePage'|'approveBeat'|'reviseBeat'
+  |'progressPage'|'quotePage'|'refreshReview'|'clipPage'|'resultPage'|'previewRange'|'toggleShot'|'beginShotEdit'|'cancelShotEdit'|'editGroup'|'saveShotNote'|'removeShotNote'|'noPickup'|'quotePickups'|'confirmPickups'|'recoverPickup'|'retryPreview'|'resultSource';
+export type Command = {project:string;batch:string;revision:string;episode?:string;action:Action;note?:string;selected?:number[];index?:number;view?:number;
+  quoteId?:string;fingerprint?:string;editRevision?:string;clipIndex?:number;shotNo?:string;shotNos?:string[];groupId?:string;source?:'pickup'|'original'};
 export type VideoPreview = {taskNo:string;prompt:string;assets:string[];duration:number;resolution:string;seed:number;cost:number;shots:string;voice:boolean};
 export type Preview = {items:VideoPreview[];cost:number;expires:string;deferred?:number};
 export type Snapshot = {state:AutopilotState;previews:Record<string,Preview>;running:number;completed:number;errors:number;videos:number};
@@ -44,6 +46,7 @@ export function choices(s:AutopilotState,w?:Row,preview?:Preview):Action[]{
   if(i.review)return ['approveImages','repairImages','selectImage','imagePage'];
   if(i.held)return ['retry'];
   if(i.budget)return ['budget','defer'];
+  if(i.videoReview)return ['progressPage','quotePage','refreshReview','clipPage','resultPage','previewRange','toggleShot','beginShotEdit','cancelShotEdit','editGroup','saveShotNote','removeShotNote','noPickup','quotePickups','confirmPickups','recoverPickup','retryPreview','resultSource','defer'];
   if(i.beat)return ['approveBeat','reviseBeat','defer'];
   if(i.kind==='image_gen')return i.imagePlan?['confirmImage','retry','defer']:['retry','defer'];
   if(i.kind==='video_gen'){
@@ -70,5 +73,9 @@ export const captions:Record<Action,string>={
   defer:'暂缓本集',retry:'复核并续跑本集',repair:'定向返修并复验',switch:'本步骤改用 WorkBuddy',recover:'核对云端并恢复',
   note:'按我的意见返修',approve:'确认本集清单',requote:'重新估价',budget:'按显示金额追加上限',confirmImage:'确认本集允许 API 生图',
   approveImages:'整集图片通过',repairImages:'退回选中图片',selectImage:'选择返修',imagePage:'翻页',
-  approveBeat:'通过节拍 · 开始写剧本',reviseBeat:'按我的意见修改节拍'
+  approveBeat:'通过节拍 · 开始写剧本',reviseBeat:'按我的意见修改节拍',
+  progressPage:'补镜进度翻页',quotePage:'翻看报价',refreshReview:'重新核对素材',clipPage:'翻看正片',resultPage:'查看补镜结果',previewRange:'预览所选镜号及前后衔接',toggleShot:'选择这一镜',beginShotEdit:'选择分镜补拍',resultSource:'切换查看素材',
+  cancelShotEdit:'放弃本次编辑',editGroup:'修改本组',saveShotNote:'保存意见',removeShotNote:'移出清单',
+  noPickup:'整集无需补镜',quotePickups:'汇总补镜方案',confirmPickups:'确认本次补镜清单',
+  recoverPickup:'核对云端并恢复',retryPreview:'重试预览'
 };

@@ -1,5 +1,7 @@
 import type { MediaAssetItem, StoryboardValidationReport, ValidationIssue } from '@manju/shared';
 
+import { boardBudget, referenceIndex } from '../domain/referenceBudget.js';
+
 const matchesAssetRef = (fileName: string, ref: string) =>
   fileName.startsWith(ref + '_') || new RegExp(`^S\\d+_${ref}_`, 'i').test(fileName);
 
@@ -8,6 +10,7 @@ const isTurnaroundSheet = (a: MediaAssetItem) =>
   a.category === 'character_sheet' || a.name.includes('三视图');
 
 export function validateStoryboard(content: string, assets: MediaAssetItem[], ledger: Record<string, unknown>): StoryboardValidationReport {
+  const sizes=referenceIndex(assets);
   const shots: StoryboardValidationReport['shots'] = [];
   const issues: ValidationIssue[] = [];
   const tierSummary = {S:0, A:0, B:0, other:0};
@@ -22,7 +25,10 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
     if (cells.length !== 9 || cells.some(c => !c) || durationSec <= 0 || /^(?:无|[-—]+)$/.test(actionPrompt))
       issues.push({rule:'FIELDS', severity:'error',lineNo:i+1,message:shotNo+' 九列字段或动作提示不完整'});
     const positiveRefs = refs.replace(
-      /(?:严禁|禁止|不得|勿|不要|不掏出|不出现|不挂载|不散挂|不携带|停用|禁用|冷却)[^+＋,，;；（）()|]{0,12}(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?/g,
+      /(?:严禁|禁止|不得|勿|不要|不掏出|不出现|不挂载|不散挂|不携带|不碰|不触碰|不持|不带|停用|禁用|冷却)[^+＋,，;；（）()|]{0,12}(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?/g,
+      ''
+    ).replace(
+      /(?:无|没有|空手无)\s*(?:场景|角色|客串|道具UI_|道具)\d+[A-Z]?/g,
       ''
     );
     const assetRefs = [...new Set(positiveRefs.match(assetCode))];
@@ -58,6 +64,8 @@ export function validateStoryboard(content: string, assets: MediaAssetItem[], le
       }
       return {ref, name:sheet?.name ?? file?.name, url:file?.url, registered, existsOnDisk};
     });
+    const budget=boardBudget(resolvedAssets.map(a=>a.name??''),sizes);
+    if (budget) issues.push({rule:'REFERENCE_BUDGET',severity:'warn',lineNo:i+1,message:shotNo+' '+budget});
     const level = tier[0];
     tierSummary[level === 'A' || level === 'B' || level === 'S' ? level : 'other']++;
     shots.push({shotNo,timeRange,durationSec,framing,assetRefs,resolvedAssets,actionPrompt,uiOverlay,audioCue,tier});

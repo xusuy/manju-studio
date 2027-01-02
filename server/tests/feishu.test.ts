@@ -8,6 +8,8 @@ import {billed,captions,choices,scrub,type Snapshot} from '../src/domain/feishu.
 import {takeConfig} from '../src/agents/feishuBridge.js';
 import {freeTextModel,modelId} from '../src/agents/feishuAdvisor.js';
 import {FeishuTransport,dispatcherFor} from '../src/agents/feishuWorker.js';
+import {registerProjects} from '../src/security/pathGuard.js';
+import {videoVersion} from '../src/domain/videoReview.js';
 const cfg={appId:'cli_demo',owner:'ou_owner',tenant:'org',secret:'fictional-test-value'};
 function snapshot():Snapshot{
   return {running:0,completed:3,errors:1,videos:1,previews:{},state:{projectId:'测试剧目',batchId:'abcd-1234',commandEnabled:true,
@@ -276,6 +278,8 @@ it('视频整集确认默认折叠原文，过期、未知占款不能重提',()
   expect(choices(s.state,w,preview)).toContain('approve');
   const card=render(s).find(d=>d.key==='issue-inc')!;
   expect(JSON.stringify(card)).toContain('确认生成本集 2 条 · 10.00 积分');
+  expect(card.images).toBeUndefined();
+  expect(card.body.body.elements.some((e:any)=>e.tag==='img')).toBe(false);
   const rows=card.body.body.elements.filter((p:any)=>p.tag==='column_set') as {columns:{elements:{content?:string;name?:string}[]}[]}[];
   expect(rows[0].columns.map(c=>c.elements.map(e=>e.content))).toEqual([
     ['视频数量','**2 条**'],['总时长','**8 秒**'],['预估总积分',"<font color='blue'>**10.00**</font>"]
@@ -530,4 +534,187 @@ it('仅 WorkBuddy 可选，密钥不进入后续子进程',()=>{
   const env={MANJU_FEISHU_APP_ID:cfg.appId,MANJU_FEISHU_APP_SECRET:cfg.secret,MANJU_FEISHU_TENANT_KEY:cfg.tenant,MANJU_FEISHU_OPEN_ID:cfg.owner};
   expect(takeConfig(env)).toEqual(cfg);expect(env).toEqual({});
   expect(scrub('api_key=test-secret')).not.toContain('test-secret');
+});
+it('视频卡片先上传 MP4 与封面，再把卡片占位键替换成飞书文件键，按钮不携带本地路径',async()=>{
+  const root=mkdtempSync(path.resolve('.data/feishu-video-upload-'));
+  const mp4=path.join(root,'preview.mp4');const jpg=path.join(root,'cover.jpg');
+  writeFileSync(mp4,Buffer.from('00000014667479706d703432','hex'));
+  writeFileSync(jpg,Buffer.from('ffd8ffe000104a464946','hex'));
+  const preview={status:()=>({state:'ready',durationMs:1200}),localFiles:()=>({mp4,cover:jpg,durationMs:1200})};
+  const fetch=vi.fn()
+    .mockResolvedValueOnce(Response.json({code:0,tenant_access_token:'mock',expire:3600}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{file_key:'file_from_feishu'}}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{image_key:'image_from_feishu'}}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{message_id:'om_video',chat_id:'oc_video'}}))
+    .mockResolvedValueOnce(Response.json({code:0}));
+  vi.stubGlobal('fetch',fetch);
+  const t=new FeishuTransport(cfg,root,preview as any);
+  const spec={id:'video-preview-1',projectId:'测试剧目',relPath:'正片.mp4',version:'v1',durationMs:1200,kind:'clip' as const};
+  const body:any={schema:'2.0',config:{update_multi:true,enable_forward:false},header:{template:'blue',title:{tag:'plain_text',content:'预览'}},
+    body:{elements:[{tag:'video',file_key:'preview-video:'+spec.id,cover:{img_key:'preview-cover:'+spec.id},enable_download:false,show_time:true}]}};
+  const result=await t.deliver({key:'video-card',body,commands:{},priority:0,videoAssets:[spec]},'uuid-video');
+  expect(result.message).toBe('om_video');
+  expect(fetch.mock.calls.some(c=>String(c[0]).endsWith('/im/v1/files'))).toBe(true);
+  expect(fetch.mock.calls.some(c=>String(c[0]).endsWith('/im/v1/images'))).toBe(true);
+  const content=JSON.parse(fetch.mock.calls.at(-1)![1].body).content;
+  expect(content).toContain('file_from_feishu');
+  expect(content).toContain('image_from_feishu');
+  expect(content).not.toContain('preview-video:');
+  expect(content).not.toContain('preview-cover:');
+  expect(content).not.toContain(mp4);
+  // 同一预览缓存复用文件键，不重复上传。
+  await t.deliver({key:'video-card',body,commands:{},priority:0,videoAssets:[spec]},'uuid-video-2','om_video');
+  expect(fetch.mock.calls.filter(c=>String(c[0]).endsWith('/im/v1/files'))).toHaveLength(1);
+});
+
+it('整集完成在战报后先发一句提示再紧接原生视频，无审批命令，未就绪不发送',()=>{
+  const snap=snapshot();
+  snap.state.status='completed';
+  const w=snap.state.episodes[0];
+  w.status='completed';w.ledgerDone=true;w.postEditDone=true;
+  w.episodePreview={status:'ready',sourceVersion:'source-v1',version:'output-v1',
+    relPath:'分季生产/第01季_测试/分集产出/第01集/整集预览/第01集_整集联排预览.mp4',
+    durationMs:69125,bytes:23000000,clipCount:5,updatedAt:new Date().toISOString()};
+  const cards=render(snap);
+  const preview=cards.filter(d=>d.key.startsWith('episode-video-'));
+  expect(preview).toHaveLength(1);
+  expect(preview[0].commands).toEqual({});
+  expect(preview[0].videoAssets).toHaveLength(1);
+  expect(preview[0].videoAssets![0].kind).toBe('episode');
+  expect(preview[0].messageType).toBe('media');
+  expect(preview[0].priority).toBe(0);
+  expect(preview[0].body.header.title.content).toBe('第 01 集 · 整集联排预览');
+  const body=JSON.stringify(preview[0].body);
+  expect(body).toContain('5 条正片已按镜号顺序联排在同一个视频中');
+  expect(body).not.toContain('approve');
+  expect(body).not.toContain('retry');
+  const note=cards.filter(d=>d.key.startsWith('episode-note-'));
+  expect(note).toHaveLength(1);
+  expect(note[0].messageType).toBe('text');
+  expect(note[0].text).toBe('测试剧目 第01季 · 第01集 的AI视频出片见下方！');
+  expect(note[0].requires).toEqual(['finish']);
+  expect(cards.find(d=>d.key==='finish')).toBeTruthy();
+  expect(preview[0].requires).toEqual([note[0].key]);
+
+  w.episodePreview={status:'failed',sourceVersion:'source-v1',error:'转码失败',updatedAt:new Date().toISOString()};
+  expect(render(snap).filter(d=>d.key.startsWith('episode-video-'))).toHaveLength(0);
+  expect(render(snap).filter(d=>d.key.startsWith('episode-note-'))).toHaveLength(0);
+});
+
+it('整集联排预览以原生 media 消息发送到本人单聊，复用已上传文件键',async()=>{
+  const dir=mkdtempSync(path.resolve('.data/feishu-episode-upload-'));
+  const projectId='整集上传测试剧';
+  const root=path.join(dir,'项目');
+  const rel='分季生产/第01季_测试/分集产出/第01集/整集预览/第01集_整集联排预览.mp4';
+  const mp4=path.join(root,rel);
+  mkdirSync(path.dirname(mp4),{recursive:true});
+  writeFileSync(mp4,Buffer.from('00000014667479706d703432','hex'));
+  writeFileSync(mp4.replace(/\.mp4$/,'.jpg'),Buffer.from('ffd8ffe000104a464946','hex'));
+  registerProjects([[projectId,root]]);
+  try{
+    const version=videoVersion(root,rel);
+    const spec={id:'episode-preview-upload-1',projectId,relPath:rel,version,durationMs:3210,kind:'episode' as const};
+    const body:any={schema:'2.0',config:{update_multi:true,enable_forward:false},
+      header:{template:'green',title:{tag:'plain_text',content:'整集联排预览'}},
+      body:{elements:[{tag:'video',file_key:'preview-video:'+spec.id,cover:{img_key:'preview-cover:'+spec.id},enable_download:false,show_time:true}]}};
+    const fetch=vi.fn()
+      .mockResolvedValueOnce(Response.json({code:0,tenant_access_token:'mock',expire:3600}))
+      .mockResolvedValueOnce(Response.json({code:0,data:{file_key:'file_from_episode'}}))
+      .mockResolvedValueOnce(Response.json({code:0,data:{image_key:'image_from_episode'}}))
+      .mockResolvedValueOnce(Response.json({code:0,data:{message_id:'om_episode',chat_id:'oc_episode'}}))
+      .mockResolvedValueOnce(Response.json({code:0}));
+    vi.stubGlobal('fetch',fetch);
+    const t=new FeishuTransport(cfg,dir);
+    const result=await t.deliver({key:'episode-video',body,commands:{},priority:2,videoAssets:[spec],messageType:'media'},'uuid-episode');
+    expect(result.message).toBe('om_episode');
+    expect(fetch.mock.calls.some(c=>String(c[0]).endsWith('/im/v1/files'))).toBe(true);
+    expect(fetch.mock.calls.some(c=>String(c[0]).endsWith('/im/v1/images'))).toBe(true);
+    const request=JSON.parse(fetch.mock.calls.at(-1)![1].body);
+    expect(request.receive_id).toBe(cfg.owner);
+    expect(request.msg_type).toBe('media');
+    const content=JSON.parse(request.content);
+    expect(content).toEqual({file_key:'file_from_episode',image_key:'image_from_episode'});
+    expect(request.content).not.toContain(mp4);
+    // 同一输出文件版本复用已上传文件键，且已有回执时不重发原生视频。
+    await t.deliver({key:'episode-video',body,commands:{},priority:2,videoAssets:[spec],messageType:'media'},'uuid-episode-2','om_episode');
+    expect(fetch.mock.calls.filter(c=>String(c[0]).endsWith('/im/v1/files'))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(c=>String(c[0]).endsWith('/im/v1/messages?receive_id_type=open_id'))).toHaveLength(1);
+  }finally{
+    registerProjects([]);
+  }
+});
+
+it('战报后按顺序发送提示文本和原生视频，两者均只发一次',async()=>{
+  const {q,s,deliver}=fixture(),w=s.state.episodes[0];
+  s.state.status='completed';
+  w.status='completed';w.ledgerDone=true;w.postEditDone=true;
+  w.episodePreview={status:'ready',sourceVersion:'sv',version:'ov',
+    relPath:'分季生产/第01季/分集产出/第01集/整集预览/第01集_整集联排预览.mp4',
+    durationMs:69125,bytes:23000000,clipCount:5,updatedAt:new Date().toISOString()};
+  const fetch=vi.fn()
+    .mockResolvedValueOnce(Response.json({code:0,tenant_access_token:'mock',expire:3600}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{file_key:'file_from_episode'}}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{image_key:'image_from_episode'}}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{message_id:'om_note',chat_id:'oc_mock'}}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{message_id:'om_video',chat_id:'oc_mock'}}));
+  vi.stubGlobal('fetch',fetch);
+  q.accept(s);
+  for(let i=0;i<12;i++)await q.flush();
+  const sends=deliver.mock.calls.map(([d])=>d);
+  const finishIdx=sends.findIndex(d=>d.key==='finish');
+  const noteIdx=sends.findIndex(d=>d.messageType==='text');
+  const videoIdx=sends.findIndex(d=>d.messageType==='media');
+  expect(finishIdx).toBeGreaterThanOrEqual(0);
+  expect(noteIdx).toBe(finishIdx+1);
+  expect(videoIdx).toBe(noteIdx+1);
+  expect(sends[noteIdx].text).toBe('测试剧目 第01季 · 第01集 的AI视频出片见下方！');
+  expect(sends[noteIdx].requires).toEqual(['finish']);
+  expect(sends[videoIdx].requires).toEqual([sends[noteIdx].key]);
+  expect(sends.filter(d=>d.messageType==='text')).toHaveLength(1);
+  expect(sends.filter(d=>d.messageType==='media')).toHaveLength(1);
+});
+
+it('提示文本以飞书 text 消息发送且已有回执不重发',async()=>{
+  const dir=mkdtempSync(path.resolve('.data/feishu-text-'));
+  const fetch=vi.fn()
+    .mockResolvedValueOnce(Response.json({code:0,tenant_access_token:'mock',expire:3600}))
+    .mockResolvedValueOnce(Response.json({code:0,data:{message_id:'om_note',chat_id:'oc_mock'}}));
+  vi.stubGlobal('fetch',fetch);
+  const t=new FeishuTransport(cfg,dir);
+  const body:any={schema:'2.0',config:{update_multi:true,enable_forward:false},
+    header:{template:'green',title:{tag:'plain_text',content:'整集预览提示'}},body:{elements:[]}};
+  const result=await t.deliver({key:'episode-note',body,commands:{},priority:1,
+    messageType:'text',text:'整集的视频预览见下方！'},'uuid-note');
+  expect(result.message).toBe('om_note');
+  const sent=JSON.parse(fetch.mock.calls.at(-1)![1].body);
+  expect(sent.receive_id).toBe(cfg.owner);
+  expect(sent.msg_type).toBe('text');
+  expect(sent.content).toBe('{"text":"整集的视频预览见下方！"}');
+  expect(await t.deliver({key:'episode-note',body,commands:{},priority:1,
+    messageType:'text',text:'整集的视频预览见下方！'},'uuid-note-2','om_note')).toEqual({message:'om_note'});
+  expect(fetch.mock.calls.filter(c=>String(c[0]).includes('/im/v1/messages?'))).toHaveLength(1);
+});
+
+it('旧版内嵌视频卡片自动置灰提示，并另发原生视频消息，不重复发送',async()=>{
+  const {q,s,deliver}=fixture(),w=s.state.episodes[0];
+  s.state.status='completed';
+  w.status='completed';w.ledgerDone=true;w.postEditDone=true;
+  w.episodePreview={status:'ready',sourceVersion:'sv',version:'ov',
+    relPath:'分季生产/第01季/分集产出/第01集/整集预览/第01集_整集联排预览.mp4',
+    durationMs:69125,bytes:23000000,clipCount:5,updatedAt:new Date().toISOString()};
+  const oldKey='episode-preview-S01E01-abcdef123456';
+  q.accept(s);
+  const b=(q as any).batches.get('abcd-1234');
+  b.sent[oldKey]={message:'om_old_card',chat:'oc_mock',hash:'old-hash',created:Date.now(),commands:{},closed:false};
+  (q as any).plan(b);
+  for(let i=0;i<5;i++)await q.flush();
+  const delivered=deliver.mock.calls.map(([d])=>d);
+  expect(delivered.map(d=>[d.key,d.messageType])).toContainEqual([expect.stringMatching(/^episode-video-/),'media']);
+  const retired=delivered.find(d=>d.key===oldKey);
+  expect(retired).toBeTruthy();
+  expect(retired!.body.header.template).toBe('grey');
+  expect(JSON.stringify(retired!.body)).toContain('无法点击播放');
+  expect(retired!.commands).toEqual({});
+  expect(Object.keys(b.sent).filter(k=>k.startsWith('episode-video-'))).toHaveLength(1);
+  expect(deliver.mock.calls.filter(([d])=>d.key.startsWith('episode-video-'))).toHaveLength(1);
 });

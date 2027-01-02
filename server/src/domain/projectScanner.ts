@@ -410,7 +410,7 @@ export function scanProject(projectId:string, active:AgentRunRecord[] = []) {
         detail.steps[5].status==='completed',
       ];
       const videoMetrics = summarizeEpisodeVideoMetrics(root, episodeDir, videoClips, pickups, postEdit);
-      season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,totalSteps:stageDone.length,
+      season.episodes.push({episodeId,episodeNumber,episodeKey,title,rhythmMode,scriptSpec,totalSteps:stageDone.length,
         completedSteps:stageDone.filter(Boolean).length,
         currentStep:detail.steps.slice(0,6).find(s=>s.status!=='completed')?.step ?? 6,stepStatuses:detail.steps.map(s=>s.status),
         hasVideoClip:!!videoClips.length,

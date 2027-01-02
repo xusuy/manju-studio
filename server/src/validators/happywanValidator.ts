@@ -1,4 +1,5 @@
 import type { HappyWanValidationReport, HappyWanGateItem, MediaAssetItem, ScriptExtractedLine, StoryboardShotItem } from '@manju/shared';
+import { referenceIndex, reviewReferences, type ReferenceCheck } from '../domain/referenceBudget.js';
 import { countChars } from './scriptValidator.js';
 
 export const normalizeShot = (shot:string) => '镜'+shot.replace(/^镜\s*/,'').replace(/^0+(?=\d)/,'').padStart(2,'0');
@@ -23,7 +24,9 @@ const names = ['规格零泄漏','时长与剔除','路线 A 防火墙','编号�
 const sections = ['概要','参考素材绑定','整体设定','分镜设计'];
 
 export function validateHappywan(content: string, assets: MediaAssetItem[], lines: ScriptExtractedLine[],
-  shots: StoryboardShotItem[], clips: MediaAssetItem[]): HappyWanValidationReport {
+  shots: StoryboardShotItem[], clips: MediaAssetItem[]): HappyWanValidationReport & {referenceChecks:ReferenceCheck[]} {
+  const sizes=referenceIndex(assets);
+  const referenceChecks:ReferenceCheck[]=[];
   const gates: HappyWanGateItem[] = names.map((name, i) => ({id:i+1,name:name+'校验',status:'pass',summary:'通过',details:[]}));
   const tasks: HappyWanValidationReport['tasks'] = [];
   const structureChecks: HappyWanValidationReport['structureChecks'] = [];
@@ -82,6 +85,16 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
       if (!durationSec) fail(2, 'SKIP 缺少时长');
       continue;
     }
+    if (!isVoiceSeed) {
+      const check=reviewReferences(tasks[tasks.length-1],setup,sizes);
+      referenceChecks.push(check);
+      const spatial=gates[5];
+      if(check.show) spatial.details.push(check.summary);
+      if(check.attention && spatial.status==='pass'){
+        spatial.status='warn';
+        spatial.summary='核对参考图必要性与上传体积';
+      }
+    }
     const missingSections = sections.filter(s => !prompt.includes('【'+s+'】'));
     structureChecks.push({taskNo,passed:!missingSections.length,missingSections});
     const prefix = '任务 '+taskNo+' ';
@@ -124,10 +137,36 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
     const props = referenced.flatMap(s => s.assetRefs).filter(r => /^道具\d/.test(r) &&
       !assets.some(a => a.name.startsWith(r+'_') && a.name.includes('绿幕')));
     const people = new Set(uploads.filter(a => /^(?:角色|客串)/.test(a.fileName)).map(a=>a.fileName.split('_')[1])).size;
-    if (props.some(r => !uploads.some(a => a.fileName.startsWith(r+'_'))) ||
-        (people > 1 && (!/左/.test(design) || !/右/.test(design) || (voices.length < people && !/闭口|沉默/.test(design)))) ||
-        (/账单|半屏/.test(prompt) && routeA && !/左[\s\S]*右[\s\S]*留白/.test(design)))
-      fail(6,prefix+'核对延续道具、左右站位、沉默或留白');
+    const uploadedRefs = new Set(uploads.filter(a=>a.kind==='image')
+      .map(a=>a.fileName.replace(/^S\d+_/,'').split('_')[0]));
+    const missingProps = [...new Set(props.filter(r=>!uploadedRefs.has(r)))];
+    // Only lock real, resolved cast on the storyboard. Never invent an image
+    // requirement for offscreen narration, sound effects or anonymous extras.
+    const cast = new Set(referenced.flatMap(s=>s.resolvedAssets??[])
+      .filter(a=>a.existsOnDisk && /^(?:角色|客串)\d+[A-Z]?$/.test(a.ref)).map(a=>a.ref));
+    const missingCast = [...cast].filter(ref=>!uploadedRefs.has(ref));
+    if (missingCast.length) {
+      const msg=prefix+'分镜出镜角色未绑定：'+missingCast.join('、')+'。请恢复角色图或先调整分镜取景';
+      const check=referenceChecks.at(-1);
+      // An old, already-reviewed episode must not lose its approval because
+      // a new advisory was introduced. Check all freshly compiled output in Runner.
+      if(check)check.castIssue=msg;
+      if(check?.reviewed) fail(6,msg);
+      else {
+        gates[5].details.push(msg);
+        if(gates[5].status==='pass'){
+          gates[5].status='warn';
+          gates[5].summary='核对出镜角色参考';
+        }
+      }
+    }
+    if (missingProps.length) fail(6,prefix+'被引用道具未上传：'+missingProps.join('、'));
+    if (people > 1 && (!/左/.test(design) || !/右/.test(design)))
+      fail(6,prefix+'多人任务需明确左右站位');
+    if (people > 1 && voices.length < people && !/闭口|沉默/.test(design))
+      fail(6,prefix+'未上传音色的角色需明确闭口或沉默');
+    if (/账单|半屏/.test(prompt) && routeA && !/左[\s\S]*右[\s\S]*留白/.test(design))
+      fail(6,prefix+'路线 A 账单／半屏需按左→右→留白顺序描述');
     let chars = 0;
     const isSystemBroadcastVoice = (fileName:string) => /天道系统广播|系统广播|玉质POS机|广播/.test(fileName);
     for (const quote of design.matchAll(/[：:]\s*[「“]([^」”]+)[」”]/g)) {
@@ -226,6 +265,6 @@ export function validateHappywan(content: string, assets: MediaAssetItem[], line
   }
   assetReadiness.status = assetReadiness.missingImages.length ? 'missing' : assetReadiness.missingVoices.length ? 'partial' : 'ready';
   return {passed:gates.every(g => g.status !== 'fail') && structureChecks.every(s => s.passed) && assetReadiness.status !== 'missing',
-    taskCount,skipCount:tasks.filter(t => t.isSkip).length,totalDurationSec:totalSec,tasks,gates,structureChecks,assetReadiness,
+    referenceChecks,taskCount,skipCount:tasks.filter(t => t.isSkip).length,totalDurationSec:totalSec,tasks,gates,structureChecks,assetReadiness,
     resolutionSummary:{res1080Sec,res720Sec,skipSec,totalSec,declared1080Sec,declared720Sec,hasSummaryMismatch}};
 }

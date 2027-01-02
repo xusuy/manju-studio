@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { outstandingReviews } from '../domain/referenceBudget.js';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { imageVersion } from '../domain/feishuImages.js';
@@ -742,6 +743,8 @@ export class Runner {
           if (automatic && step===5) {
             const wan=report as HappyWanValidationReport;
             requireInput(wan.taskCount>0 && !wan.gates.some(g=>g.status==='fail'),'视频提示词内容门禁未通过');
+            const reviews=outstandingReviews(wan);
+            requireInput(!reviews.length,reviews.slice(0,2).join('；')+'。检查画外陪衬，必要参考保留并在上传清单前写明参考复核。');
           }
 
           // Step 4 自动闭环：分镜拆解完成后，后端直接检测缺失资产图并自动调用视觉生图引擎补齐（无需人工点击、不受刷新切页影响）
@@ -910,6 +913,8 @@ export class Runner {
     happywanTaskNo?:string;
     targetAssetRef?:string;
     estimatedCreditsCents?:number;
+    source?:AgentRunRecord['source'];
+    batchId?:string;
     slotKey?:AutopilotSlotKey;
     initialLabel?:string;
     initialDetail?:string;
@@ -930,7 +935,8 @@ export class Runner {
       taskKind:input.taskKind,
       happywanTaskNo:input.happywanTaskNo,
       targetAssetRef:input.targetAssetRef,
-      source:'manual',
+      source:input.source??'manual',
+      batchId:input.batchId,
       engineLabel:input.engineLabel,
       nonSandboxedCli:false,
       estimatedCreditsCents:input.estimatedCreditsCents,
@@ -978,9 +984,10 @@ export class Runner {
         stream.emit({type:'progress',data:payload});
         this.notify({kind:'progress',record,progress:payload});
       },
-      finish:(status:'completed'|'failed'|'cancelled',errorMessage?:string)=>{
+      finish:(status:'completed'|'failed'|'cancelled',errorMessage?:string,receipt?:Pick<AgentRunRecord,'billedCents'|'remoteTerminalStatus'>)=>{
         if (closed) return;
         closed = true;
+        if(receipt)Object.assign(record,receipt);
         record.status = status;
         record.endedAt = new Date().toISOString();
         const durationMs = record.durationMs = Date.now() - Date.parse(startedAt);

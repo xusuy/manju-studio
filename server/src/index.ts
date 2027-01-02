@@ -90,6 +90,12 @@ export function createApp(options?:{autoRecoverHappywan?:boolean;bridge?:FeishuB
 
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const config=takeConfig(process.env);
+  const trial=process.argv.indexOf('--feishu-video-trial');
+  if(trial>=0){
+    const id=process.argv[trial+1]??'';
+    if(!config||!/^[a-f0-9]{32}$/.test(id)||process.argv.length!==4)throw Error('仅可单独启动已配置的视频试审');
+    config.videoTrial=id;
+  }
   const bridge=config?new FeishuBridge(config):undefined;
   const resume=process.argv.indexOf('--resume-feishu-test');
   const textDrill=process.argv.includes('--feishu-text-drill');
@@ -101,7 +107,7 @@ if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta
     !resumeTestCard(config,path.join(DATA_ROOT,'feishu'),process.argv[resume+1]??''))){
     throw Error('没有可恢复的同编号测试卡，未发消息');
   }
-  const app=createApp({autoRecoverHappywan:!testing,bridge});
+  const app=createApp({autoRecoverHappywan:!testing&&trial===-1,bridge});
   app.listen(SERVER_PORT,SERVER_HOST,()=>{
     if(testing&&config&&resume===-1){
       try{

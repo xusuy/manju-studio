@@ -194,6 +194,21 @@ it('脚本缺失、签名错误、重复号、SKIP 均不能触发估价',async(
   await estimate().expect(400);
   expect(spawn).not.toHaveBeenCalled();
 });
+it('压缩后精确字节数优先于客户端四舍五入的 MiB，沿用确认种子',async()=>{
+  write(script,'# HappyWan metaso.cn');
+  mockSpawn((proc,args)=>{
+    proc.stdout.write('[Studio PNG] before=69000000 after=67108865 changed=1 hits=0\n请求体:64.00 MiB\n');
+    proc.emit('close',1);
+  });
+  const result=(await estimate().expect(200)).body.data;
+  const args=vi.mocked(spawn).mock.calls[0][1] as string[];
+  expect(args.slice(-3)).toEqual(['--seed','17','--dry-run']);
+  expect(result.ready).toBe(false);
+  expect(result.payloadSizeMb).toBeGreaterThan(64);
+  expect(result.summary).toContain('自动无损压缩后仍超限');
+  expect(result.confirmToken).toBeUndefined();
+  expect(spawn).toHaveBeenCalledTimes(1);
+});
 it('缺素材、超出 64 MiB、占位密钥均不签发凭证',async()=>{
   python(undefined,64.1);
   expect((await estimate()).body.data.ready).toBe(false);

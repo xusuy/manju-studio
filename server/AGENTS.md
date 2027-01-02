@@ -4,7 +4,57 @@
 
 运行时 .versions/ 按完整文件名或任务号保存 manifest.json、版本文件和单次生成暂存，历史仅按版本接口清理。happywan-jobs/ 按 runId 留存作业记录和输出，取消不清理。posters/ 按哈希存放最近 200 个缓存。
 
+飞书视频试审仅由本地启动参数指定一次性编号。现有 .data/feishu 下 video-trial-<32位编号>.json 只放短期试审来源、版本与过期时间，身份隔离子目录同名记录保留回执与选择，仅按本人授权清理。禁止进入正式队列、生成和估价。
+
+HappyWan 上传副本缓存放在 DATA_ROOT/happywan-lossless/v1/，按原图 SHA-256 命名，只缓存已校验的无损 PNG。达到容量或数量上限就停止新增，临时文件使用独立随机后缀并原子发布。按用户授权清理。不得改写原图、剧目工具、提示词或审批依据。
+
+分镜第 5 栏只列真实入画且需要绑定的实体和后期标记。P0 主体、说话人、关键线索与交互道具必须保留，P1 按动作与连续性取舍，P2 固定陈设由已有场景母图承载，P3 无动作虚焦陪衬通过构图留在画外。跨任务锁形仍适用于实际可辨认的资产。正片每段通常 6–12 张，群戏 12–16 张，目标 50 MiB。超过 16 张或预估超过 56 MiB 须做必要性复核，不能只按数量删除素材。提交前仍按完整请求实测，超出 64 MiB 才尝试无损压缩，失败即阻止。
+
+server/.data/reference-review-<时间>/ 存放离线验收的分镜与提示词，用 SxxExx 区分分集，original 和 revised 区分原稿与核验稿，检查清单记文件哈希，不存密钥或媒体。仅按本人授权清理。
+
 ## 当前任务
+
+2027-01-02 15:22 已应用第 13、14 集修订稿，常驻重启 3817 加载参考图分级/预算新版并恢复两集流水线。原图无变化已对齐已审指纹免重复图审，两集均完成估价并投递飞书视频确认卡，等待本人确认。
+
+2027-01-02 14:47 参考图分级、预算与复核代码已构建。第 13、14 集离线修订稿通过校验。现行 3817 尚未加载本次改动，原稿与飞书阻塞保留，待本人授权回写剧目并恢复。
+
+2027-01-02 14:23 实施参考图分级和体积预算。前置到分镜与提示词编排，按素材实际大小核对每段。保留原图、音色、审批与 64 MiB 实际请求门禁，不切换 WebP。
+
+2027-01-02 13:42 已加载自动无损压缩并恢复《长生讨债人》原批次。第 12 集通过任务 05 估价，13:41:52 已投递 4 条视频确认卡，等待本人操作。第 13、14 集仍待原图审。未批准或提交视频。
+
+2027-01-02 12:58 HappyWan 自动无损压缩已构建并完成离线验收，待后端加载。未重启、未恢复批次、未发起估价或生成。第 12 集任务 05 可离线通过，真实视频仍需另行确认。
+
+2027-01-02 11:50 飞书返修意见被自动清标记跳过修复。`autopilot.ts` tick 对非暂停集补回 `directive.step` 对应的 pendingRetrySteps；`if(needsRetry(5)&&files[4].content.trim())` 自动清标条件排除 `directive.step===5`，确保本人卡片返修意见能触发 step5。新增两条 autopilot 回归（卡片返修指令不被跳过、遗留 directive 缺 pending 恢复后仍执行）。全量 11 文件 293 项、三端类型检查、完整构建通过；服务已重启加载新版；S01E12 的 11:27 返修指令已启动 run `0636d1b5-5125-4735-bc50-f38dd14e1acd`（11:40:40，仍在运行），S01E13 仍等 Google 账号资格验证。工作区未提交，HEAD cf31d6d。
+
+2027-01-02 08:05 账号轮换纠正：平台 `server` 层不选账号，只启动 `dsh --profile acp`；DSH `acp` profile 已安装 `dsh-connect-workbuddy@5.40.0`，账号池自动换号由该插件负责，本机 `.workbuddy-pool.cn.json` 有 5 个账号记录与 rotation 状态。此前“没有账号轮询”的说法只适用于平台源码，不适用于 DSH 插件层。未改代码、插件或账号池。
+
+2027-01-01 23:08 积分安全阀默认值按剧本规格联动。`shared/src/constants.ts` 新增 `CREDITS_LIMIT_BY_SPEC`（70→3000、90→4000、120→5000）、`creditsLimitForSpec`、`defaultScriptSpec`；`AutopilotManager.start()` 默认单集上限取起始集 `scriptSpec`，整批上限=单集上限×计划集数，显式 `null` 保持不限、显式数值保留；`EpisodeBrief` 增加 `scriptSpec`。11 文件 291 项、三端类型检查、完整构建通过；后端 10008、worker 30356、launcher 11136、Vite 42612；工作区未提交，HEAD cf31d6d。
+
+2027-01-01 22:50 整集预览提示语动态化。`feishuCards.ts` 新增 `episodePreviewNoteText(project,w)`，输出「<真实剧名> <第XX季 · 第XX集 / 第XX集> 的AI视频出片见下方！」，不暴露内部 episodeKey；S01E11 已按新文案紧接原生视频补发，10 文件 288 项、三端类型检查、完整构建通过；后端 19932、worker 11736、launcher 34040、Vite 42612；工作区未提交，HEAD cf31d6d。
+
+2027-01-01 22:41 战报后固定「提示文本 → 原生视频」顺序。`Delivery` 新增 `messageType:'text'` 与 `text`，`feishuWorker` 发 `msg_type:'text'`；`feishuCards` 在 `ended` 时发 `episode-note-`（`requires:['finish']`，priority 1）与 `episode-video-`（`requires:[noteKey]`，priority 0），保证「生产战报 → 整集的视频预览见下方！→ 原生视频」紧邻。S01E11 已按序补发 `om_x100b7c4fe3db7ca8b2f30ac0d6c4cf1` / `om_x100b7c4fe01ba0a0b1a2394e2486062`，10 文件 288 项、三端类型检查、完整构建通过；后端 35856、worker 40364、launcher 21360、Vite 42612；工作区未提交，HEAD cf31d6d。
+
+2027-01-01 22:30 卡片内嵌播放器实测不可用。iOS V8.1.15 上最小官方示例卡与 2 秒 Constrained Baseline/AAC-LC/faststart 全新上传探针卡均无法点击播放；已排除版本、卡片字段、编码、faststart、上传时长与 30 MB 限制。整集预览固定使用 `msg_type:'media'` 原生视频消息，不再改卡片组件；探针留在 `.data/card-player-probe/`（Git 忽略），未扣费。
+
+2027-01-01 21:15 整集预览改用飞书原生 `media` 消息。原卡片视频组件（JSON 2.0、file_key、duration、cover、enable_forward=false）在本人客户端无法点击播放；`Delivery` 新增 `messageType:'media'`，`feishuCards.ts` 对整集完成改为 `episode-video-` 媒体投递，`feishuWorker.ts` 在 `videoKey()` 后发送 `msg_type:'media'` 的 `{"file_key","image_key"}`，已有回执时直接返回不重发；`feishuQueue.ts` 自动把旧 `episode-preview-` 卡置灰并提示查看下一条原生视频。复用已上传文件键，未重传、未生成视频、未扣积分。真实 S01E11 于 21:15:31 投递 `om_x100b7c4e21e148a4b15d20145ef8518`，10 文件 286 项、三端类型检查、完整构建通过；后端 36856、worker 36984、launcher 13384、Vite 42612；工作区未提交，HEAD cf31d6d。
+
+2027-01-01 19:31 整集完成后自动联排预览。新增 `domain/episodePreview.ts`：按主正片任务首个镜号升序（排除定音/SKIP/补镜）串接当前正片，两遍编码输出到该集 `整集预览/<集>_整集联排预览.mp4/.jpg/.json`；目标 27 MB、硬上限 30 MB、时长复核、源片段未改写，复用前核对来源与输出版本。`AutopilotManager` 构造函数和每次 `tick` 后，在飞书 commandEnabled 且批次/账本/剪映都完成时异步生成，结果写入 episode `episodePreview`，失败脱敏记录并按 10s/30s 退避最多 3 次（运行中批次仍可随调度重试）。`feishuCards` 输出绿色「整集联排预览」视频卡，无审批命令；`FeishuTransport` 对 `kind:'episode'` 直接从项目目录校验并上传 MP4/JPG（≤30 MB），不走单段预览缓存，普通 `clip/range/pickup` 链路不变。真实 S01E11 已投递消息 `om_x100b7c4ca96100acb483d4c2faa32be`；本集累计 2744.82 积分（订单已提交并完成，回执未显示实扣差额）；10 文件 285 项、三端类型检查、完整构建通过；后端 31020、worker 21088、launcher 8444、Vite 42612，online/pending=0；工作区未提交，HEAD cf31d6d。
+
+2027-01-01 18:36 视频提示词门禁误判修复。`storyboardValidator.ts` 否定引用剔除补充“不碰|不触碰|不持|不带”以及“无/没有/空手无 + 道具引用”直连规则，修复任务 01 的 `道具01`/`道具04` 与任务 03 的 `道具11` 被错误当成必传道具导致门禁 6 恒失败；`happywanValidator.ts` 门禁 6 改为分别指出缺失道具、左右站位、沉默声明或留白条件。`autopilot.ts` 在 step5 派发前清理“当前校验已通过”的 pendingRetrySteps[5]。修复后的当前提示词全部通过（门禁8仅 warn）；因修复前后完整图片 revision 变化导致已批准的 5 张图审被删，已确认 5 张新图 mtime 11:21–11:44 未变后恢复原 imageApproval 指纹，不代点审批。批次恢复后先进入生片确认：5 条视频待确认、估算 2744.82 积分、未占款未提交，active=0，飞书待确认卡无图片；后端 16108、worker 47864、launcher 43196、Vite 42612，feishu online/pending=0。全量 9 文件 281 项、三端类型检查、完整构建通过。工作区未提交，HEAD cf31d6d。
+
+2027-01-01 12:40 图片审批只审本批次新生成图。`domain/feishuImages.ts` 新增 `imageReviewGenerated`，只收当前分镜引用且在本批次生成白名单里的图片；`autopilot.ts` 新增 `generatedImageFiles`（过滤 batchId、episodeKey、taskKind=image_gen、status=completed、source=autopilot 的 generatedAssets）与 `imageApprovalGate`；正常图审/批准/返修后的检查都走新门禁，修改 `reviewed(ep,w,s)` 仅在存在新生成项时要求完整 revision 已批准；整集审批 count 为新生成张数，完整图片 revision 仍防止审批后旧图被替换。视频确认卡不附图片（仅文本/提示词），新增断言。适配测试夹具为本批次生成记录，并补“旧素材不进图审”回归。全量 9 文件 281 项、三端类型检查、完整构建通过。真实 S01E11 重算后从 26 张缩为 5 张新生成（场景02D、道具24–27），新卡 4+1 两页，旧卡关闭；后端 38576、worker 45264、launcher 3828、Vite 42612，飞书 online/pending=0；批次 running、本集 paused_error 等待本人图审，未代点、0 视频订单/积分。工作区未提交，HEAD cf31d6d。
+
+2027-01-01 10:42 D68F64 试审清除。停止 `--feishu-video-trial d68...` 模式的后端/worker 后删除试审票据、身份目录下试审记录、该次试审使用的 3 个预览缓存目录条目（整片 `19e36...`、镜01/镜03区间 `1795...`/`69b...`）及对应 `video-keys.json`；共 10 个文件。使用 `Start-Feishu.ps1` 不带试审参数重启：后端 43108、worker 24740、launcher 47832、Vite 42612 保留；`/api/feishu/status` 为 online/pending=0 且无 videoTrial，任务大厅试审区消失；真实「长生讨债人」批次 completed、活动/排队 0，未改真实项目；飞书聊天旧消息未撤回；未生成/扣费。工作区未提交，HEAD cf31d6d。
+
+2026-12-31 23:00 视频审片分镜头改为“镜号 时间 短标题”。`shared/src/videoReview.ts` 新增 `shotTitleFromTier`（从分镜表 tier `S（...｜统一720P）` 括号内取最后一个 `·` 分段）；`VideoReviewShot.title` 新增并由 `mapTaskShots` 从 board.tier 填充。清单 revision 只纳入镜号/时段/计划标记，不因标题显示字段变化重复提问。`feishuCards.ts` 移除景别摘要，查看卡折叠头为 `**镜 01** 0.0–2.5 秒 标题`，选镜按钮为 `☐/☑ 镜 01 0.0–2.5 秒 标题`，选项下折叠头为 `**镜 01 视频提示词原文**`，全部单空格。真实 S01E10 任务01 标题正确，查看卡 7776 B。新增标题提取/折叠头/选项间隔断言；全量 9 文件 280 项、三端类型检查、完整构建通过。按原试审参数重启后后端 25000、worker 31188、launcher 39868、Vite 42612 保留，飞书 online/pending=0，试审 waiting/revision 14，原消息原地更新成功；未新建消息、未生成/扣费。工作区未提交，HEAD cf31d6d。
+
+2026-12-31 22:41 真实试审卡 D68F64 体验修正。`feishuCards.ts` 新增导出 `episodeDisplayLabel`，视频审片/试审卡副标题用“第01季 · 第10集”替代原始 `S01E10`；试审卡 `videoTrialDelivery` 同步改用。`shared/src/videoReview.ts` 新增 `promptDesignText`、`promptTimeSegments`、`promptForShot`，原样截取【分镜设计】时间段到下一节之前；`feishuCards.ts` 的 `shotPromptPanel` 在 A 卡本段分镜和 B 卡每个镜号选项下渲染默认折叠 `collapsible_panel`，原样全文用 plain_text，不用摘要替换；无显式秒段时退回整段设计并注明，缺提示词时明确提示。`feishuVideoTrial.ts` loader 保留提示词和素材；启动时对已有试审记录在版本、路径和镜号起止时间一致的前提下刷新展示元数据并保留 saved groups，使原消息可原地 PATCH。`MissionControlPanel.tsx` 的试审区同步显示可读季集。新增提示词时间段边界与卡片折叠/标签断言，全量 9 文件 279 项、三端类型检查、完整构建通过。真实 S01E10 任务 01 卡片 7816/8031 B，4 个面板默认折叠；已用 `Start-Feishu.ps1 -VideoTrial d68f...` 重启，后端 25152、worker 43736、launcher 3080、Vite 42612 保留，飞书 online pending=0；试审 waiting、原消息更新成功，未新建消息、未生成/扣费。工作区未提交，HEAD cf31d6d。
+
+2026-12-31 21:52 已按本人要求确认任务空闲并加载新版，使用项目启动器直接运行。3817 后端 29608，飞书 worker 13020，3818 前端 42612 保留。通过独立试审入口向本人单聊发送《长生讨债人》S01E10 正片 01 已有视频，14 秒，镜 01–04，编号 D68F64。单张真实投递回执和 3818 大厅接口同号 waiting 已核验。意见仅存试审记录，无生产指令、无估价、无扣费，原批次 completed，活动和排队均 0。试审至北京时间 2027-01-01 01:49，等本人点击验证客户端播放、选镜、保存和网页同步。三端类型检查、构建及 9 文件 278 项测试通过，Vite 包体积提示仍在。未提交。
+
+2026-12-31 21:39 飞书视频审批审核修复。卡片只判断是否补镜，按组分页展示完整提示词、引用、模型、种子、时长和积分。报价版本及指纹绑定确认，锁内预留，启动前异步核价并复核输入，失效重报。部分失败单独处理，恢复对账，暂缓可回审，预览冷启动自行发现项目，媒体和普通通知并行，取消空调度。补镜就绪及剪映主轨、覆轨分别核验。9 文件 277 项、三端类型检查、完整构建通过，Vite 提示主包超过 500 kB。20 段为模拟卡面分页，草稿为本地夹具。未重启服务、未真实发卡、未提交视频或扣费、未真机验剪映。当前工作区未提交，旧进程须另行加载新版。新增 domain/videoDelivery.ts 校验原片、成片与本机剪映草稿轨道。
+
+2026-12-31 20:50 视频审批核心实现。新增 `shared/src/videoReview.ts` 纯映射（明确秒段优先/计划时间标注/越界冲突拒绝）；`domain/videoReview.ts` 以父片版本与分镜摘要生成 revision，报价指纹随意见变化、预览/补镜/翻页不进入 revision；`domain/videoPreview.ts` 后台单路转码、封面、时长复核、30 MB 上限与缓存索引；`agents/feishuWorker.ts` 上传 MP4(`im/v1/files`)与封面并替换卡片 `file_key/img_key` 占位、文件键按内容缓存、预览 reset 与缓存按 owner 隔离。`AutopilotManager` 新增 `videoReviewEnabled` 门禁、`videoReviewCommand`、`maintainVideoReview`、槽位限流启动补镜、独立预留与重复确认拦截；补镜 runner 记录 `source/batchId` 并单独对账。`feishuCards.ts` 新增 11 类卡面状态及视频组件、本地页状态，`feishuQueue.ts` 新增本地翻页/选镜/重试预览与已展示进度、跨页选镜卡片更新、无补镜门槛、过期与旧卡拦截。任务大厅显示待判断/待确认/生成中/已就绪/双轨待核实。已有测试中新增 videoReview 5 项、videoPreview 1 项、Feishu 视频上传 1 项、autopilot 2 项。全量 9 文件 268 项、三端类型检查、完整构建通过。未真实外发/扣费；20:55 在无 running 后重启后端和 worker 加载新构建（后端 41012、worker 43112、launcher 36232、Vite 42612 未动），飞书 online pending=0，真实项目批次仍 completed/0 活动任务且未设新开关。工作区未提交，HEAD cf31d6d。
 
 2026-12-31 17:35 目标集数改为前后端一致硬门槛（纠正 17:00 的误放宽）。`server/src/domain/projectScaffolder.ts` `createEpisode` 在当前季新集号超过项目目标集数时抛 `TARGET_EPISODES_REACHED`，`force` 不绕过；`agents/autopilot.ts` `start` 拒绝 `startEpisodeId:'__next__'`、更后集或批次结束集号超过本季目标集数；`shared` `ErrorCode` 新增 `TARGET_EPISODES_REACHED`。`client/src/components/AutopilotConfigModal.tsx` 恢复 `targetEpisodes` 上限，目标结束集号加 `max` 且不能超目标，本季完结后明确提示不能继续新建。账本写回且目标未满时，连续批次仍可自动建下一集并在节拍表产出后停卡。测试覆盖目标已满时 `createEpisode(force=true)`、`start(__next__)`、超目标批次全部拒绝且不建目录；目标未满时 `__next__` 成功建第 02 集并停节拍卡。全量 7 文件 259 项、三端类型检查、完整构建通过。随后按本人要求删除测试剧目工作区、运行时项目目录及其飞书批次队列文件，重启后端/worker 清内存；现 `api/projects` 仅「长生讨债人」，飞书 online pending=0，无 running。本次不改真实剧目。已提交并推送 `main`：`42966dc`。
 
@@ -38,6 +88,14 @@
 2026-12-24 V6 待在允许创建子进程的 Windows 环境复验 npm run test -w @manju/server。测试工作区须隔离，真实剧目禁用。HappyWan、Codex、ffmpeg 真机调用及 V5 的 Neon High 未验证。
 
 ## 完成记录
+
+2027-01-02 15:22 核对空闲后停旧 3817（39508/39624/46236），保留 Vite 42612。回写第 13、14 集修订分镜与 HappyWan 提示词并核对 SHA-256，调用 `recordStep(ep,5)` 对齐第 5 步基线；验证 33/34 张原图与原批准版本完全一致后仅更新 `autopilot.json` 中两集 `imageApproval.revision`（保留原审批时间和 9/8 计数）。通过 `Start-Feishu.ps1` 常驻重启：后端 37900、worker 47800、启动器 13988，飞书 online/pending=0。恢复批次 `2149c3fd` 并重试 S01E13/S01E14，均跳过重复图审并通过估价：S01E13（92+02/03/05，46s，1713.96 积分，卡 `om_x100b7cbe14d7c0a0b2ad74e48d89635`）与 S01E14（92+01/02/05，49s，1833.30 积分，卡 `om_x100b7cbe149838a8b242e3b06d4c807`），原 64 MiB 报错卡已关闭；两集 0 占款、0 实扣、未提交视频。
+
+2027-01-02 14:47 平台分镜与视频提示词按 P0–P3 选择参考。referenceBudget.ts 用媒体元数据估算合并镜头、Base64 及缺失母带的预算，挂载提示和规则模板同步，分镜提醒与视频第 6 项显示超量、重复及仅绑定的素材。新自动编译超过 16 张或 56 MiB 必须写实际复核意见；旧稿保留提示。未删原图，没改审批规则，未启用 WebP。默认 npm test 全量 13 文件 306 项通过。 三端类型检查、构建、git diff --check 通过，Vite 有大包提醒。第 13、14 集 44 镜共 10 段正片保持镜号、时长、对白、音色与图片版本，模拟每份缺失母带 1 MiB 时最终 48.05–63.47 MiB。核验稿和原稿见 server/.data/reference-review-20270102-1430/。未重启、未覆盖真实剧目、未提交估价或视频。分镜改版会影响图审版本，需按原流程重新确认。
+
+2027-01-02 13:42 本人授权空闲后重启 3817、恢复原调度并仅重试第 12 集。等第 13 集返修与第 14 集补图自然结束，两次核对无运行、待执行、中断、占款及飞书积压。使用 Start-Feishu.ps1 启动构建版，3817 后端 39508，飞书 worker 39624，3818 前端 42612 未动。原批次 2149c3fd 已恢复 running，仅调用 S01E12 单集 retry。13:42 回读第 12 集 64 MiB 旧卡已关闭，新卡 13:41:52 已投递，等待本人确认 91 定音和 01、03、05，共 45 秒。02、04 待音色_玄机散人.wav。第 13、14 集原卡编号与版本一致，9 张和 8 张图审操作恢复可用。飞书 online，积压 0，批次占款与扣分均为 0。本次仅恢复与估价，不构成视频授权。
+
+2027-01-02 12:58 HappyWan 正片、流水线及局部补镜的 run 统一由 happywanCommand.ts 和 happywanUpload.py 组装。预检带同一 seed，实际 UTF-8 JSON 超过 64 MiB 才调用 losslessPng.mjs，按大图优先重新过滤 PNG 并无损编码，仅替换请求中的图片，保留原件及审批绑定。命中缓存仍验证像素和非 IDAT 字节，失败跳过，仍超限则阻止提交。单图 10 秒、每请求 30 秒压缩预算。离线验证《长生讨债人》S01E12 任务 05，19 图 2 音频中仅 @图片2 变化，68,467,181 → 65,409,381 字节，冷启动与缓存结果一致，23 份输入哈希一致，构建产物 dryRunOnly 返回 ready，无确认凭证。三端类型检查及构建通过，Vite 提示部分包超过 500 kB。默认 npm test 的两项 FFmpeg 预览超时，串行仍有一项超过 5 秒。仅本次 CLI 使用 --testTimeout=20000 后 12 文件 298 项全部通过，未改项目超时设置。
 
 2026-12-31 14:22 五张图试审。新增 4 项隔离测试，全量 6 文件 242 项通过；三端类型检查和 build 通过。启动器已加载新构建，真实投递 5 张图审卡（4+1），无代点和点击受理；保留原分镜及整集暂停。
 

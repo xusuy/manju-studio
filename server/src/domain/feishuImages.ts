@@ -48,6 +48,24 @@ export function imageReview(ep:Episode,board=boardOf(ep),trial?:string[]):ImageR
   if(trial)requireInput(items.length===trial.length,'试审图片与原分镜不匹配');
   return {items,revision:digest([ep.files[3].sha256,items.map(v=>v.version)])};
 }
+/**
+ * 只列出本批次新生成且被当前分镜引用的图片，供整集图审展示。
+ * 旧批次已有素材不进入审批；对未引用/已移除文件的旧生成记录直接忽略，不阻塞流水线。
+ */
+export function imageReviewGenerated(ep:Episode,board=boardOf(ep),files:string[]):ImageReview{
+  const allowed=new Set(files);
+  const items:ImageReviewItem[]=[];
+  for(const ref of refsOf(board).sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b,'zh-CN',{numeric:true}))){
+    const rows=matches(ep,ref);
+    const assets=ref.startsWith('角色')?[rows.find(isFront),rows.find(isSheet)]:[rows[0]];
+    for(const a of assets){
+      if(!a||!allowed.has(a.relPath)||items.some(v=>v.rel===a.relPath))continue;
+      const label=ref.startsWith('角色')?ref+' · '+(isSheet(a)?'三视图':'正面定妆'):ref+' · '+a.name.replace(/^S\d+_/,'').slice(ref.length+1).replace(/\.[^.]+$/,'');
+      items.push({ref,rel:a.relPath,label,version:imageVersion(ep.root,a.relPath),source:'已有'});
+    }
+  }
+  return {items,revision:digest([ep.files[3].sha256,items.map(v=>v.version)])};
+}
 function rank(ref:string){return ref.startsWith('角色')?0:ref.startsWith('客串')?1:ref.startsWith('场景')?2:3;}
 export function markImageSources(review:ImageReview,runs:Iterable<AgentRunRecord>,batch:string,episode:string){
   const byFile=new Map<string,AgentRunRecord>();

@@ -45,6 +45,7 @@ import type {
   ProjectDetail,
   SeasonSummary,
 } from '@manju/shared';
+import { creditsLimitForSpec, defaultScriptSpec } from '@manju/shared';
 import { api } from '../api/client';
 import { useToast } from './Toast';
 import { cn, pad2 } from '../utils/format';
@@ -250,11 +251,14 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
   const [targetEpisodeInput, setTargetEpisodeInput] = useState<string>('');
   const [resolutionPolicy, setResolutionPolicy] =
     useState<AutopilotResolutionPolicy>('from_prompt');
-  const [maxEpisodeCredits, setMaxEpisodeCredits] = useState<string>('3500');
+  const [maxEpisodeCredits, setMaxEpisodeCredits] = useState<string>('4000');
   const [unlimitedEpisodeCredits, setUnlimitedEpisodeCredits] = useState<boolean>(false);
+  const [episodeLimitTouched, setEpisodeLimitTouched] = useState<boolean>(false);
   const [maxBatchCredits, setMaxBatchCredits] = useState<string>('12000');
   const [unlimitedBatchCredits, setUnlimitedBatchCredits] = useState<boolean>(false);
+  const [batchLimitTouched, setBatchLimitTouched] = useState<boolean>(false);
   const [postEditMode, setPostEditMode] = useState<'full' | 'rough_only'>('full');
+  const [videoReviewEnabled, setVideoReviewEnabled] = useState(false);
   const [concurrency, setConcurrency] = useState<AutopilotConcurrencyConfig>(DEFAULT_CONCURRENCY);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -310,6 +314,8 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     setSubmitting(false);
     setStartPickerOpen(false);
     setExpandedBatchId(null);
+    setEpisodeLimitTouched(false);
+    setBatchLimitTouched(false);
     void refreshData(false);
   }, [
     open,
@@ -348,6 +354,30 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
   );
 
   const activeAutopilot = liveSnapshot?.autopilot ?? snapshot?.autopilot ?? null;
+  const startEpNum = isAutoNextSelected
+    ? nextEpisodeNumber
+    : selectedStartEp?.episodeNumber ?? 1;
+  const parsedPreviewTarget =
+    mode === 'until_episode'
+      ? Math.max(startEpNum, Number(targetEpisodeInput.trim()) || startEpNum)
+      : startEpNum;
+  const plannedEpisodeCount = Math.max(1, parsedPreviewTarget - startEpNum + 1);
+  const startSpec = isAutoNextSelected
+    ? defaultScriptSpec(nextEpisodeNumber)
+    : selectedStartEp?.scriptSpec ?? defaultScriptSpec(startEpNum);
+  const defaultEpisodeLimit = creditsLimitForSpec(startSpec);
+  const defaultBatchLimit = defaultEpisodeLimit * plannedEpisodeCount;
+
+  // 安全阀默认按剧本规格联动：单集按 90 秒 4000 / 65-70 秒 3000 / 120 秒 5000，
+  // 整批总上限 = 单集上限 × 计划集数；本人手动改过或复用历史配置后不再覆盖。
+  useEffect(() => {
+    if (!open || !season) return;
+    if (!episodeLimitTouched && !unlimitedEpisodeCredits)
+      setMaxEpisodeCredits(String(defaultEpisodeLimit));
+    if (!batchLimitTouched && !unlimitedBatchCredits)
+      setMaxBatchCredits(String(defaultBatchLimit));
+  }, [open, season, defaultEpisodeLimit, defaultBatchLimit,
+    episodeLimitTouched, batchLimitTouched, unlimitedEpisodeCredits, unlimitedBatchCredits]);
   const isPipelineBusy =
     activeAutopilot?.status === 'running' || activeAutopilot?.status === 'paused';
   const hasCurrentBatch = Boolean(activeAutopilot?.batchId);
@@ -392,14 +422,6 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
 
   const activeCapabilities = liveSnapshot?.capabilities ?? capabilities;
   const capsReady = activeCapabilities ? activeCapabilities.ready : true;
-  const startEpNum = isAutoNextSelected
-    ? nextEpisodeNumber
-    : selectedStartEp?.episodeNumber ?? 1;
-  const parsedPreviewTarget =
-    mode === 'until_episode'
-      ? Math.max(startEpNum, Number(targetEpisodeInput.trim()) || startEpNum)
-      : startEpNum;
-  const plannedEpisodeCount = Math.max(1, parsedPreviewTarget - startEpNum + 1);
   const estPerEpisodeCredits =
     resolutionPolicy === '480p' ? 1450 : 2800;
   const estTotalCredits = plannedEpisodeCount * estPerEpisodeCredits;
@@ -415,6 +437,9 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
     setMode(cfg.mode);
     setResolutionPolicy(cfg.videoResolutionPolicy);
     setPostEditMode(cfg.postEditMode);
+    setVideoReviewEnabled(Boolean(cfg.videoReviewEnabled));
+    setEpisodeLimitTouched(true);
+    setBatchLimitTouched(true);
     if (cfg.maxEpisodeCredits === null) {
       setUnlimitedEpisodeCredits(true);
     } else {
@@ -590,6 +615,7 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
         maxEpisodeCredits: epLimit,
         maxBatchCredits: batchLimit,
         postEditMode,
+        videoReviewEnabled,
         concurrency,
       });
       pushToast({
@@ -1144,6 +1170,22 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                           })}
                         </div>
                       </div>
+                      <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#080A10] px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={videoReviewEnabled}
+                          onChange={(e) => setVideoReviewEnabled(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-[#38BDF8]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-zinc-200">
+                            正片齐备后先在飞书判断是否需要补镜
+                          </span>
+                          <span className="mt-0.5 block text-[10px] leading-relaxed text-zinc-400">
+                            默认关闭。开启后每集只做一次“要不要补镜”的判断，意见保存与生成清单确认分开；整段原片和补镜都保留给剪映人工筛选，不会自动放行剪辑或替代原生成前确认。
+                          </span>
+                        </span>
+                      </label>
                     </div>
                   </section>
 
@@ -1261,6 +1303,11 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                       </span>
                       <span className="text-[10px] text-zinc-500">超额自动暂停，不扣超支费</span>
                     </div>
+                    <div className="mb-3 rounded-lg border border-[#E2B354]/20 bg-[#E2B354]/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-[#F6DFA2]">
+                      默认按本集剧本规格：90 秒 4000 / 65-70 秒 3000 / 120 秒 5000 积分·单集；当前起始集
+                      {startSpec === 70 ? ' 65-70 秒' : ` ${startSpec} 秒`}默认 {defaultEpisodeLimit} 积分/集，
+                      整批 {plannedEpisodeCount} 集默认 {defaultBatchLimit} 积分。手动修改或复用历史配置后不再自动覆盖。
+                    </div>
                     <div className="space-y-3">
                       <div>
                         <div className="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
@@ -1284,7 +1331,15 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                           step="any"
                           disabled={unlimitedEpisodeCredits}
                           value={maxEpisodeCredits}
-                          onChange={(e) => setMaxEpisodeCredits(e.target.value)}
+                          onChange={(e) => {
+                            setEpisodeLimitTouched(true);
+                            setMaxEpisodeCredits(e.target.value);
+                            if (!batchLimitTouched && !unlimitedBatchCredits) {
+                              const v = Number(e.target.value.trim());
+                              if (Number.isFinite(v) && v > 0)
+                                setMaxBatchCredits(String(Math.round(v * plannedEpisodeCount * 100) / 100));
+                            }
+                          }}
                           className="w-full rounded-xl border border-white/[0.12] bg-[#07090F] px-3 py-2 font-mono text-sm text-zinc-100 outline-none transition focus:border-[#E2B354]/70 disabled:opacity-40"
                         />
                       </div>
@@ -1311,7 +1366,10 @@ export const AutopilotConfigModal: React.FC<AutopilotConfigModalProps> = ({
                           step="any"
                           disabled={unlimitedBatchCredits}
                           value={maxBatchCredits}
-                          onChange={(e) => setMaxBatchCredits(e.target.value)}
+                          onChange={(e) => {
+                            setBatchLimitTouched(true);
+                            setMaxBatchCredits(e.target.value);
+                          }}
                           className="w-full rounded-xl border border-white/[0.12] bg-[#07090F] px-3 py-2 font-mono text-sm text-zinc-100 outline-none transition focus:border-[#E2B354]/70 disabled:opacity-40"
                         />
                       </div>

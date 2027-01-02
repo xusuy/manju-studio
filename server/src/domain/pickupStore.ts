@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes, randomInt } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
+import { billed } from './feishu.js';
+import { happywanCommand } from '../agents/happywanCommand.js';
+import { collectProjectAssets } from '../agents/happywanRunner.js';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import {promisify} from 'node:util';
+import {execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type {
   HappyWanEstimateResult,
@@ -102,26 +106,23 @@ export function listPickups(projectId: string, root: string, episodeDir: string)
     .sort((a, b) => a.taskNo.localeCompare(b.taskNo) || a.startSec - b.startSec || b.createdAt.localeCompare(a.createdAt));
 }
 
-function extractFrameToPng(videoAbs: string, sec: number, outPngAbs: string): boolean {
-  fs.mkdirSync(path.dirname(outPngAbs), { recursive: true });
-  const safeSec = Math.max(0, Number.isFinite(sec) ? sec : 0);
-  const res = spawnSync(
-    'ffmpeg',
-    ['-y', '-ss', safeSec.toFixed(3), '-i', videoAbs, '-frames:v', '1', '-q:v', '2', outPngAbs],
-    { windowsHide: true, timeout: 15000, stdio: 'ignore' }
-  );
-  return res.status === 0 && fs.existsSync(outPngAbs);
+async function extractFrameToPng(videoAbs:string,sec:number,out:string){
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  const safeSec=Math.max(0,Number.isFinite(sec)?sec:0);
+  try{
+    await promisify(execFile)('ffmpeg',['-nostdin','-loglevel','error','-y','-ss',safeSec.toFixed(3),
+      '-i',videoAbs,'-frames:v','1','-q:v','2',out],{windowsHide:true,timeout:15000});
+    return fs.existsSync(out);
+  }catch{return false;}
 }
 
-function probeDurationSec(videoAbs: string): number | undefined {
-  const res = spawnSync(
-    'ffprobe',
-    ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', videoAbs],
-    { windowsHide: true, timeout: 10000, encoding: 'utf8' }
-  );
-  if (res.status !== 0) return undefined;
-  const val = Number.parseFloat((res.stdout || '').trim());
-  return Number.isFinite(val) && val > 0 ? Math.round(val * 1000) / 1000 : undefined;
+async function probeDurationSec(videoAbs:string){
+  try{
+    const {stdout}=await promisify(execFile)('ffprobe',['-v','error','-show_entries','format=duration',
+      '-of','default=noprint_wrappers=1:nokey=1',videoAbs],{windowsHide:true,timeout:10000,encoding:'utf8'});
+    const val=Number.parseFloat(stdout.trim());
+    return Number.isFinite(val)&&val>0?Math.round(val*1000)/1000:undefined;
+  }catch{return undefined;}
 }
 
 function parseAssetsFromPrompt(promptMarkdown: string): PickupAssetBinding[] {
@@ -455,8 +456,8 @@ export async function createPickupDraft(
   const afterFileName = `${pickupId}_after.png`;
   const prevRel = `${pickupDirRel}/${prevFileName}`;
   const afterRel = `${pickupDirRel}/${afterFileName}`;
-  const prevOk = extractFrameToPng(parentAbs, Math.max(0, startSec - 0.08), resolveSafeProjectPath(ep.root, prevRel, { forWrite: true }));
-  const afterOk = extractFrameToPng(parentAbs, endSec + 0.08, resolveSafeProjectPath(ep.root, afterRel, { forWrite: true }));
+  const prevOk = await extractFrameToPng(parentAbs, Math.max(0, startSec - 0.08), resolveSafeProjectPath(ep.root, prevRel, { forWrite: true }));
+  const afterOk = await extractFrameToPng(parentAbs, endSec + 0.08, resolveSafeProjectPath(ep.root, afterRel, { forWrite: true }));
 
   const { promptMarkdown, assets, parentAssetCount } = buildSlimPromptMarkdown({
     ep,
@@ -528,13 +529,14 @@ export async function updatePickupItem(
   }
 ): Promise<VideoPickupItem> {
   checkSegment(pickupId);
-  return withProjectLock(ep.detail.projectId, () => {
+  return withProjectLock(ep.detail.projectId, async () => {
     const items = readPickupsRaw(ep.root, ep.episodeDir);
     const idx = items.findIndex((x) => x.pickupId === pickupId);
     const cur = found(items[idx], '补镜记录不存在');
     const pickupDirRel = `${pickupsRootRel(ep.episodeDir)}/${pickupId}`;
     const promptRel = `${pickupDirRel}/pickup_prompt.md`;
 
+    requireInput(!activePickupProcs.has(pickupId),'生成时不能修改补镜草稿');
     const next: VideoPickupItem = { ...cur };
     if (patch.shotNos !== undefined || patch.shotNo !== undefined) {
       const normShots = normalizeShotList(patch.shotNo, patch.shotNos);
@@ -562,10 +564,10 @@ export async function updatePickupItem(
         const parentAbs = resolveSafeProjectPath(ep.root, parentClip.relPath);
         const prevRel = `${pickupDirRel}/${pickupId}_prev.png`;
         const afterRel = `${pickupDirRel}/${pickupId}_after.png`;
-        if (extractFrameToPng(parentAbs, Math.max(0, next.startSec - 0.08), resolveSafeProjectPath(ep.root, prevRel, { forWrite: true }))) {
+        if (await extractFrameToPng(parentAbs, Math.max(0, next.startSec - 0.08), resolveSafeProjectPath(ep.root, prevRel, { forWrite: true }))) {
           next.prevFrameRelPath = prevRel;
         }
-        if (extractFrameToPng(parentAbs, next.endSec + 0.08, resolveSafeProjectPath(ep.root, afterRel, { forWrite: true }))) {
+        if (await extractFrameToPng(parentAbs, next.endSec + 0.08, resolveSafeProjectPath(ep.root, afterRel, { forWrite: true }))) {
           next.afterFrameRelPath = afterRel;
         }
       }
@@ -680,7 +682,7 @@ export async function estimatePickup(
 
   const output = await new Promise<{ code: number | null; text: string }>((resolve) => {
     const child = spawn('python', [script, 'estimate', promptAbs, '--tasks', 'all', '--resolution', res], {
-      cwd: ep.root,
+      cwd: ep.root, timeout:60000,
       windowsHide: true,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -711,10 +713,46 @@ export async function estimatePickup(
   return result;
 }
 
+// Bind the on-disk prompt, frame bytes, referenced assets and client implementation.
+export async function pickupProof(ep:Episode,item:VideoPickupItem){
+  const dir=pickupsRootRel(ep.episodeDir)+'/'+item.pickupId;
+  const file=(rel:string)=>resolveSafeProjectPath(ep.root,rel);
+  const prompt=await fs.promises.readFile(file(dir+'/pickup_prompt.md'),'utf8');
+  requireInput(prompt===item.promptMarkdown,'补镜提示词已变化，请重新汇总');
+  const tasks=[...prompt.matchAll(/^### 任务 (\d+)｜/gm)];
+  const duration=Number(prompt.match(/自定义时长\s*\x60(\d+)\x60\s*秒/)?.[1]);
+  const refs=prompt.split('**上传清单')[1]?.split('**剪映后期联动备注')[0]??'';
+  const names=[...refs.matchAll(/\x60(@(?:图片|音频|视频)\d+)\x60：\x60([^\x60]+)\x60/g)].map(m=>[m[1],m[2]]);
+  requireInput(tasks.length===1&&tasks[0][1]==='01'&&duration===item.durationSec&&
+    JSON.stringify(names)===JSON.stringify(item.assets.map(a=>[a.slot,a.fileName])),
+    '补镜任务数量、时长或上传清单不一致，请重新汇总');
+  const client=await fs.promises.readFile(file('工具/HappyWan视频生成客户端.py'),'utf8');
+  const models=[...client.matchAll(/["']model["']\s*:\s*["']([^"']+)["']/g)];
+  requireInput(models.length>0&&models.every(m=>m[1]==='happywan'),'本机生成客户端模型待核实，禁止提交');
+  const hash=createHash('sha256').update(JSON.stringify([client,prompt,item.taskNo,item.shotNos,item.instruction,
+    item.startSec,item.endSec,item.durationSec,item.resolution,item.usePrevFrame,item.assets]));
+  const paths=new Set([item.prevFrameRelPath,item.afterFrameRelPath].filter((v):v is string=>!!v));
+  let index:Map<string,string>|undefined;
+  for(const a of item.assets){
+    checkSegment(a.fileName);
+    const local=dir+'/'+a.fileName;
+    const rel=fs.existsSync(file(local))?local:(index??=collectProjectAssets(ep)).get(a.fileName);
+    paths.add(found(rel,'补镜参考素材已缺失，请重新汇总'));
+  }
+  for(const rel of paths){
+    const h=createHash('sha256');
+    for await(const chunk of fs.createReadStream(file(rel)))h.update(chunk);
+    hash.update(JSON.stringify([rel,h.digest('hex')]));
+  }
+  return hash.digest('hex');
+}
+
 export async function startPickupGeneration(
   ep: Episode,
   pickupId: string,
-  options?: { resolution?: '480p' | '720p' | '1080p'; seed?: number; dryRunOnly?: boolean; runner?: Runner }
+  options?: { resolution?: '480p' | '720p' | '1080p'; seed?: number; dryRunOnly?: boolean; runner?: Runner;
+    authorize?:(item:VideoPickupItem)=>Promise<void>;estimatedCreditsCents?:number;
+    source?:'manual'|'autopilot'; batchId?:string; onRunStart?:(runId:string)=>void }
 ): Promise<VideoPickupItem> {
   checkSegment(pickupId);
   if (activePickupProcs.has(pickupId)) {
@@ -730,25 +768,28 @@ export async function startPickupGeneration(
   const seed = options?.seed ?? randomInt(0, 2147483647);
 
   let targetItem!: VideoPickupItem;
-  await withProjectLock(ep.detail.projectId, () => {
+  await withProjectLock(ep.detail.projectId, async () => {
     const items = readPickupsRaw(ep.root, ep.episodeDir);
     const idx = items.findIndex((x) => x.pickupId === pickupId);
     const cur = found(items[idx], '补镜记录不存在');
+    requireInput(!activePickupProcs.has(pickupId),'补镜已在生成');
+    if(options?.source==='autopilot'){
+      requireInput(!!options.authorize&&cur.status==='draft'&&!cur.videoRelPath&&!cur.remoteTaskId,'补镜状态变化或授权缺失');
+      await options.authorize!(cur);
+    }
     const res = options?.resolution ?? cur.resolution;
     cur.resolution = res;
     cur.seed = seed;
     cur.status = 'running';
     cur.errorMessage = undefined;
-    cur.remoteTaskId = undefined;
+    cur.remoteTaskId = undefined;cur.billedCents=undefined;cur.remoteTerminalStatus=undefined;
     cur.updatedAt = new Date().toISOString();
     items[idx] = cur;
     writePickupsRaw(ep.root, ep.episodeDir, items);
     targetItem = { ...cur };
   });
 
-  const args = [
-    script,
-    'run',
+  const { args, env } = happywanCommand(script, 'run', [
     promptAbs,
     '--tasks',
     'all',
@@ -759,13 +800,13 @@ export async function startPickupGeneration(
     '--output-dir',
     pickupDirAbs,
     '--overwrite',
-  ];
+  ]);
   if (options?.dryRunOnly) args.push('--dry-run');
 
   const child = spawn('python', args, {
     cwd: ep.root,
     windowsHide: true,
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -790,15 +831,18 @@ export async function startPickupGeneration(
         step: 5,
         taskKind: 'video_gen',
         engineLabel: 'HappyWan（局部补镜）',
+        source: options?.source ?? 'manual',
+        batchId: options?.batchId,
         happywanTaskNo: parentTaskNo,
         targetAssetRef: pickupLabel,
-        estimatedCreditsCents,
+        estimatedCreditsCents:options?.estimatedCreditsCents??estimatedCreditsCents,
         slotKey: 'video',
         initialLabel: '正在提交补镜请求…',
         initialDetail: `提交局部补镜（${targetItem.resolution.toUpperCase()} · ${targetItem.durationSec}秒）`,
         stop: stopChild,
       })
     : undefined;
+  if (tracker) options?.onRunStart?.(tracker.runId);
 
   let remoteTaskId: string | undefined;
   let lastErrorLine = '';
@@ -850,16 +894,25 @@ export async function startPickupGeneration(
     rl.on('line', handleLine);
   }
 
+  child.once('error',()=>{lastErrorLine='无法启动补镜客户端';});
   child.once('close', (code) => {
-    activePickupProcs.delete(pickupId);
-    void withProjectLock(ep.detail.projectId, () => {
+    void withProjectLock(ep.detail.projectId, async () => {
       const items = readPickupsRaw(ep.root, ep.episodeDir);
       const hit = items.find((x) => x.pickupId === pickupId);
+      activePickupProcs.delete(pickupId);
       let finalStatus: 'completed' | 'failed' | 'cancelled' = 'failed';
       let finalError: string | undefined;
       if (!hit) {
         tracker?.finish(cancelled ? 'cancelled' : 'failed', cancelled ? '已手动取消补镜任务' : '补镜记录不存在');
         return;
+      }
+      if(remoteTaskId){
+        try{
+          const ledger=JSON.parse(fs.readFileSync(path.join(pickupDirAbs,'HappyWan任务记录.json'),'utf8'));
+          const row=Object.values(ledger as Record<string,{task_id:string;usage?:unknown;status:string}>).find(x=>x.task_id===remoteTaskId);
+          hit.billedCents=billed(row?.usage);
+          if(row?.status==='failed'||row?.status==='cancelled')hit.remoteTerminalStatus=row.status;
+        }catch{/* 没有可验证的回执时保留预估，不把预估写成实扣 */}
       }
       if (cancelled) {
         hit.status = 'failed';
@@ -876,7 +929,7 @@ export async function startPickupGeneration(
         if (mp4) {
           const mp4Rel = `${pickupDirRel}/${mp4}`;
           hit.videoRelPath = mp4Rel;
-          hit.actualDurationSec = probeDurationSec(path.join(pickupDirAbs, mp4));
+          hit.actualDurationSec = await probeDurationSec(path.join(pickupDirAbs, mp4));
           hit.status = 'ready';
           hit.adopted = true;
           hit.errorMessage = undefined;
@@ -895,7 +948,7 @@ export async function startPickupGeneration(
       }
       hit.updatedAt = new Date().toISOString();
       writePickupsRaw(ep.root, ep.episodeDir, items);
-      tracker?.finish(finalStatus, finalError);
+      tracker?.finish(finalStatus, finalError,{billedCents:hit.billedCents,remoteTerminalStatus:hit.remoteTerminalStatus});
     });
   });
 
@@ -917,12 +970,12 @@ export async function recoverPickup(ep: Episode, pickupId: string): Promise<Vide
     'sys.path.insert(0, str(Path(sys.argv[1]).parent))',
     'import HappyWan视频生成客户端 as hw',
     'api_key = hw.load_api_key()',
-    'q = hw.http_json("GET", f"/api/v1/minimax-h3/tasks/{sys.argv[2]}", api_key=api_key)',
-    'obj = q.get("data", q)',
+    'q = hw.http_json("GET", f"/api/minimax/v2/query/video_generation/{sys.argv[2]}", api_key=api_key)',
+    'obj = q.get("task") or q.get("data", q)',
     'st = str(obj.get("status") or obj.get("state") or "").lower()',
-    'out = {"status": st}',
+    'out = {"status": st, "usage": obj.get("usage") or {}}',
     'if st in {"succeeded", "success", "completed", "done"}:',
-    '    vurl = (obj.get("content") or {}).get("video_url") or obj.get("video_url")',
+    '    vurl = (obj.get("content") or {}).get("url") or (obj.get("content") or {}).get("video_url") or obj.get("video_url")',
     '    if vurl:',
     '        dest = Path(sys.argv[3])',
     '        hw.download_file(vurl, dest)',
@@ -932,31 +985,32 @@ export async function recoverPickup(ep: Episode, pickupId: string): Promise<Vide
 
   const outMp4Name = `任务01_补镜_${cur.resolution}.mp4`;
   const outMp4Abs = path.join(pickupDirAbs, outMp4Name);
-  const res = spawnSync('python', ['-c', pyCode, script, cur.remoteTaskId!, outMp4Abs], {
-    cwd: ep.root,
-    windowsHide: true,
-    timeout: 60000,
-    encoding: 'utf8',
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-  });
-  if (res.status !== 0) {
+  let res;
+  try{
+    res=await promisify(execFile)('python',['-B','-c',pyCode,script,cur.remoteTaskId!,outMp4Abs],{
+      cwd:ep.root,windowsHide:true,timeout:60000,encoding:'utf8',env:{...process.env,PYTHONIOENCODING:'utf-8'}
+    });
+  }catch{
     throw new ApiError(500, 'INTERNAL_ERROR', '查询云端补镜状态失败，请稍后重试');
   }
   const parsed = JSON.parse((res.stdout || '{}').trim().split(/\r?\n/).at(-1) || '{}') as {
     status?: string;
-    downloaded?: boolean;
+    downloaded?: boolean;usage?:unknown;
   };
-  return withProjectLock(ep.detail.projectId, () => {
+  return withProjectLock(ep.detail.projectId, async () => {
     const fresh = readPickupsRaw(ep.root, ep.episodeDir);
     const hit = found(fresh.find((x) => x.pickupId === pickupId), '补镜记录不存在');
+    requireInput(hit.remoteTaskId===cur.remoteTaskId,'补镜云端任务已变化');
     if (parsed.downloaded && fs.existsSync(outMp4Abs)) {
+      hit.billedCents=billed(parsed.usage)??hit.billedCents;
       hit.videoRelPath = `${pickupDirRel}/${outMp4Name}`;
-      hit.actualDurationSec = probeDurationSec(outMp4Abs);
+      hit.actualDurationSec = await probeDurationSec(outMp4Abs);
       hit.status = 'ready';
       hit.adopted = true;
       hit.errorMessage = undefined;
     } else if (parsed.status === 'failed' || parsed.status === 'cancelled') {
       hit.status = 'failed';
+      hit.remoteTerminalStatus=parsed.status;
       hit.errorMessage = `云端补镜任务已终止（${parsed.status}）`;
     } else {
       hit.errorMessage = `云端仍在生成中（${parsed.status || 'queued'}），请稍后再点续查`;

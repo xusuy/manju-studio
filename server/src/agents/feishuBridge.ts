@@ -77,6 +77,7 @@ export class FeishuBridge implements Link{
       if(m.kind==='ready'){this.ready=true;manager.syncFeishu();this.drain();}
       if(m.kind==='health'){
         const changed=this.health.state!==m.status.state||this.health.pending!==m.status.pending||
+          JSON.stringify(this.health.videoTrial)!==JSON.stringify(m.status.videoTrial)||
           this.health.test?.state!==m.status.test?.state||this.health.test?.code!==m.status.test?.code||
           this.health.test?.drill!==m.status.test?.drill||this.health.test?.text?.phase!==m.status.test?.text?.phase;
         this.health=m.status;

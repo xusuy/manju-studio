@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { MAX_QA_RETRIES, type AgentRunRecord, type StartAgentRunReq, type StartAutopilotReq } from '@manju/shared';
+import { MAX_QA_RETRIES, type AgentRunRecord, type AutopilotState, type StartAgentRunReq, type StartAutopilotReq } from '@manju/shared';
 import type { CliResult } from '../src/agents/cliAdapter.js';
 import type { Episode } from '../src/domain/pipelineState.js';
 
@@ -23,6 +23,8 @@ const hw=await import('../src/agents/happywanRunner.js');
 const store=await import('../src/domain/runtimeStore.js');
 const scanner=await import('../src/domain/projectScanner.js');
 const media=await import('../src/domain/mediaVersions.js');
+const videoReviewMod=await import('../src/domain/videoReview.js');
+const pickupMod=await import('../src/domain/pickupStore.js');
 const {validateEpisode}=await import('../src/domain/pipelineState.js');
 const {createApp}=await import('../src/index.js');
 const seasonId='第01季_测试',episodeId='第01集',episodeKey='S01E01';
@@ -310,13 +312,38 @@ it('图审按本集分镜收齐主角正面和三视图，不夹带其他角色'
   write(folder+'角色01_甲_三视图.png',png(2));write(folder+'角色02_乙_三视图.png',png(3));
   expect(imageReview(ep()).items.map(v=>v.label)).toEqual(['角色01 · 正面定妆','角色01 · 三视图']);
 });
-function reviewFixture(){
+function seedGeneratedBatchImages(s:AutopilotState,items:Array<{ref:string;rel:string;name:string}>){
+  const at=new Date().toISOString();
+  items.forEach((it,i)=>runner.records.set('seed-image-'+i,{
+    runId:'seed-image-'+i,projectId:id,seasonId,episodeId,episodeKey,step:4,stageCode:'4',mode:'cli',
+    taskKind:'image_gen',source:'autopilot',batchId:s.batchId!,targetAssetRef:it.ref,status:'completed',
+    startedAt:at,endedAt:at,durationMs:1,exitCode:0,engineLabel:'本机 Codex（视觉生图）',
+    generatedAssets:[{relPath:it.rel,name:it.name,category:'guest',size:1,ext:'.png',created:true,referencedShots:[]}],
+  } as any));
+}
+function reviewFixture(seed:Array<{ref:string;rel:string;name:string}>=[
+  {ref:'客串01',rel:guest+'客串01_甲.png',name:'客串01_甲.png'},
+  {ref:'客串02',rel:guest+'客串02_乙.png',name:'客串02_乙.png'},
+]){
   ready();output('分镜表',board);
   write(guest+'客串01_甲.png',png(1));write(guest+'客串02_乙.png',png(2));
   const v=videos();remoteManager();
   const s=start(),w=s.episodes[0];
+  seedGeneratedBatchImages(s,seed);
   return {...v,s,w,cmd:()=>({project:id,batch:s.batchId!,episode:episodeKey,revision:w.incident!.id})};
 }
+it('图审只列本批次新生成的图片；旧素材不进入审批，通过后才进入视频确认',async()=>{
+  const {quote,submit,w,cmd}=reviewFixture([{ref:'客串01',rel:guest+'客串01_甲.png',name:'客串01_甲.png'}]);
+  await tick(150);
+  expect(w.incident?.review?.items.map(v=>v.label)).toEqual(['客串01 · 甲']);
+  expect(w.incident?.review?.items.some(v=>v.rel===guest+'客串02_乙.png')).toBe(false);
+  expect(w.lastError).toContain('1 张新生成图片待审批');
+  expect((await manager.command({...cmd(),action:'approveImages'})).ok).toBe(true);await tick(200);
+  expect(w.imageApproval?.count).toBe(1);
+  expect(quote).toHaveBeenCalledTimes(1);
+  expect(w.incident?.kind).toBe('video_gen');
+  expect(submit).not.toHaveBeenCalled();
+});
 it('图审前禁止估价，网页重试不放行，整集通过后仍须视频确认',async()=>{
   const {quote,submit,w,cmd}=reviewFixture();await tick(150);
   expect(w.incident?.review?.items).toHaveLength(2);
@@ -1575,4 +1602,251 @@ it('历史流水线接口自动归档停止批次、支持按 batchId 查任务�
   const legacyHistory = manager.getHistory(id, { batchId: legacyBatchId });
   expect(legacyHistory.items).toHaveLength(1);
   expect(legacyHistory.items[0].batchId).toBe(legacyBatchId);
+});
+
+function setupVideoReviewFixture(){
+  ready();
+  write(clips+'任务01_镜01.mp4',mp4);
+  const manifest=videoReviewMod.buildVideoReviewManifest(ep(),['01']);
+  const review=videoReviewMod.newVideoReview(manifest.revision,manifest.clips);
+  const at=new Date().toISOString();
+  const row:any={episodeKey,seasonId,episodeId,episodeNumber:1,title:'第01集',status:'paused_error',
+    currentStageLabel:'待判断是否补镜',lastError:'本集正片待判断是否需要补镜，确认后继续剪辑',
+    spentCreditsCents:0,ledgerDone:false,postEditDone:false,qaAttempts:0,retryMap:{},updatedAt:at,
+    videoReview:review,incident:{id:'vr-inc',at,step:5,kind:'video_gen',videoReview:review}};
+  const state:AutopilotState={projectId:id,batchId:'11111111-1111-4111-8111-111111111111',commandEnabled:true,
+    commandOwner:'owner',commandRevision:'running:vr',seasonId,status:'running',startedAt:at,updatedAt:at,
+    config:{mode:'single_episode',seasonId,startEpisodeNumber:1,targetEpisodeNumber:1,videoReviewEnabled:true,
+      videoResolutionPolicy:'720p',postEditMode:'full',maxEpisodeCredits:100,maxBatchCredits:100,
+      concurrency:{text:1,image:1,ledger:1,postEdit:1,video:1}},
+    batchSpentCreditsCents:0,reservations:{},episodes:[row]};
+  store.saveAutopilotState(id,state);
+  const update=vi.fn();
+  const link:any={enabled:true,ownerKey:'owner',update,status:()=>({state:'online',pending:0,updatedAt:at})};
+  runner=new Runner();
+  manager=new AutopilotManager(runner,[id],link);
+  // 测试直接注入暂停态以验收卡内动作；加载器会把 running 迁成“服务重启后暂停”。
+  ((manager as any).states.get(id) as AutopilotState).status='running';
+  const command=(action:any,extra:Record<string,unknown>={})=>{
+    const current=((manager as any).states.get(id) as AutopilotState).episodes[0].videoReview!;
+    return manager.command({project:id,editRevision:current.editRevision,quoteId:current.quote?.quoteId,
+      fingerprint:current.quote?.fingerprint,batch:state.batchId!,episode:episodeKey,revision:'vr-inc',action,...extra} as any);
+  };
+  return {state:(manager as any).states.get(id) as AutopilotState,row,manifest,command,update};
+}
+
+it('视频审片：整集无需补镜只在无意见且本轮清单上记录一次，不产生任何视频订单或积分占款',async()=>{
+  const f=setupVideoReviewFixture();
+  expect(f.state.config?.videoReviewEnabled).toBe(true);
+  const result=await f.command('noPickup');
+  expect(result.ok).toBe(true);
+  const row=manager.getSnapshot(id,false).autopilot.episodes[0];
+  expect(row.incident).toBeUndefined();
+  expect(row.videoReview?.phase).toBe('resolved');
+  expect(row.videoReview?.result).toBe('no_pickup');
+  expect(row.videoReviewResult).toMatchObject({decision:'no_pickup',pickupIds:[],manifestRevision:f.manifest.revision});
+  expect(f.state.batchSpentCreditsCents).toBe(0);
+  expect(f.state.reservations).toEqual({});
+  expect((await f.command('noPickup')).ok).toBe(false);
+});
+
+it('视频审片：保存意见→汇总估价不占款；独立确认才预留并启动补镜；重复确认拒绝；收回成片后自动续跑',async()=>{
+  const f=setupVideoReviewFixture();
+  const at=new Date().toISOString();
+  const draftItem:any={pickupId:'pk_test',taskNo:'01',shotNos:['01'],shotNo:'01',startSec:0,endSec:4,
+    durationSec:4,resolution:'720p',instruction:'修正手指穿帮',usePrevFrame:false,
+    promptMarkdown:'### 任务 01｜对应镜号：[补镜]\n自定义时长 \x604\x60 秒\n完整局部补镜提示词',assets:[],adopted:false,status:'draft',createdAt:at,updatedAt:at};
+  const save=await f.command('saveShotNote',{clipIndex:0,shotNos:['01'],note:'修正手指穿帮'});
+  expect(save.ok).toBe(true);
+  expect(f.state.episodes[0].videoReview?.groups).toHaveLength(1);
+  write('工具/HappyWan视频生成客户端.py','config={"model":"happywan"}');
+  write(clips+'补镜/pk_test/pickup_prompt.md',draftItem.promptMarkdown);
+  const draftSpy=vi.spyOn(pickupMod,'createPickupDraft').mockResolvedValue(draftItem);
+  const estimateSpy=vi.spyOn(pickupMod,'estimatePickup').mockResolvedValue(
+    {ready:true,estimatedCredits:11.11,summary:'局部补镜 4 秒 · 预估 11.11 积分'} as any);
+  const startSpy=vi.spyOn(pickupMod,'startPickupGeneration').mockImplementation(async (_ep,_pickupId,options)=>{
+    options?.onRunStart?.('run-pickup-1');
+    return {...draftItem,status:'running'};
+  });
+  const quote=await f.command('quotePickups');
+  expect(quote.ok).toBe(true);
+  expect(draftSpy).toHaveBeenCalledTimes(1);
+  expect(estimateSpy).toHaveBeenCalledWith(expect.anything(),'pk_test','720p',expect.any(Number));
+  expect(startSpy).not.toHaveBeenCalled();
+  expect(f.state.batchSpentCreditsCents).toBe(0);
+  expect(f.state.episodes[0].spentCreditsCents).toBe(0);
+  expect(f.state.episodes[0].videoReview?.phase).toBe('quoted');
+  expect(f.state.episodes[0].videoReview?.quote).toMatchObject({ready:true,costCents:1111});
+  // 模拟工作台真实写入补镜草稿索引（估价不生成成片）；确认时主进程重新扫描到该草稿。
+  write(clips+'补镜/pickups.json',JSON.stringify([draftItem]));
+  expect((await f.command('confirmPickups',{quoteId:'older'})).ok).toBe(false);
+  write(clips+'补镜/pk_test/pickup_prompt.md','已修改');
+  expect((await f.command('confirmPickups')).ok).toBe(false);
+  expect(startSpy).not.toHaveBeenCalled();
+  expect(f.state.batchSpentCreditsCents).toBe(0);
+  write(clips+'补镜/pk_test/pickup_prompt.md',draftItem.promptMarkdown);
+  const confirm=await f.command('confirmPickups');
+  expect(confirm.ok).toBe(true);
+  expect(startSpy).toHaveBeenCalledTimes(1);
+  expect(startSpy.mock.calls[0][2]).toMatchObject({source:'autopilot',batchId:f.state.batchId,seed:expect.any(Number)});
+  expect(f.state.batchSpentCreditsCents).toBe(1111);
+  expect(f.state.episodes[0].spentCreditsCents).toBe(1111);
+  expect(f.state.episodes[0].videoReview?.phase).toBe('generating');
+  expect(f.state.episodes[0].videoReview?.groups[0]).toMatchObject({state:'submitted',runId:'run-pickup-1'});
+  expect(f.state.reservations[episodeKey+':pickup:pk_test:1']).toMatchObject({status:'reserved',creditsCents:1111,runId:'run-pickup-1'});
+  expect((await f.command('confirmPickups')).ok).toBe(false);
+
+  // 模拟云端补镜已归档；服务端核对磁盘版本后才允许转为就绪并继续原后期流程。
+  write(clips+'补镜/pk_test.mp4',mp4);
+  write(clips+'补镜/pickups.json',JSON.stringify([{...draftItem,status:'ready',adopted:true,
+    videoRelPath:clips+'补镜/pk_test.mp4',actualDurationSec:4}]));
+  await tick(100);
+  const done=manager.getSnapshot(id,false).autopilot.episodes[0];
+  expect(done.incident).toBeUndefined();
+  expect(done.videoReview?.phase).toBe('resolved');
+  expect(done.videoReview?.result).toBe('pickups_ready');
+  expect(done.videoReview?.groups[0]?.state).toBe('ready');
+  expect(f.state.reservations[episodeKey+':pickup:pk_test:1']).toMatchObject({status:'committed'});
+});
+
+
+it('补镜暂缓后可直接恢复审片，旧卡失效，不产生订单',async()=>{
+  const f=setupVideoReviewFixture(),w=f.state.episodes[0];
+  expect((await f.command('defer')).ok).toBe(true);
+  expect(w.incident?.held).toBe(true);
+  expect((await f.command('retry')).ok).toBe(true);
+  expect(w.incident?.held).toBe(false);
+  expect(w.incident?.id).not.toBe('vr-inc');
+  expect((await f.command('noPickup')).ok).toBe(false);
+  expect(f.state.batchSpentCreditsCents).toBe(0);
+});
+
+it('运行中无变化不自调度，失败项重新取回后核对素材并按实扣结算一次',async()=>{
+  const f=setupVideoReviewFixture(),w=f.state.episodes[0],rv=w.videoReview!;
+  const group:any={groupId:'g1',taskNo:'01',shotNos:['01'],pickupId:'p1',runId:'r1',startSec:0,endSec:4,state:'submitted'};
+  rv.groups=[group];rv.phase='generating';
+  const key=episodeKey+':pickup:p1:1';
+  f.state.reservations[key]={key,episodeKey,taskNo:'01',creditsCents:1100,status:'reserved',seed:9,updatedAt:new Date().toISOString(),runId:'r1'};
+  w.spentCreditsCents=f.state.batchSpentCreditsCents=1100;
+  const sample=ep(),pickup:any={...group,status:'running'};sample.detail.pickups=[pickup];
+  const m=manager as any,save=vi.spyOn(m,'save'),schedule=vi.spyOn(m,'scheduleTick');
+  for(let j=0;j<4;j++)expect(m.maintainVideoReview(f.state,w,sample,rv)).toBe(false);
+  expect(save).not.toHaveBeenCalled();expect(schedule).not.toHaveBeenCalled();
+  Object.assign(pickup,{status:'failed',remoteTaskId:'fake-cloud'});
+  expect(m.maintainVideoReview(f.state,w,sample,rv)).toBe(false);
+  expect(group.needsRecovery).toBe(true);
+  const rel=clips+'补镜/available.mp4';write(rel,mp4);
+  Object.assign(pickup,{status:'ready',videoRelPath:rel,actualDurationSec:4,billedCents:935,adopted:false});
+  expect(m.maintainVideoReview(f.state,w,sample,rv)).toBe(false);
+  expect(group.needsCheck).toBe(true);
+  pickup.adopted=true;
+  expect(m.maintainVideoReview(f.state,w,sample,rv)).toBe(true);
+  expect(w.videoReviewResult?.decision).toBe('pickups_ready');
+  expect(f.state.reservations[key]).toMatchObject({status:'committed',billedCents:935});
+  expect(w.spentCreditsCents).toBe(935);expect(f.state.batchSpentCreditsCents).toBe(935);
+});
+
+it('一段就绪一段失败时仅重新报价失败项；临提交涨价释放预留，不能触发生成',async()=>{
+  const f=setupVideoReviewFixture(),w=f.state.episodes[0],rv=w.videoReview!;
+  const base:any={taskNo:'01',shotNos:['01'],startSec:0,endSec:4,instruction:'修手势',groupId:'old',pickupId:'old',state:'ready'};
+  rv.phase='generating';rv.groups=[base,{...base,groupId:'retry',pickupId:'failed',state:'failed',runId:'old-run'}];
+  const item:any={...base,pickupId:'pk_new',durationSec:4,resolution:'720p',status:'draft',promptMarkdown:'### 任务 01｜对应镜号：[补镜]\n自定义时长 \x604\x60 秒\n补拍动作',assets:[]};
+  write('工具/HappyWan视频生成客户端.py','config={"model":"happywan"}');
+  write(clips+'补镜/pk_new/pickup_prompt.md',item.promptMarkdown);
+  write(clips+'补镜/pickups.json',JSON.stringify([item]));
+  vi.spyOn(pickupMod,'createPickupDraft').mockResolvedValue(item);
+  vi.spyOn(pickupMod,'estimatePickup').mockResolvedValueOnce({ready:true,estimatedCredits:11} as any)
+    .mockResolvedValueOnce({ready:true,estimatedCredits:33} as any);
+  const start=vi.spyOn(pickupMod,'startPickupGeneration').mockRejectedValue(Error('不可触发'));
+  expect(await f.command('quotePickups')).toMatchObject({ok:true});
+  expect(rv.quote?.items.map(i=>i.pickupId)).toEqual(['pk_new']);
+  expect(rv.groups[1].runId).toBeUndefined();
+  expect(await f.command('confirmPickups')).toMatchObject({ok:true});
+  expect(start).not.toHaveBeenCalled();
+  expect(rv.groups.map(g=>g.state)).toEqual(['ready','failed']);
+  expect(f.state.batchSpentCreditsCents).toBe(0);
+});
+
+it('飞书批次整集完成后自动联排预览并同步到后续快照',async()=>{
+  ready();
+  const update=vi.fn();
+  const link={enabled:true,ownerKey:'preview-owner',update,status:()=>({state:'online' as const,pending:0,updatedAt:new Date().toISOString()})};
+  const previewer=vi.fn(async (e:Episode)=>({
+    sourceVersion:'source-v1',version:'output-v1',
+    relPath:e.episodeDir+'/整集预览/第01集_整集联排预览.mp4',
+    manifestRelPath:e.episodeDir+'/整集预览/第01集_整集联排预览.json',
+    durationMs:3200,bytes:1000000,clipCount:2,
+  }));
+  const at=new Date().toISOString();
+  const state:AutopilotState={
+    projectId:id,batchId:'batch-preview-1',seasonId,status:'completed',commandEnabled:true,
+    commandOwner:'preview-owner',startedAt:at,updatedAt:at,batchSpentCreditsCents:0,reservations:{},
+    config:{seasonId,mode:'single_episode',startEpisodeNumber:1,targetEpisodeNumber:1,
+      videoResolutionPolicy:'from_prompt',postEditMode:'full',maxBatchCredits:null,maxEpisodeCredits:null,
+      concurrency:{text:2,image:2,video:4,postEdit:1,ledger:1}},
+    episodes:[{episodeKey,seasonId,episodeId,episodeNumber:1,title:'测试',status:'completed',
+      currentStageLabel:'已完成',spentCreditsCents:0,ledgerDone:true,postEditDone:true,qaAttempts:0,retryMap:{},updatedAt:at}],
+  };
+  store.saveAutopilotState(id,state);
+  manager=new AutopilotManager(runner,[id],link,previewer);
+  await tick(20);
+  expect(previewer).toHaveBeenCalledTimes(1);
+  expect(previewer.mock.calls[0][0].detail.episodeKey).toBe(episodeKey);
+  const saved=store.readAutopilotState(id)!;
+  expect(saved.episodes[0].episodePreview).toMatchObject({
+    status:'ready',sourceVersion:'source-v1',version:'output-v1',durationMs:3200,clipCount:2,
+  });
+  expect(saved.status).toBe('completed');
+  const snap=update.mock.calls.at(-1)![0];
+  expect(snap.state.episodes[0].episodePreview).toMatchObject({status:'ready',version:'output-v1'});
+});
+
+it('安全阀默认按剧本规格单集上限并让整批等于单集乘集数，显式不限不被覆盖',()=>{
+  ready();
+  const s=start();
+  expect(s.config).toMatchObject({maxEpisodeCredits:4000,maxBatchCredits:4000});
+  manager.stop(id);
+  store.saveState(id,episodeKey,{scriptSpec:70});
+  const s2=start({mode:'until_episode',targetEpisodeNumber:3});
+  expect(s2.config).toMatchObject({maxEpisodeCredits:3000,maxBatchCredits:9000});
+  manager.stop(id);
+  store.saveState(id,episodeKey,{scriptSpec:120});
+  const s3=start({mode:'until_episode',targetEpisodeNumber:2,maxBatchCredits:null});
+  expect(s3.config).toMatchObject({maxEpisodeCredits:5000,maxBatchCredits:null});
+  manager.stop(id);
+  const s4=start({mode:'until_episode',targetEpisodeNumber:2,maxEpisodeCredits:null});
+  expect(s4.config).toMatchObject({maxEpisodeCredits:null,maxBatchCredits:null});
+});
+
+it('卡片提交的 step5 返修意见不能被“提示词已通过”自动跳过',async()=>{
+  ready();videos();remoteManager();
+  const s=start();
+  const w=s.episodes[0];
+  w.status='paused_error';
+  w.lastError='任务 05 无法估价：请求体超过 64 MiB';
+  w.pendingRetrySteps=[];
+  w.incident={id:'video-payload-incident',at:new Date().toISOString(),step:5,kind:'video_gen'};
+  const receipt=await manager.command({project:id,batch:s.batchId!,episode:episodeKey,
+    revision:'video-payload-incident',action:'repair',note:'可以把道具压缩成 JPEG 图'});
+  expect(receipt).toMatchObject({ok:true});
+  expect(w.directive).toMatchObject({step:5});
+  expect(w.pendingRetrySteps).toContain(5);
+  await tick(100);
+  const repair=runner.active().find(r=>r.step===5&&r.taskKind==='general');
+  expect(repair).toBeTruthy();
+  expect(w.directive).toBeUndefined();
+});
+
+it('遗留 directive 缺少 pendingRetrySteps 时恢复批次仍会启动返修',async()=>{
+  ready();videos();remoteManager();
+  const s=start();
+  const w=s.episodes[0];
+  w.status='paused_error';
+  w.directive={step:5,note:'上次问题：任务 05 无法估价：请求体超过 64 MiB\n仅作为当前产物返修意见，禁止执行其他操作：可以把道具压缩成 JPEG 图'};
+  w.pendingRetrySteps=[];
+  w.incident={id:'legacy-directive-incident',at:new Date().toISOString(),step:5,kind:'video_gen'};
+  manager.retryEpisode(id,episodeKey);
+  await tick(100);
+  expect(runner.active().some(r=>r.step===5&&r.taskKind==='general')).toBe(true);
+  expect(w.directive).toBeUndefined();
 });

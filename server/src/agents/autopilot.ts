@@ -1,13 +1,18 @@
 import fs from 'node:fs';
-import {imageReview,imagePlan,imageVersion,markImageSources} from '../domain/feishuImages.js';
+import {imageReview,imageReviewGenerated,imagePlan,imageVersion,markImageSources} from '../domain/feishuImages.js';
 import {beatBrief} from '../domain/beatReview.js';
+import {checkedPickupPreview,verifyReviewTracks} from '../domain/videoDelivery.js';
+import {buildVideoReviewManifest,newVideoReview,videoVersion,previewSpec,videoQuoteFingerprint,groupStartEnd} from '../domain/videoReview.js';
+import {buildEpisodePreview} from '../domain/episodePreview.js';
+import {pickupProof,createPickupDraft,updatePickupItem,estimatePickup,startPickupGeneration,recoverPickup} from '../domain/pickupStore.js';
 import {captions, choices, digest, isBlocked, scrub, stats, type Command, type Link, type Preview, type Receipt} from '../domain/feishu.js';
 import {saveState} from '../domain/runtimeStore.js';
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
-import { MAX_QA_RETRIES, PIPELINE_STAGES, SSE_HEARTBEAT_MS, type AgentRunRecord, type AutopilotBatchConfig,
+import { MAX_QA_RETRIES, PIPELINE_STAGES, SSE_HEARTBEAT_MS, creditsLimitForSpec, type AgentRunRecord, type AutopilotBatchConfig,
   type AutopilotBatchEpisodeSummary, type AutopilotBatchRecord, type AutopilotCapabilityCheck,
   type AutopilotEpisodeState, type AutopilotHistoryPage, type AutopilotSlotKey, type AutopilotState,
+  type EpisodePreviewBuild,
   type EpisodeDetail, type HappyWanValidationReport, type MissionControlSnapshot, type MissionControlTaskItem,
   type RecoverInterruptedRunResult, type StartAgentRunReq, type StartAutopilotReq,
   type StoryboardValidationReport } from '@manju/shared';
@@ -19,6 +24,7 @@ import { createEpisode } from '../domain/projectScaffolder.js';
 import { withProjectLock } from '../domain/projectWriteLock.js';
 import { qaConclusion, recordStep, validateEpisode, type Episode } from '../domain/pipelineState.js';
 import { parseVoiceSeedCharacter } from '../domain/voiceExtractor.js';
+import { outstandingReviews } from '../domain/referenceBudget.js';
 import { collectProjectAssets, keyConfigured, prepareAutoHappywanJob, recoverHappywanJob, taskAssets, voiceLabel } from './happywanRunner.js';
 import { hasApimartImageFallback } from './apimartImageRunner.js';
 import { maxConcurrency, Runner, type RunnerChange } from './runner.js';
@@ -26,6 +32,7 @@ import { maxConcurrency, Runner, type RunnerChange } from './runner.js';
 type Task = Pick<StartAgentRunReq,'step'|'taskKind'|'targetAssetRef'|'targetAssetRelPath'|'happywanTaskNo'>;
 type VideoQuote = Awaited<ReturnType<typeof prepareAutoHappywanJob>>;
 type VideoBatch = {fingerprint:string;quotes:Map<string,VideoQuote>};
+export type EpisodePreviewBuilder = (ep:Episode)=>Promise<EpisodePreviewBuild>;
 type Work = AutopilotEpisodeState & {
   inputHash?:string;
   directive?:{step:number;note:string;profile?:string};
@@ -61,6 +68,7 @@ const runnable = (w:Work)=>w.status==='running' || w.status==='queued';
 const taskKey = (t:Task)=>t.targetAssetRelPath ?? t.targetAssetRef ?? (t.happywanTaskNo ? 'video:'+t.happywanTaskNo :
   t.taskKind==='post_edit' ? 'postEdit' : 'step:'+t.step);
 const cents = (credits:number)=>Math.round(credits*100);
+const fmtCents = (value:number)=>(value/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const busy = (e:unknown)=>e instanceof ApiError && e.code==='RUN_ALREADY_ACTIVE';
 const errMsg = (e:unknown)=>(e instanceof Error ? e.message : String(e)).replace(/^Error:\s*/i,'').trim() || '未知错误';
 const isConfirmedCloudFailed = (r?:AgentRunRecord)=>Boolean(r && (r.remoteTerminalStatus==='failed' || r.remoteTerminalStatus==='cancelled'));
@@ -113,6 +121,9 @@ export class AutopilotManager {
   private quoting=new WeakMap<Work,symbol>();
   private grants=new WeakMap<Work,VideoBatch>();
   private inFlight=new Set<string>();
+  private previewJobs=new Map<string,Promise<void>>();
+  private previewAttempts=new Map<string,number>();
+  private previewTimers=new Map<string,NodeJS.Timeout>();
   private frame(s:AutopilotState){
     const previews:Record<string,Preview>={};
     for(const w of s.episodes){
@@ -137,10 +148,28 @@ export class AutopilotManager {
   private apiAllowed(s:AutopilotState,w:Work){
     return !!s.batchId&&w.apiImageConsent?.batch===s.batchId&&w.apiImageConsent.episode===w.episodeKey;
   }
-  private reviewed(ep:Episode,w:Work){
+  private generatedImageFiles(s:AutopilotState,w:Work){
+    const files=new Set<string>();
+    for(const r of this.runner.records.values()){
+      if(r.projectId!==s.projectId||r.batchId!==s.batchId||r.episodeKey!==w.episodeKey||
+        r.taskKind!=='image_gen'||r.status!=='completed'||r.source!=='autopilot')continue;
+      for(const a of r.generatedAssets??[])if(a.relPath)files.add(a.relPath);
+    }
+    return [...files];
+  }
+  private imageApprovalGate(s:AutopilotState,w:Work,ep:Episode,board?:StoryboardValidationReport){
+    const generated=this.generatedImageFiles(s,w);
+    if(!generated.length)return undefined;
+    const storyboard=board??validateEpisode(ep,'storyboard') as StoryboardValidationReport;
+    const full=imageReview(ep,storyboard);
+    const fresh=imageReviewGenerated(ep,storyboard,generated);
+    if(!fresh.items.length)return undefined;
+    return {review:{...full,items:fresh.items},revision:full.revision};
+  }
+  private reviewed(ep:Episode,w:Work,s:AutopilotState){
     if(w.imageApproval?.trial)return true;
-    const review=imageReview(ep);
-    return !review.items.length||w.imageApproval?.revision===review.revision;
+    const gate=this.imageApprovalGate(s,w,ep);
+    return !gate||w.imageApproval?.revision===gate.revision;
   }
   private beatRevision(ep:Episode){return ep.files[0].sha256||digest(ep.files[0].content);}
   // First-stage gate for Feishu autopilot batches. The episode stays paused until the
@@ -152,6 +181,393 @@ export class AutopilotManager {
     this.clearIncident(w);
     this.block(s,w,'本集节拍表待主创拍板，通过后才开始写剧本',false,'节拍待拍板',{step:1});
     if(w.incident)w.incident.beat=beatBrief(ep.files[0].content,`第 ${w.episodeNumber} 集`,revision);
+  }
+
+  private static VIDEO_REVIEW_MESSAGE='本集正片待判断是否需要补镜，确认后继续剪辑';
+  private pickupStarts=new Set<string>();
+  private pickupGrants=new WeakMap<Work,string>();
+
+  private settlePickup(s:AutopilotState,w:Work,key:string,status:'released'|'committed',bill?:number){
+    const r=s.reservations[key];
+    if(!r||r.status==='released')return;
+    const old=r.billedCents??r.creditsCents;
+    if(status==='committed'&&bill!==undefined)r.billedCents=bill;
+    const delta=(status==='released'?0:r.billedCents??r.creditsCents)-old;
+    s.batchSpentCreditsCents=Math.max(0,s.batchSpentCreditsCents+delta);
+    w.spentCreditsCents=Math.max(0,w.spentCreditsCents+delta);
+    r.status=status;r.updatedAt=now();
+  }
+
+
+  private attachVideoReview(w:Work,review:NonNullable<Work['videoReview']>){
+    w.videoReview=review;
+    if(w.incident)w.incident.videoReview=review;
+  }
+
+  private showVideoReview(s:AutopilotState,w:Work,review:NonNullable<Work['videoReview']>){
+    w.videoReview=review;
+    this.block(s,w,AutopilotManager.VIDEO_REVIEW_MESSAGE,false,review.phase==='generating'?'补镜生成中':'待判断是否补镜',{step:5});
+    if(w.incident)w.incident.videoReview=review;
+  }
+
+  private markVideoReviewStale(s:AutopilotState,w:Work,review:NonNullable<Work['videoReview']>,message:string){
+    review.phase='stale';review.message=message;review.updatedAt=now();
+    w.videoReview=review;this.showVideoReview(s,w,review);
+    this.save(s);
+  }
+
+  private async startQueuedPickups(s:AutopilotState,w:Work,ep:Episode,review:NonNullable<Work['videoReview']>){
+    if(!s.config||!s.batchId||s.status!=='running'||w.incident?.held)return;
+    let changed=false;
+    for(const group of review.groups){
+      if(s.status!=='running'||w.incident?.held||this.states.get(s.projectId)!==s)break;
+      if(group.state!=='submitted'||group.runId||!group.pickupId)continue;
+      const slots=this.runner.getSlots().video;
+      if(slots.used>=slots.max||slots.used>=s.config.concurrency.video)break;
+      const pickup=ep.detail.pickups?.find(p=>p.pickupId===group.pickupId);
+      const resKey=w.episodeKey+':pickup:'+group.pickupId+':1';
+      const res=s.reservations[resKey];
+      if(!pickup){group.state='failed';group.needsCheck=true;group.error='补镜草稿已丢失';group.updatedAt=now();changed=true;continue;}
+      if(pickup.status==='ready')continue;
+      if(pickup.status==='failed')continue;
+      if(pickup.status==='running')continue; // 已在工作台或本机生成，绝不重复发起
+      if(!res||res.status!=='reserved')continue;
+      const quoteItem=review.quote?.items.find(q=>q.groupId===group.groupId);
+      try{
+        const q=found(review.quote),item=found(quoteItem);
+        const allowed=()=>this.states.get(s.projectId)===s&&s.status==='running'&&s.commandEnabled&&
+          w.incident?.videoReview===review&&!w.incident.held&&review.phase==='generating'&&review.quote===q&&
+          this.pickupGrants.get(w)===q.fingerprint&&videoQuoteFingerprint(review)===q.fingerprint&&
+          Date.parse(q.expiresAt)>Date.now()&&res.status==='reserved'&&!group.runId&&group.state==='submitted'&&
+          item.pickupId===group.pickupId&&!!item.inputDigest&&this.noExternalRun(s,w);
+        requireInput(allowed(),'授权已失效，请重新核对补镜清单');
+        const price=await estimatePickup(ep,item.pickupId,item.resolution,item.seed);
+        requireInput(price.ready&&Math.round(Number(price.estimatedCredits)*100)===item.estimatedCreditsCents,'报价已变化，需重新核对');
+        requireInput(allowed(),'批次或清单变化，需重新确认');
+        await startPickupGeneration(ep,group.pickupId,{
+          resolution:item.resolution,seed:item.seed,runner:this.runner,source:'autopilot',batchId:s.batchId,
+          estimatedCreditsCents:item.estimatedCreditsCents,
+          authorize:async current=>{
+            requireInput(await pickupProof(ep,current)===item.inputDigest,'提示词或素材已变化，请重新汇总');
+            const latest=getEpisode(s.projectId,w.seasonId,w.episodeId);
+            requireInput(allowed()&&buildVideoReviewManifest(latest,review.clips.map(c=>c.taskNo)).revision===review.manifestRevision,
+              '授权失效或父片已变化');
+            const cfg=s.config!;
+            requireInput((cfg.maxEpisodeCredits===null||w.spentCreditsCents<=cents(cfg.maxEpisodeCredits))&&
+              (cfg.maxBatchCredits===null||s.batchSpentCreditsCents<=cents(cfg.maxBatchCredits)),'结算后预算不足，请重新核对');
+            const slot=this.runner.getSlots().video;
+            requireInput(slot.used<Math.min(slot.max,s.config!.concurrency.video),'视频槽位已占用，需重新确认');
+          },
+          onRunStart:(runId)=>{group.runId=runId;res.runId=runId;res.updatedAt=now();},
+        });
+        changed=true;
+        this.attachVideoReview(w,review);
+      }catch(error){
+        changed=true;
+        if(group.runId){res.status='uncertain';group.needsRecovery=true;}
+        else this.settlePickup(s,w,resKey,'released');
+        group.state='failed';group.error=errMsg(error);group.updatedAt=now();
+        this.attachVideoReview(w,review);
+      }
+    }
+    if(changed&&this.states.get(s.projectId)===s){this.save(s);this.scheduleTick(s.projectId);}
+  }
+
+  private queuePickupStarts(s:AutopilotState,w:Work,ep:Episode,review:NonNullable<Work['videoReview']>){
+    if(!s.config||!s.batchId||s.status!=='running'||w.incident?.held||
+      !review.groups.some(g=>g.state==='submitted'&&!g.runId&&g.pickupId&&
+        s.reservations[w.episodeKey+':pickup:'+g.pickupId+':1']?.status==='reserved'))return;
+    const slots=this.runner.getSlots().video;
+    if(slots.used>=Math.min(slots.max,s.config.concurrency.video))return;
+    const key=s.batchId+':'+w.episodeKey;
+    if(this.pickupStarts.has(key))return;
+    this.pickupStarts.add(key);
+    void this.startQueuedPickups(s,w,ep,review).catch(error=>{
+      this.block(s,w,errMsg(error),false,'补镜生成中',{step:5});
+      this.save(s);
+    }).finally(()=>{
+      this.pickupStarts.delete(key);
+    });
+  }
+
+  private maintainVideoReview(s:AutopilotState,w:Work,ep:Episode,review:NonNullable<Work['videoReview']>):boolean{
+    if(review.phase!=='generating')return false;
+    let changed=false;
+    for(const group of review.groups){
+      const g=group as NonNullable<Work['videoReview']>['groups'][number];
+      if(!g.pickupId||g.state==='draft')continue;
+      const key=w.episodeKey+':pickup:'+g.pickupId+':1';
+      const hold=s.reservations[key];
+      const pickup=ep.detail.pickups?.find(p=>p.pickupId===g.pickupId);
+      const fail=(error:string,check=false,recovery=false)=>{
+        if(g.state==='failed'&&g.error===error&&g.needsCheck===check&&g.needsRecovery===recovery)return;
+        Object.assign(g,{state:'failed',error,needsCheck:check,needsRecovery:recovery,updatedAt:now()});changed=true;
+      };
+      if(!pickup){fail('补镜记录不存在，需先核对素材',true);continue;}
+      if(pickup.status==='draft'&&g.state==='submitted'&&!g.runId&&hold?.status==='reserved'&&
+        (!this.pickupGrants.has(w)||!review.quote||Date.parse(review.quote.expiresAt)<=Date.now())){
+        this.settlePickup(s,w,key,'released');fail('原授权已失效，未提交，请重新核对');continue;
+      }
+      if(pickup.status==='ready'){
+        if(hold&&(hold.status!=='committed'||pickup.billedCents!==undefined&&pickup.billedCents!==hold.billedCents))
+          this.settlePickup(s,w,key,'committed',pickup.billedCents);
+        try{
+          const spec=checkedPickupPreview(ep,review,g,pickup);
+          if(g.state!=='ready'||g.videoPreview?.id!==spec.id){
+            Object.assign(g,{state:'ready',videoPreview:spec,error:undefined,needsCheck:false,needsRecovery:false,updatedAt:now()});changed=true;
+          }
+        }catch(error){fail(errMsg(error),true);}
+      }else if(pickup.status==='failed'){
+        if(pickup.remoteTerminalStatus)this.settlePickup(s,w,key,'released');
+        else if(hold?.status==='reserved'){hold.status='uncertain';hold.updatedAt=now();changed=true;}
+        const unknown=!!hold&&hold.status!=='released';
+        fail(pickup.errorMessage??'补镜生成失败',unknown&&!pickup.remoteTaskId,unknown&&!!pickup.remoteTaskId);
+      }else if(g.state==='ready')fail('补镜状态已变化，请核对素材',true);
+    }
+    this.attachVideoReview(w,review);
+    if(review.groups.length&&review.groups.every(g=>g.state==='ready')&&!w.incident?.held){
+      if(buildVideoReviewManifest(ep,review.clips.map(c=>c.taskNo)).revision!==review.manifestRevision){
+        this.markVideoReviewStale(s,w,review,'原片已换版，请核对已生成补镜，不能自动挂载。');return false;
+      }
+      this.pickupGrants.delete(w);
+      review.phase='resolved';review.result='pickups_ready';review.message='补镜已就绪，原后期流程自动继续';
+      review.quote=undefined;review.updatedAt=now();
+      w.videoReviewResult={batch:s.batchId!,episode:w.episodeKey,manifestRevision:review.manifestRevision,
+        decision:'pickups_ready',pickupIds:review.groups.map(g=>g.pickupId!).filter(Boolean),at:now()};
+      w.decision={id:w.incident?.id??review.id,label:review.groups.length+' 段补镜已就绪 · 原后期流程自动继续',at:now(),outcome:'resolved'};
+      this.clearIncident(w);
+      w.status='queued';w.lastError=w.waitingReason=undefined;w.retryAfter=undefined;w.updatedAt=now();
+      this.save(s);
+      return true;
+    }
+    if(changed){review.editRevision=randomUUID();this.save(s);}
+    this.queuePickupStarts(s,w,ep,review);
+    return false;
+  }
+
+  private async videoReviewCommand(s:AutopilotState,w:Work,ep:Episode,i:NonNullable<Work['incident']>,
+    review:NonNullable<Work['videoReview']>,c:Command):Promise<Receipt>{
+    if(!w.videoReview||w.videoReview.id!==review.id||i.videoReview?.id!==review.id)
+      return {ok:false,message:'补镜清单已变化，请使用最新卡片'};
+    if(c.action==='retry'&&i.held){
+      i.held=false;i.id=randomUUID();i.at=now();this.attachVideoReview(w,review);
+      this.save(s);this.scheduleTick(s.projectId);
+      return {ok:true,message:'已恢复审片，未提交的补镜仍需确认'};
+    }
+    requireInput(c.editRevision===review.editRevision&&c.quoteId===review.quote?.quoteId,'清单已换版，请使用最新卡片');
+    if(c.action==='refreshReview'){
+      if(review.phase==='generating'){
+        this.maintainVideoReview(s,w,ep,review);
+        return {ok:!!w.videoReviewResult,message:review.message??'仍需核对补镜文件、时长与采纳状态'};
+      }
+      requireInput(!review.groups.some(g=>g.state==='submitted'||g.state==='ready'||g.needsRecovery||g.needsCheck),
+        '存在已生成或在途的补镜，请先在工作台核对原片与补镜关联');
+      const manifest=buildVideoReviewManifest(ep,review.clips.map(c=>c.taskNo));
+      requireInput(manifest.revision!==review.manifestRevision,'素材尚未变化，请先校准');
+      i.id=randomUUID();i.at=now();this.attachVideoReview(w,newVideoReview(manifest.revision,manifest.clips));this.save(s);
+      return {ok:true,message:'已读取新版本，请重新审片'};
+    }
+    if(c.action==='saveShotNote'||c.action==='removeShotNote'){
+      requireInput(review.phase==='collecting'||review.phase==='quoted','补镜清单已进入确认或生成，不能再修改');
+      requireInput(this.noExternalRun(s,w),'本集仍有外部任务，请稍后重试');
+      const manifest=buildVideoReviewManifest(ep,review.clips.map(cl=>cl.taskNo));
+      if(manifest.revision!==review.manifestRevision){
+        this.markVideoReviewStale(s,w,review,'父片或分镜已变化；旧意见与报价已失效。');
+        return {ok:false,message:'父片或分镜已变化，旧意见已失效'};
+      }
+      if(c.action==='saveShotNote'){
+        const clip=review.clips[Math.max(0,Math.min(review.clips.length-1,c.clipIndex??0))];
+        requireInput(!!clip,'所选正片已不存在');
+        requireInput(!clip.mappingIssue,'当前正片镜号边界待核对，不能保存补拍范围');
+        const shotNos=(c.shotNos??[]).map(String);
+        requireInput(shotNos.length>0,'请先选择要补拍的镜头');
+        const {startSec,endSec}=groupStartEnd(review,clip.taskNo,shotNos);
+        const note=(c.note??'').trim();
+        requireInput(note.length>0&&note.length<=500&&scrub(note,500)===note,'请填写 1–500 字修改意见，勿含链接、路径或凭据');
+        const at=now();
+        const existing=c.groupId?review.groups.find(g=>g.groupId===c.groupId):undefined;
+        if(existing){
+          requireInput(existing.state==='draft'||existing.state==='failed','这组意见已提交，不能修改');
+          Object.assign(existing,{taskNo:clip.taskNo,shotNos,startSec,endSec,instruction:note,state:'draft' as const,
+            error:undefined,updatedAt:at});
+        }else{
+          review.groups.push({groupId:'vg_'+digest([review.id,clip.taskNo,shotNos,note,at]).slice(0,20),taskNo:clip.taskNo,
+            shotNos,startSec,endSec,instruction:note,state:'draft',createdAt:at,updatedAt:at});
+        }
+        delete review.quote;review.phase='collecting';review.updatedAt=at;
+      }else{
+        const group=review.groups.find(g=>g.groupId===c.groupId);
+        requireInput(!!group,'补镜意见不存在或已移出');
+        requireInput(group.state==='draft'||group.state==='failed','已提交的补镜不能移出');
+        review.groups=review.groups.filter(g=>g.groupId!==c.groupId);
+        delete review.quote;review.phase='collecting';review.updatedAt=now();
+        if(review.groups.length&&review.groups.every(g=>g.state==='ready')){
+          review.phase='generating';
+          if(this.maintainVideoReview(s,w,ep,review))this.scheduleTick(s.projectId);
+          return {ok:true,message:'已移出未生成项，保留已完成的补镜'};
+        }
+      }
+      review.editRevision=randomUUID();
+      this.attachVideoReview(w,review);
+      this.save(s);
+      return {ok:true,message:c.action==='saveShotNote'?'意见已保存，尚未提交生成':'已移出该组意见，尚未提交生成'};
+    }
+    if(c.action==='noPickup'){
+      requireInput(buildVideoReviewManifest(ep,review.clips.map(c=>c.taskNo)).revision===review.manifestRevision,'原片已变化，请重新核对');
+      requireInput(review.phase==='collecting'&&!review.quote&&review.groups.length===0,'已有补镜意见，请先处理或移出清单');
+      requireInput(this.noExternalRun(s,w),'本集仍有任务正在执行，请稍后重试');
+      review.phase='resolved';review.result='no_pickup';review.message='本轮无需新增补镜';review.updatedAt=now();
+      w.videoReviewResult={batch:s.batchId!,episode:w.episodeKey,manifestRevision:review.manifestRevision,
+        decision:'no_pickup',pickupIds:[],at:now()};
+      w.decision={id:i.id,label:captions.noPickup,outcome:'resolved',at:now()};
+      this.attachVideoReview(w,review);
+      this.clearIncident(w);
+      w.status='queued';w.lastError=w.waitingReason=undefined;w.retryAfter=undefined;w.updatedAt=now();
+      this.save(s);
+      this.scheduleTick(s.projectId);
+      return {ok:true,message:'已记录本轮无需补镜，按原流程继续后期'};
+    }
+    if(c.action==='quotePickups'){
+      const manifest=buildVideoReviewManifest(ep,review.clips.map(cl=>cl.taskNo));
+      if(manifest.revision!==review.manifestRevision){
+        this.markVideoReviewStale(s,w,review,'父片或分镜已变化；旧意见与报价已失效。');
+        return {ok:false,message:'父片或分镜已变化，旧清单已失效'};
+      }
+      requireInput(review.phase==='collecting'||review.phase==='quoted'||
+        (review.phase==='generating'&&!review.groups.some(g=>g.state==='submitted')),'补镜仍在生成，暂不能重新汇总');
+      const targets=review.groups.filter(g=>g.state!=='ready'&&g.state!=='submitted').map(g=>({...g}));
+      requireInput(targets.length>0,'没有需要汇总的补镜意见');
+      requireInput(targets.every(g=>!g.needsCheck&&!g.needsRecovery&&(!g.pickupId||
+        !['reserved','uncertain','committed'].includes(s.reservations[w.episodeKey+':pickup:'+g.pickupId+':1']?.status))),
+        '有待核对或已完成的订单，请先核对，禁止重复提交');
+      requireInput(this.noExternalRun(s,w),'本集仍有外部任务，请稍后重试');
+      const resolution:'480p'|'720p'=s.config?.videoResolutionPolicy==='480p'?'480p':'720p';
+      const items:NonNullable<NonNullable<Work['videoReview']>['quote']>['items']=[];
+      for(const group of targets){
+        const clip=found(review.clips.find(cl=>cl.taskNo===group.taskNo));
+        requireInput(!clip.mappingIssue,'镜号边界待核对，需先在分镜卡校准');
+        const one=groupStartEnd(review,clip.taskNo,group.shotNos);
+        const span=one.endSec-one.startSec;
+        const durationSec=Math.max(2,Math.min(30,Math.ceil(span)));
+        requireInput(span>=0.3&&span<=30,`所选范围 ${span.toFixed(1)} 秒超出补镜支持范围，请调整镜号`);
+        requireInput(durationSec<=span+0.001,
+          `所选范围 ${span.toFixed(1)} 秒少于最短生成时长 ${durationSec} 秒；为避免覆轨越界盖到未选镜头，请连续多选相邻镜号`);
+        // 同一清单内种子固定。显式重试使用新的种子，避免命中上一张已失败订单。
+        const seed=Number.parseInt(digest([review.id,group.groupId,randomUUID()]).slice(0,8),16)%2147483647;
+        let pickupId=group.pickupId;
+        let pickup=ep.detail.pickups?.find(p=>p.pickupId===pickupId);
+        if(pickupId&&pickup&&pickup.status==='draft'&&group.state==='draft'&&!pickup.remoteTaskId&&!pickup.videoRelPath){
+          pickup=await updatePickupItem(ep,pickupId,{shotNo:one.shots.map(sh=>sh.shotNo).join('+'),
+            shotNos:one.shots.map(sh=>sh.shotNo),startSec:one.startSec,endSec:one.endSec,durationSec,resolution,
+            instruction:group.instruction,usePrevFrame:true,rebuildPrompt:true});
+        }else{
+          pickup=await createPickupDraft(ep,{taskNo:clip.taskNo,shotNos:one.shots.map(sh=>sh.shotNo),
+            startSec:one.startSec,endSec:one.endSec,durationSec,resolution,instruction:group.instruction,usePrevFrame:true});
+          pickupId=pickup.pickupId;
+        }
+        requireInput(Boolean(pickupId),'补镜草稿创建失败');
+        const inputDigest=await pickupProof(ep,pickup);
+        const estimate=await estimatePickup(ep,pickupId!,resolution,seed);
+        requireInput(s.status==='running'&&this.states.get(s.projectId)===s&&w.incident===i&&!i.held,'批次已变化，请重新核对');
+        const credit=estimate.ready&&typeof estimate.estimatedCredits==='number'?Math.round(estimate.estimatedCredits*100):0;
+        items.push({groupId:group.groupId,pickupId:pickupId!,taskNo:clip.taskNo,shotNos:one.shots.map(sh=>sh.shotNo),
+          startSec:one.startSec,endSec:one.endSec,durationSec,resolution,seed,estimatedCreditsCents:credit,
+          ready:estimate.ready&&Number.isFinite(estimate.estimatedCredits),summary:estimate.summary,
+          model:'happywan',inputDigest,promptMarkdown:pickup.promptMarkdown,assets:pickup.assets,
+          prevFrameRelPath:pickup.prevFrameRelPath,afterFrameRelPath:pickup.afterFrameRelPath});
+        Object.assign(group,{pickupId,runId:undefined,needsCheck:false,needsRecovery:false,startSec:one.startSec,endSec:one.endSec,state:'draft' as const,error:undefined,updatedAt:now()});
+      }
+      review.groups=review.groups.map(g=>targets.find(t=>t.groupId===g.groupId)??g);
+      const ready=items.every(it=>it.ready);
+      const costCents=items.reduce((n,it)=>n+it.estimatedCreditsCents,0);
+      const at=now();
+      review.phase='quoted';
+      review.quote={quoteId:'vq_'+randomUUID(),
+        fingerprint:'',createdAt:at,expiresAt:new Date(Date.now()+10*60*1000).toISOString(),
+        costCents,ready,items,
+        ...(ready?{}:{message:items.filter(it=>!it.ready).map(it=>it.summary).join('；')||'部分补镜尚不能可靠估价'})};
+      review.quote.fingerprint=videoQuoteFingerprint(review);
+      review.updatedAt=at;
+      this.attachVideoReview(w,review);this.save(s);
+      return {ok:true,message:ready?'补镜方案与估价已汇总，等待你确认本次清单':'方案已汇总，但部分项无法可靠估价，请重新核对'};
+    }
+    if(c.action==='confirmPickups'){
+      const quote=review.quote;
+      requireInput(review.phase==='quoted'&&!!quote&&quote.ready&&Number.isFinite(Date.parse(quote.expiresAt))&&
+        Date.parse(quote.expiresAt)>Date.now(),'报价已过期或未就绪，请重新核对本次补镜清单');
+      requireInput(c.fingerprint===quote.fingerprint&&quote.fingerprint===videoQuoteFingerprint(review)&&review.groups.length>0,'补镜意见已变化，请重新核对');
+      requireInput(this.noExternalRun(s,w)&&!this.runner.active().some(r=>r.projectId===s.projectId&&
+        r.episodeKey===w.episodeKey&&r.taskKind==='video_gen'),'本集仍有视频任务执行，请稍后确认');
+      const manifest=buildVideoReviewManifest(ep,review.clips.map(cl=>cl.taskNo));
+      if(manifest.revision!==review.manifestRevision){
+        this.markVideoReviewStale(s,w,review,'父片或分镜已变化；旧清单已失效。');
+        return {ok:false,message:'父片或分镜已变化，请使用新清单'};
+      }
+      const drafts=review.groups.filter(g=>g.state==='draft');
+      requireInput(quote.items.length>0&&drafts.length===quote.items.length&&review.groups.every(g=>g.state==='draft'||g.state==='ready')&&
+        new Set(quote.items.map(it=>it.groupId)).size===drafts.length&&new Set(quote.items.map(it=>it.pickupId)).size===drafts.length,
+        '补镜清单已变化，请重新核对');
+      for(const item of quote.items){
+        const group=review.groups.find(g=>g.groupId===item.groupId);
+        const draft=found(ep.detail.pickups?.find(p=>p.pickupId===item.pickupId),'补镜草稿不存在');
+        requireInput(group?.state==='draft'&&group.pickupId===item.pickupId&&draft.status==='draft'&&item.ready&&item.model==='happywan'&&
+          Number.isSafeInteger(item.estimatedCreditsCents)&&item.estimatedCreditsCents>=0&&item.inputDigest&&
+          await pickupProof(ep,draft)===item.inputDigest,'补镜清单或素材已变化，请重新核对');
+      }
+      const reserved=await withProjectLock(s.projectId,()=>{
+        requireInput(this.states.get(s.projectId)===s&&s.status==='running'&&!i.held&&w.incident===i&&review.quote===quote&&
+          Date.parse(quote.expiresAt)>Date.now()&&quote.fingerprint===videoQuoteFingerprint(review),'报价已失效');
+        const total=quote.items.reduce((n,it)=>n+it.estimatedCreditsCents,0);
+        requireInput(total===quote.costCents&&Number.isSafeInteger(total)&&total>=0,'补镜积分无效');
+        const cfg=found(s.config??undefined);
+        if((cfg.maxEpisodeCredits!==null&&w.spentCreditsCents+total>Math.round(cfg.maxEpisodeCredits*100))||
+          (cfg.maxBatchCredits!==null&&s.batchSpentCreditsCents+total>Math.round(cfg.maxBatchCredits*100)))
+          return {ok:false,message:'预算上限不足：可缩小补镜范围或回到批次配置调整上限；本次未提交、未预留。'};
+        const keys=quote.items.map(it=>w.episodeKey+':pickup:'+it.pickupId+':1');
+        for(const key of keys){
+          const old=s.reservations[key];
+          if(old&&old.status!=='released')return {ok:false,message:'该清单已提交或结果待核对，禁止重复提交'};
+        }
+        requireInput(Number.isSafeInteger(s.batchSpentCreditsCents+total)&&Number.isSafeInteger(w.spentCreditsCents+total),'积分累计超出安全范围');
+        s.batchSpentCreditsCents+=total;w.spentCreditsCents+=total;
+        for(const [idx,item] of quote.items.entries()){
+          const key=keys[idx];
+          s.reservations[key]={key,episodeKey:w.episodeKey,taskNo:'补镜 '+item.taskNo+'/'+item.shotNos.join('+'),
+            creditsCents:item.estimatedCreditsCents,status:'reserved',seed:item.seed,updatedAt:now()};
+          const group=review.groups.find(g=>g.groupId===item.groupId)!;
+          group.state='submitted';group.error=undefined;group.updatedAt=now();
+        }
+        this.pickupGrants.set(w,quote.fingerprint);
+        review.phase='generating';review.message=undefined;review.updatedAt=now();
+        this.attachVideoReview(w,review);
+        this.save(s);
+        return {ok:true,message:'已预留'};
+      });
+      if(!reserved.ok)return reserved;
+      const total=quote.costCents;
+      const startKey=s.batchId+':'+w.episodeKey;
+      this.pickupStarts.add(startKey);
+      try{await this.startQueuedPickups(s,w,ep,review);}finally{this.pickupStarts.delete(startKey);}
+      this.scheduleTick(s.projectId);
+      const rejected=review.groups.filter(g=>g.state==='failed');
+      if(rejected.length)return {ok:true,message:'有 '+rejected.length+' 项提交前复核未通过，请查看清单重新核对'};
+      return {ok:true,message:`已确认本次 ${quote.items.length} 段补镜；先占用 ${fmtCents(total)} 积分，按实际回执结算`};
+    }
+    if(c.action==='recoverPickup'){
+      const group=review.groups.find(g=>g.groupId===c.groupId&&g.pickupId);
+      requireInput(!!group,'未找到可核对的补镜项');
+      requireInput(review.phase==='generating'&&group!.state==='failed'&&group!.needsRecovery,'无需恢复该补镜');
+      const pickup=found(ep.detail.pickups?.find(p=>p.pickupId===group!.pickupId),'补镜记录不存在');
+      requireInput(Boolean(pickup.remoteTaskId),'该补镜没有可核对的云端订单，请勿重复提交');
+      const result=await recoverPickup(ep,group!.pickupId!);
+      if(w.incident!==i||this.states.get(s.projectId)!==s||s.status!=='running')return {ok:false,message:'批次已变化，请核对订单'};
+      this.maintainVideoReview(s,w,getEpisode(s.projectId,w.seasonId,w.episodeId),review);
+      this.save(s);this.scheduleTick(s.projectId);
+      const restored=review.groups.some(g=>g.groupId===c.groupId&&g.state==='ready');
+      return {ok:restored,message:restored?'已取回补镜，继续核对本集其他项':
+        result.errorMessage??group!.error??'暂未取回成片，保留占款等待核对'};
+    }
+    return {ok:false,message:'请在飞书审片卡内操作'};
   }
 
   // Episode-level sampling: review the images already generated for one episode. The approved
@@ -219,11 +635,13 @@ export class AutopilotManager {
       }
       if(c.action==='defer'){
         i.held=true;
+        this.pickupGrants.delete(w);
         this.approvals.delete(i.id);
         this.save(s);
         return {ok:true,message:'已暂缓，其他可独立任务继续'};
       }
       const ep=getEpisode(c.project,w.seasonId,w.episodeId);
+      if(i.videoReview)return await this.videoReviewCommand(s,w,ep,i,i.videoReview,c);
       if(i.beat){
         requireInput(c.action==='approveBeat'||c.action==='reviseBeat','请在节拍审批卡内拍板或提出修改意见');
         requireInput(this.noExternalRun(s,w)&&!this.runner.active().some(r=>r.projectId===s.projectId&&r.episodeKey===w.episodeKey),
@@ -254,7 +672,9 @@ export class AutopilotManager {
         requireInput(c.action==='approveImages'||c.action==='repairImages','请在原图审卡操作');
         requireInput(this.noExternalRun(s,w)&&!this.runner.active().some(r=>r.projectId===s.projectId&&r.episodeKey===w.episodeKey&&r.taskKind==='image_gen'),'图片仍在更新，请稍后重试');
         let review;
-        try{review=imageReview(ep,undefined,w.trialImages);}catch{/* Recompute the current gate on the next tick. */}
+        if(w.trialImages){
+          try{review=imageReview(ep,undefined,w.trialImages);}catch{/* Recompute the current gate on the next tick. */}
+        }else review=this.imageApprovalGate(s,w,ep)?.review;
         if(!review||review.revision!==i.review.revision){
           if(w.trialImages){
             this.showTrial(s,w,ep,w.trialImages);this.save(s);
@@ -346,7 +766,7 @@ export class AutopilotManager {
       if(c.action==='approve'){
         requireInput(approval && approval.fingerprint===this.fingerprint(ep) && this.noExternalRun(s,w),
           '本集已有其他任务或输入变化，请重新估价');
-        if(!this.reviewed(ep,w)){
+        if(!this.reviewed(ep,w,s)){
           this.clearIncident(w);delete w.imageApproval;
           w.status='queued';w.lastError=w.waitingReason=undefined;
           this.save(s);this.scheduleTick(s.projectId);
@@ -367,9 +787,66 @@ export class AutopilotManager {
     }finally{this.inFlight.delete(c.revision);}
   }
 
-  constructor(private runner:Runner,projects:string[]=[],private link?:Link) {
+  constructor(private runner:Runner,projects:string[]=[],private link?:Link,private previewer:EpisodePreviewBuilder=buildEpisodePreview) {
     for (const id of projects) this.load(id);
     runner.onChange(event=>this.changed(event));
+    for (const state of this.states.values()) this.ensureEpisodePreviews(state);
+  }
+
+  /** 仅飞书指挥中心批次在整集（剪映 + 账本）完成后自动联排；普通工作台不变。 */
+  private ensureEpisodePreviews(s:AutopilotState) {
+    if(!this.link?.enabled || !s.commandEnabled || !s.batchId || this.link.ownerKey!==s.commandOwner) return;
+    for (const w of s.episodes as Work[]) {
+      if (w.status!=='completed' || !w.postEditDone || !w.ledgerDone) continue;
+      const key=s.projectId+'|'+w.episodeKey;
+      if (this.previewJobs.has(key) || this.previewTimers.has(key)) continue;
+      const attempts=this.previewAttempts.get(key) ?? 0;
+      if (w.episodePreview?.status==='failed' && attempts>=3 && s.status!=='running') continue;
+      let ep:Episode;
+      try {
+        ep=getEpisode(s.projectId,w.seasonId,w.episodeId);
+      } catch (error) {
+        w.episodePreview={status:'failed',sourceVersion:w.episodePreview?.sourceVersion,
+          error:scrub(errMsg(error),180),updatedAt:now()};
+        this.previewFailed(s,key);
+        continue;
+      }
+      const job=(async()=>{
+        try {
+          const built=await this.previewer(ep);
+          if (this.states.get(s.projectId)!==s) return;
+          const current=w.episodePreview;
+          if (current?.status==='ready' && current.sourceVersion===built.sourceVersion &&
+              current.version===built.version && current.relPath===built.relPath) return;
+          w.episodePreview={status:'ready',sourceVersion:built.sourceVersion,version:built.version,
+            relPath:built.relPath,durationMs:built.durationMs,bytes:built.bytes,clipCount:built.clipCount,updatedAt:now()};
+          this.previewAttempts.delete(key);
+          this.save(s);
+        } catch (error) {
+          if (this.states.get(s.projectId)!==s) return;
+          w.episodePreview={status:'failed',sourceVersion:w.episodePreview?.sourceVersion,
+            error:scrub(errMsg(error),180),updatedAt:now()};
+          this.previewFailed(s,key);
+        }
+      })().finally(()=>{
+        if (this.previewJobs.get(key)===job) this.previewJobs.delete(key);
+      });
+      this.previewJobs.set(key,job);
+    }
+  }
+
+  private previewFailed(s:AutopilotState,key:string) {
+    const attempts=(this.previewAttempts.get(key) ?? 0)+1;
+    this.previewAttempts.set(key,attempts);
+    this.save(s);
+    if (attempts>=3 || !this.link?.enabled) return;
+    const timer=setTimeout(()=>{
+      this.previewTimers.delete(key);
+      const latest=this.states.get(s.projectId);
+      if (latest) this.ensureEpisodePreviews(latest);
+    },Math.min(120000,10000*3**(attempts-1)));
+    timer.unref?.();
+    this.previewTimers.set(key,timer);
   }
 
   private load(id:string) {
@@ -382,6 +859,7 @@ export class AutopilotManager {
     if (state.status==='running' || state.status==='paused') {
       // recoverRuns 在订阅前把运行中的任务标为 interrupted，只核对本批每步最后一次执行。
       for (const w of state.episodes as Work[]) {
+        if(w.incident?.videoReview&&w.videoReview)w.incident.videoReview=w.videoReview;
         // 旧状态迁移：试审已通过但没有整集批准记录时，补记沿用试审的免复审标记。
         const trialPass=/^(\d+) 张图片试审通过 · 整集仍暂停$/.exec(w.decision?.label??'');
         if(!w.imageApproval&&w.currentStageLabel==='试审通过'&&trialPass){
@@ -534,10 +1012,13 @@ export class AutopilotManager {
     if(seasonTarget!==null&&target>seasonTarget)
       throw new ApiError(409,'TARGET_EPISODES_REACHED',`批次结束集号 ${target} 超过本季目标集数 ${seasonTarget} 集`);
     requireInput(Number.isSafeInteger(target) && target>=start,'请指定本季明确的结束集号');
-    const {videoResolutionPolicy='from_prompt',postEditMode='full',maxEpisodeCredits=null,maxBatchCredits=null}=req;
+    const {videoResolutionPolicy='from_prompt',postEditMode='full'}=req;
+    const videoReviewEnabled=req.videoReviewEnabled===true;
+    requireInput(!videoReviewEnabled||Boolean(this.link?.enabled),'视频审片需要飞书指挥中心已连接');
     requireInput(['from_prompt','480p','720p'].includes(videoResolutionPolicy) && ['full','rough_only'].includes(postEditMode));
-    for (const n of [maxEpisodeCredits,maxBatchCredits])
-      requireInput(n===null || (typeof n==='number' && Number.isSafeInteger(cents(n)) && cents(n)>0),'积分上限必须为正数或不限');
+    for (const n of [req.maxEpisodeCredits,req.maxBatchCredits])
+      requireInput(n===undefined || n===null || (typeof n==='number' && Number.isSafeInteger(cents(n)) && cents(n)>0),
+        '积分上限必须为正数或不限');
     const concurrency={...maxConcurrency,...req.concurrency};
     for (const key of Object.keys(concurrency) as AutopilotSlotKey[])
       requireInput(Number.isInteger(concurrency[key]) && concurrency[key]>0 && concurrency[key]<=maxConcurrency[key],'并发数超出安全上限');
@@ -546,8 +1027,17 @@ export class AutopilotManager {
     const firstDetail=createNext
       ? createEpisode(id,season.seasonId,false,undefined,true)
       : baseEp.detail;
+    // 安全阀默认按起始集剧本规格给单集上限，整批上限 = 单集上限 × 计划集数；
+    // 显式传 null 表示本人选择「不限」，显式传数值则保留本人设置。
+    const maxEpisodeCredits=req.maxEpisodeCredits===undefined
+      ? creditsLimitForSpec(firstDetail.scriptSpec) : req.maxEpisodeCredits;
+    const plannedEpisodeCount=target-start+1;
+    const maxBatchCredits=req.maxBatchCredits===undefined
+      ? (maxEpisodeCredits===null ? null : maxEpisodeCredits*plannedEpisodeCount)
+      : req.maxBatchCredits;
     const config:AutopilotBatchConfig={seasonId:season.seasonId,mode:req.mode,startEpisodeNumber:start,
-      targetEpisodeNumber:target,maxBatchCredits,maxEpisodeCredits,videoResolutionPolicy,postEditMode,concurrency};
+      targetEpisodeNumber:target,...(videoReviewEnabled?{videoReviewEnabled:true}:{}),
+      maxBatchCredits,maxEpisodeCredits,videoResolutionPolicy,postEditMode,concurrency};
     const firstWork=work(firstDetail);
     const prevPending=prior.episodes.find(e=>e.episodeKey===firstDetail.episodeKey)?.pendingRetrySteps;
     if (prevPending?.length) firstWork.pendingRetrySteps=[...prevPending];
@@ -565,6 +1055,7 @@ export class AutopilotManager {
     for(const row of w?[w]:s.episodes){
       this.quoting.delete(row);
       this.grants.delete(row);
+      this.pickupGrants.delete(row);
     }
     for (const key of this.preparing.keys())
       if (key.startsWith(s.batchId+':'+(w ? w.episodeKey+':' : ''))) this.preparing.delete(key);
@@ -617,6 +1108,8 @@ export class AutopilotManager {
     const w:Work=found(s.episodes.find(e=>e.episodeKey===key));
     requireInput(w.status==='paused_error' || w.status==='paused_budget','该集没有待处理的异常');
     requireInput(!w.trialImages||!w.incident?.review,'请在飞书试审卡操作');
+    requireInput(!w.incident?.videoReview&&!w.videoReview?.groups.some(g=>g.state==='submitted'),
+      '请在飞书完成补镜判断与确认');
     this.invalidate(s,w);
     // 若先前被锁成 uncertain 的占款已由云端确认为终止失败（未出片、未计费），重试时自动释放占款
     for (const res of Object.values(s.reservations)) {
@@ -746,6 +1239,21 @@ export class AutopilotManager {
   }
 
   private reconcileVideo(s:AutopilotState,w:Work,r:AgentRunRecord) {
+    if(isPickupRun(r)){
+      const res=Object.values(s.reservations).find(v=>v.runId===r.runId);
+      if(!res)return;
+      res.remoteTaskId=r.remoteTaskId;res.updatedAt=now();
+      if(r.status==='completed'){this.settlePickup(s,w,res.key,'committed',r.billedCents);return;}
+      if(isConfirmedCloudFailed(r)){
+        if(res.status!=='released'){
+          res.status='released';
+          s.batchSpentCreditsCents=Math.max(0,s.batchSpentCreditsCents-res.creditsCents);
+          w.spentCreditsCents=Math.max(0,w.spentCreditsCents-res.creditsCents);
+        }
+        return;
+      }
+      res.status='uncertain';return;
+    }
     const reservation=s.reservations[w.episodeKey+':video:'+r.happywanTaskNo];
     if (!reservation || (reservation.runId && reservation.runId!==r.runId)) return;
     const taskTag = '任务 ' + r.happywanTaskNo;
@@ -859,6 +1367,9 @@ export class AutopilotManager {
         w.waitingReason=reason;
       };
       if (paused) {
+        if(s.commandEnabled&&config.videoReviewEnabled&&w.videoReview?.phase==='generating'&&w.incident?.videoReview){
+          if(this.maintainVideoReview(s,w,ep,w.videoReview)){this.scheduleTick(id);continue;}
+        }
         if(w.incident&&!w.incident.fingerprint)w.incident.fingerprint=w.inputHash;
         try { checkLedger(); }
         catch (error) { this.block(s,w,String(error)); }
@@ -874,6 +1385,9 @@ export class AutopilotManager {
       w.status='running';
       w.title=ep.detail.title;
       w.updatedAt=now();
+      // 飞书卡片里的本人返修意见必须能启动对应步骤；旧状态或上一轮自动清理
+      // 可能已丢掉 pendingRetrySteps，进入本轮时以 directive 为准补回。
+      if (w.directive && !needsRetry(w.directive.step)) markPending(w,w.directive.step);
       const retryFeedback=(step:number):string|undefined=>{
         if (!needsRetry(step)) return undefined;
         try {
@@ -893,6 +1407,7 @@ export class AutopilotManager {
             const rep=validateEpisode(ep,'happywan') as HappyWanValidationReport;
             const lines:string[]=[];
             for (const g of rep.gates.filter(x=>x.status==='fail')) lines.push(`- 门禁${g.id} ${g.name}：${g.details.join('；') || g.summary}`);
+            for (const warning of outstandingReviews(rep)) lines.push('- '+warning+'。重新核对构图和参考必要性，保留必要资产并在上传清单前填写参考复核。');
             for (const m of rep.assetReadiness.missingImages.slice(0,6)) lines.push(`- 缺图/文件名不匹配：${m.fileName}（影响任务 ${m.affectedTasks.join(',')}，请严格核对磁盘真实文件名）`);
             if (lines.length) return '【自动返修指示】上轮视频提示词门禁未通过，请务必逐条修正以下问题并确保所有引用文件名与磁盘完全一致后重新保存：\n'+lines.join('\n');
           }
@@ -996,16 +1511,23 @@ export class AutopilotManager {
         if(!runnable(w))continue;
         if(s.commandEnabled){
           if(missing.size||active.some(r=>r.taskKind==='image_gen'))continue;
-          const review=imageReview(ep,board);
-          if(review.items.length&&!w.imageApproval?.trial&&w.imageApproval?.revision!==review.revision){
+          const gate=this.imageApprovalGate(s,w,ep,board);
+          if(gate&&gate.review.items.length&&!w.imageApproval?.trial&&w.imageApproval?.revision!==gate.revision){
+            const {review}=gate;
             delete w.imageApproval;
             markImageSources(review,this.runner.records.values(),s.batchId!,w.episodeKey);
-            this.block(s,w,'本集 '+review.items.length+' 张图片待审批，确认后继续',false,'图片待审批',{step:4,taskKind:'image_gen'});
+            this.block(s,w,'本集 '+review.items.length+' 张新生成图片待审批，确认后继续',false,'图片待审批',{step:4,taskKind:'image_gen'});
             found(w.incident).review=review;
             continue;
           }
         }
         if (running({step:5})) continue;
+        if(needsRetry(5)&&files[4].content.trim()&&w.directive?.step!==5){
+          try{
+            const verified=validateEpisode(ep,'happywan') as HappyWanValidationReport;
+            if(verified.passed&&!outstandingReviews(verified).length)w.pendingRetrySteps=w.pendingRetrySteps?.filter(step=>step!==5);
+          }catch{/* Keep the retry flag when the current artifact cannot be validated. */}
+        }
         if (needsRetry(5) || !files[4].content.trim() || steps[4].stale) { dispatch({step:5}); continue; }
 
         const report=validateEpisode(ep,'happywan') as HappyWanValidationReport;
@@ -1115,12 +1637,47 @@ export class AutopilotManager {
           this.block(s,w,blocked ?? '正片底片不齐',false,'素材核对',{step:5});
           continue;
         }
+        if(s.commandEnabled&&config.videoReviewEnabled){
+          const manifest=buildVideoReviewManifest(ep,main.map(t=>t.taskNo));
+          const current=w.videoReview;
+          if(current&&current.manifestRevision===manifest.revision){
+            if(current.phase==='resolved'){
+              // 本轮清单已有结论，交给原后期流程；补镜落盘/预览缓存不会改变 revision。
+            }else if(current.phase==='generating'){
+              if(!this.maintainVideoReview(s,w,ep,current)){
+                this.showVideoReview(s,w,current);this.save(s);continue;
+              }
+            }else{
+              this.showVideoReview(s,w,current);this.save(s);continue;
+            }
+          }else if(current?.phase==='generating'||current?.groups.some(g=>g.state==='ready')){
+            current.phase='stale';
+            current.message='父片或分镜已变化；旧意见与报价失效，已提交订单先核对，不会把旧补镜挂到新版本。';
+            current.updatedAt=now();
+            w.videoReview=current;this.showVideoReview(s,w,current);this.save(s);continue;
+          }else{
+            const fresh=newVideoReview(manifest.revision,manifest.clips);
+            w.videoReview=fresh;this.showVideoReview(s,w,fresh);this.save(s);continue;
+          }
+        }
         const post:Task={step:5,taskKind:'post_edit'};
         if (running(post)) continue;
         const cue=detail.postEdit?.cueSheet;
         w.postEditDone=!!(w.postStartedAt && cue?.draftName && Date.parse(cue.generatedAt)>Date.parse(w.postStartedAt) &&
           [...this.runner.records.values()].some(r=>r.batchId===s.batchId && r.episodeKey===w.episodeKey &&
             r.taskKind==='post_edit' && r.startedAt===w.postStartedAt && r.status==='completed'));
+        const delivered=w.videoReview;
+        if(delivered?.result==='pickups_ready'&&!delivered.tracksVerified){
+          try{
+            for(const g of delivered.groups)checkedPickupPreview(ep,delivered,g,found(detail.pickups?.find(p=>p.pickupId===g.pickupId)));
+            if(w.postEditDone){
+              verifyReviewTracks(ep,delivered,found(cue?.draftDir,'没有可核对的剪映草稿'));
+              delivered.tracksVerified=true;
+            }
+          }catch(error){
+            this.block(s,w,'双轨核对失败：'+errMsg(error),false,'剪映双轨待核对',{step:5});continue;
+          }
+        }
         if (!w.postEditDone) dispatch(post);
         else if (w.ledgerDone) {
           w.status='completed';
@@ -1137,6 +1694,7 @@ export class AutopilotManager {
       this.syncLimits();
     }
     this.save(s);
+    this.ensureEpisodePreviews(s);
   }
 
 
@@ -1170,7 +1728,7 @@ export class AutopilotManager {
       await withProjectLock(s.projectId,()=>{
         if(!current())return;
         const latest=getEpisode(s.projectId,w.seasonId,w.episodeId);
-        requireInput(fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w)&&expires>Date.now(),'输入已变化或报价过期，请重新估价');
+        requireInput(fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w,s)&&expires>Date.now(),'输入已变化或报价过期，请重新估价');
         const report=validateEpisode(latest,'happywan') as HappyWanValidationReport;
         const index=collectProjectAssets(latest);
         const items=nos.map(no=>{
@@ -1235,7 +1793,7 @@ export class AutopilotManager {
         const row=disk.episodes.find(v=>v.episodeKey===w.episodeKey);
         if (!row || !runnable(row) || (disk.reservations[key] && disk.reservations[key].status!=='released')) return;
         const latest=getEpisode(id,w.seasonId,w.episodeId);
-        if(approved)requireInput(this.grants.get(w)?.fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w),'本集内容或图片变化，请重新审批');
+        if(approved)requireInput(this.grants.get(w)?.fingerprint===this.fingerprint(latest)&&this.reviewed(latest,w,s),'本集内容或图片变化，请重新审批');
         const report=validateEpisode(latest,'happywan') as HappyWanValidationReport;
         const task=found(report.tasks.find(t=>t.taskNo===taskNo && !t.isSkip));
         const voice=parseVoiceSeedCharacter(voiceLabel(latest,taskNo) ?? '');
